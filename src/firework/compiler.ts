@@ -1,0 +1,342 @@
+import { solveInitialVelocity } from './physics';
+import {
+  BURST_TIME,
+  COLOR_BY_ID,
+  KIND_BY_ID,
+  MAX_STARS,
+  SHOW_DURATION,
+  TARGET_STARS,
+  TARGET_Y_OFFSET,
+  WORLD_SCALE_X,
+  WORLD_SCALE_Y,
+  type ColorId,
+  type FireworkSpec,
+  type SatelliteSpec,
+  type SatelliteStarSpec,
+  type StarKind,
+  type StarSpec,
+  type Stroke,
+  type StrokePoint,
+} from './types';
+
+function mulberry32(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a |= 0;
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function segmentLength(a: StrokePoint, b: StrokePoint): number {
+  return Math.hypot((b.x - a.x) * WORLD_SCALE_X, (b.y - a.y) * WORLD_SCALE_Y);
+}
+
+function strokeLength(points: StrokePoint[]): number {
+  let total = 0;
+  for (let i = 1; i < points.length; i += 1) {
+    total += segmentLength(points[i - 1], points[i]);
+  }
+  return total;
+}
+
+function samplePolyline(points: StrokePoint[], count: number, rng: () => number): StrokePoint[] {
+  if (!points.length || count <= 0) return [];
+  if (points.length === 1 || strokeLength(points) < 1e-6) {
+    const p = points[0];
+    return Array.from({ length: count }, () => ({
+      x: p.x + (rng() - 0.5) * 0.012,
+      y: p.y + (rng() - 0.5) * 0.012,
+      w: p.w,
+    }));
+  }
+
+  const cumulative: number[] = [0];
+  for (let i = 1; i < points.length; i += 1) {
+    cumulative.push(cumulative[i - 1] + segmentLength(points[i - 1], points[i]));
+  }
+  const total = cumulative[cumulative.length - 1];
+  const spacing = total / Math.max(1, count - 1);
+  const jitter = Math.min(0.008, spacing * 0.3);
+  const output: StrokePoint[] = [];
+  let segment = 0;
+
+  for (let i = 0; i < count; i += 1) {
+    const target = count === 1 ? 0 : (total * i) / (count - 1);
+    while (segment < cumulative.length - 2 && cumulative[segment + 1] < target) {
+      segment += 1;
+    }
+    const a = points[segment];
+    const b = points[Math.min(points.length - 1, segment + 1)];
+    const span = Math.max(1e-6, cumulative[segment + 1] - cumulative[segment]);
+    const t = Math.max(0, Math.min(1, (target - cumulative[segment]) / span));
+    output.push({
+      x: a.x + (b.x - a.x) * t + (rng() - 0.5) * jitter,
+      y: a.y + (b.y - a.y) * t + (rng() - 0.5) * jitter,
+      w: a.w + (b.w - a.w) * t,
+    });
+  }
+  return output;
+}
+
+function kindSizeFactor(kind: StarKind): number {
+  switch (kind) {
+    case 'botan':
+      return 1.0;
+    case 'kiku':
+      return 1.05;
+    case 'crackle':
+      return 0.92;
+    case 'willow':
+      return 0.9;
+  }
+}
+
+function strokeWeight(stroke: Stroke): number {
+  if (stroke.mode === 'dots') {
+    return Math.max(0.03, stroke.points.length * 0.06);
+  }
+  return Math.max(0.02, strokeLength(stroke.points));
+}
+
+function buildHalo(colors: ColorId[], rng: () => number): StarSpec[] {
+  const stars: StarSpec[] = [];
+  const count = 360;
+  const kinds: StarKind[] = ['crackle', 'kiku', 'botan', 'willow'];
+
+  for (let i = 0; i < count; i += 1) {
+    const angle = rng() * Math.PI * 2;
+    const speed = 1.35 + Math.pow(rng(), 0.8) * 3.1;
+    const swirl = (rng() - 0.5) * 0.5;
+    const kindId = kinds[Math.floor(rng() * kinds.length)];
+    const kind = KIND_BY_ID[kindId];
+    const colorId = colors[Math.floor(rng() * colors.length)];
+    const color = COLOR_BY_ID[colorId];
+    const core = rng() < 0.12;
+    stars.push({
+      x: 0,
+      y: TARGET_Y_OFFSET,
+      vx: Math.cos(angle) * speed - Math.sin(angle) * swirl,
+      vy: Math.sin(angle) * speed * 0.92 + Math.cos(angle) * swirl,
+      kind: kindId,
+      color: colorId,
+      rgb: color.rgb,
+      size: kind.size * (core ? 1.3 : 0.68 + rng() * 0.4),
+      life: kind.life * (0.8 + rng() * 0.35),
+      intensity: kind.intensity * (core ? 1.2 : 0.45 + rng() * 0.34),
+      trail: kind.trail * (0.8 + rng() * 0.6),
+      delay: 0,
+      seed: rng(),
+      hold: false,
+      gravity: 0.42,
+    });
+  }
+  return stars;
+}
+
+function buildSatellite(
+  delay: number,
+  x: number,
+  y: number,
+  flare: number,
+  palette: ColorId[],
+  rng: () => number,
+): SatelliteSpec {
+  const stars: SatelliteStarSpec[] = [];
+  const kinds: StarKind[] = ['crackle', 'kiku', 'botan'];
+  const count = 168;
+
+  for (let i = 0; i < count; i += 1) {
+    const angle = rng() * Math.PI * 2;
+    const speed = 1.3 + Math.pow(rng(), 0.7) * 1.9;
+    const swirl = (rng() - 0.5) * 0.66;
+    const kindId = kinds[Math.floor(rng() * kinds.length)];
+    const kind = KIND_BY_ID[kindId];
+    const colorId = palette[Math.floor(rng() * palette.length)];
+    const core = i < 18;
+    stars.push({
+      vx: Math.cos(angle) * speed - Math.sin(angle) * swirl,
+      vy: Math.sin(angle) * speed * 0.9 + Math.cos(angle) * swirl,
+      kind: kindId,
+      rgb: COLOR_BY_ID[colorId].rgb,
+      size: kind.size * (core ? 1.5 : 0.68 + rng() * 0.5),
+      life: kind.life * (0.78 + rng() * 0.34),
+      intensity: kind.intensity * (core ? 1.9 : 0.9 + rng() * 0.5),
+      trail: kind.trail * (0.9 + rng() * 0.55),
+      seed: rng(),
+    });
+  }
+
+  return { delay, x, y, flare, stars };
+}
+
+export function compileFirework(strokes: Stroke[], seed = (Math.random() * 0xffffffff) >>> 0): FireworkSpec {
+  const rng = mulberry32(seed);
+  const usable = strokes.filter((stroke) => stroke.points.length > 0);
+  if (!usable.length) {
+    throw new Error('empty-painting');
+  }
+
+  const weights = usable.map(strokeWeight);
+  const totalWeight = weights.reduce((sum, weight) => sum + weight, 0);
+  let counts = usable.map((stroke, index) => {
+    const minimum = stroke.mode === 'dots' ? 14 : 4;
+    return Math.max(minimum, Math.round((TARGET_STARS * weights[index]) / Math.max(totalWeight, 1e-5)));
+  });
+
+  let total = counts.reduce((sum, count) => sum + count, 0);
+  if (total > MAX_STARS) {
+    const scale = MAX_STARS / total;
+    counts = counts.map((count, index) => {
+      const minimum = usable[index].mode === 'dots' ? 8 : 2;
+      return Math.max(minimum, Math.floor(count * scale));
+    });
+    total = counts.reduce((sum, count) => sum + count, 0);
+  }
+
+  const colorWeights = new Map<ColorId, number>();
+  for (let i = 0; i < usable.length; i += 1) {
+    const color = usable[i].color;
+    colorWeights.set(color, (colorWeights.get(color) ?? 0) + weights[i]);
+  }
+  const rankedColors = [...colorWeights.entries()].sort((a, b) => b[1] - a[1]);
+  const primaryColor = rankedColors[0]?.[0] ?? usable[0].color;
+  const groupRank = new Map<ColorId, number>();
+  rankedColors.forEach(([color], rank) => groupRank.set(color, rank));
+
+  const styleFor = (
+    color: ColorId,
+  ): { delay: number; size: number; intensity: number; trail: number } => {
+    const rank = groupRank.get(color) ?? 0;
+    if (rank === 0) return { delay: 0, size: 1, intensity: 1, trail: 1 };
+    if (rank === 1) {
+      return { delay: rankedColors.length === 2 ? 0.1 : 0.08, size: 1.16, intensity: 1.06, trail: 1.18 };
+    }
+    return { delay: 0.16, size: 0.9, intensity: 0.88, trail: 0.82 };
+  };
+
+  const stars: StarSpec[] = [];
+  for (let s = 0; s < usable.length; s += 1) {
+    const stroke = usable[s];
+    const sampleCount = counts[s];
+    const kind = KIND_BY_ID[stroke.kind];
+    const color = COLOR_BY_ID[stroke.color];
+    const style = styleFor(stroke.color);
+
+    if (stroke.mode === 'dots') {
+      const perDot = sampleCount / stroke.points.length;
+      let budget = rng() * 0.999;
+      for (const point of stroke.points) {
+        budget += perDot;
+        while (budget >= 1) {
+          budget -= 1;
+          const jitter = 0.0035 + point.w * 0.24;
+          const tx = (point.x + (rng() - 0.5) * jitter * 2) * WORLD_SCALE_X;
+          const ty =
+            (point.y + (rng() - 0.5) * jitter * 2) * WORLD_SCALE_Y + TARGET_Y_OFFSET;
+          const velocity = solveInitialVelocity(tx, ty);
+          const hero = rng() < 0.055;
+          const sizeScale = hero ? 1.75 : 0.58 + rng() * 0.46;
+          stars.push({
+            x: tx,
+            y: ty,
+            vx: velocity.x + (rng() - 0.5) * 0.06,
+            vy: velocity.y + (rng() - 0.5) * 0.06,
+            kind: stroke.kind,
+            color: stroke.color,
+            rgb: color.rgb,
+            size: kind.size * kindSizeFactor(stroke.kind) * sizeScale * style.size,
+            life: kind.life * (0.86 + rng() * 0.2),
+            intensity: kind.intensity * (hero ? 1.55 : 0.82 + rng() * 0.34) * style.intensity,
+            trail: kind.trail * (0.8 + rng() * 0.35) * style.trail,
+            delay: style.delay,
+            seed: rng(),
+            hold: true,
+          });
+        }
+      }
+      continue;
+    }
+
+    const samples = samplePolyline(stroke.points, sampleCount, rng);
+    const meanSpacing = strokeLength(stroke.points) / Math.max(1, sampleCount - 1);
+
+    for (let i = 0; i < samples.length; i += 1) {
+      const sample = samples[i];
+      const prev = samples[Math.max(0, i - 1)];
+      const next = samples[Math.min(samples.length - 1, i + 1)];
+      const tangentX = next.x - prev.x;
+      const tangentY = next.y - prev.y;
+      const tangentLen = Math.hypot(tangentX, tangentY);
+      const lateral = ((rng() - 0.5) * sample.w * 0.72) / (tangentLen > 1e-5 ? 1 : 2);
+      const along = (rng() - 0.5) * meanSpacing * 0.85;
+      const offsetX = tangentLen > 1e-5
+        ? (-tangentY / tangentLen) * lateral + (tangentX / tangentLen) * along
+        : 0;
+      const offsetY = tangentLen > 1e-5
+        ? (tangentX / tangentLen) * lateral + (tangentY / tangentLen) * along
+        : lateral * 0.5;
+
+      const dust = rng() < 0.32;
+      const hero = !dust && rng() < 0.055;
+      const stray = dust && rng() < 0.16;
+      const spread = stray ? 0.02 : 0.0035;
+      const tx = (sample.x + offsetX + (rng() - 0.5) * spread) * WORLD_SCALE_X;
+      const ty =
+        (sample.y + offsetY + (rng() - 0.5) * spread) * WORLD_SCALE_Y + TARGET_Y_OFFSET;
+      const velocity = solveInitialVelocity(tx, ty);
+
+      const widthFactor = Math.max(0.78, Math.min(1.5, 0.72 + sample.w * 18));
+      const sizeScale = hero
+        ? 2.0
+        : dust
+          ? 0.26 + rng() * 0.26
+          : 0.52 + Math.pow(rng(), 1.4) * 0.84;
+      const intensityScale = hero ? 1.7 : dust ? 0.2 + rng() * 0.26 : 0.78 + rng() * 0.4;
+      const size = kind.size * kindSizeFactor(stroke.kind) * widthFactor * sizeScale * style.size;
+
+      stars.push({
+        x: tx,
+        y: ty,
+        vx: velocity.x + (rng() - 0.5) * 0.08,
+        vy: velocity.y + (rng() - 0.5) * 0.08,
+        kind: stroke.kind,
+        color: stroke.color,
+        rgb: color.rgb,
+        size,
+        life: kind.life * (dust ? 0.68 + rng() * 0.25 : 0.9 + rng() * 0.18),
+        intensity: kind.intensity * intensityScale * style.intensity,
+        trail: kind.trail * (dust ? 0.55 : 0.86 + rng() * 0.3) * style.trail,
+        delay: style.delay,
+        seed: rng(),
+        hold: true,
+      });
+    }
+  }
+
+  const accent = rankedColors[1]?.[0] ?? 'gold';
+  const accentFar = rankedColors[2]?.[0] ?? 'white';
+  const satellites: SatelliteSpec[] = [
+    buildSatellite(0.34, -2.65, 1.2, 1.35, ['white', 'gold', 'white'], rng),
+    buildSatellite(0.64, 2.65, 1.0, 1.45, [primaryColor, accent, 'white'], rng),
+    buildSatellite(1.0, 0.45, -1.45, 1.2, ['gold', primaryColor, accentFar], rng),
+  ];
+
+  const haloColors: ColorId[] = ['gold', 'white', primaryColor];
+  if (rankedColors[1]) haloColors.push(rankedColors[1][0]);
+  if (rankedColors[2]) haloColors.push(rankedColors[2][0]);
+  haloColors.push(primaryColor);
+  stars.push(...buildHalo(haloColors, rng));
+
+  return {
+    stars,
+    satellites,
+    seed,
+    burstTime: BURST_TIME,
+    duration: SHOW_DURATION,
+    sourceCount: usable.length,
+    colorCount: rankedColors.length,
+  };
+}

@@ -1,0 +1,619 @@
+import { rk4Step } from './physics';
+import {
+  BURST_TIME,
+  GRAVITY,
+  SHOW_DURATION,
+  TARGET_TIME,
+  type FireworkSpec,
+  type SatelliteSpec,
+  type StarKind,
+  type StarSpec,
+  type Stroke,
+} from './types';
+
+export interface FireworkStar {
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  age: number;
+  life: number;
+  size: number;
+  baseIntensity: number;
+  intensity: number;
+  trail: number;
+  rgb: [number, number, number];
+  kind: StarKind;
+  seed: number;
+  spawned: boolean;
+  settled: boolean;
+  active: boolean;
+  shedTimer: number;
+  hold: boolean;
+  gravity: number;
+}
+
+export interface Spark {
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  age: number;
+  life: number;
+  size: number;
+  intensity: number;
+  trail: number;
+  rgb: [number, number, number];
+  active: boolean;
+}
+
+export interface SmokePuff {
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  age: number;
+  life: number;
+  size: number;
+  rotation: number;
+  rotationSpeed: number;
+  opacity: number;
+  baseOpacity: number;
+  warm: number;
+  variant: number;
+  active: boolean;
+}
+
+const GROUND_Y = -3.35;
+const DT = 1 / 120;
+
+function mkRng(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a |= 0;
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function easeOutCubic(t: number): number {
+  return 1 - (1 - t) ** 3;
+}
+
+function smoothstep(a: number, b: number, x: number): number {
+  const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+}
+
+export class ShowSimulation {
+  spec: FireworkSpec | null = null;
+  time = 0;
+  stars: FireworkStar[] = [];
+  sparks: Spark[] = [];
+  smoke: SmokePuff[] = [];
+  shell: FireworkStar | null = null;
+  flash = 0;
+  flashAge = 0;
+  flashX = 0;
+  flashY = 0;
+  justBurst = false;
+  reducedMotion = false;
+  cameraZ = 20.6;
+  cameraY = -1.5;
+  shakeX = 0;
+  shakeY = 0;
+  cameraTargetY = -1.5;
+
+  private rng: () => number = Math.random;
+  private accumulator = 0;
+  private shellTrailTimer = 0;
+  private smokeVariant = 0;
+  private starIndex = 0;
+  private satellites: { spec: SatelliteSpec; fired: boolean }[] = [];
+  private pending: { at: number; star: StarSpec }[] = [];
+
+  start(spec: FireworkSpec, reducedMotion: boolean): void {
+    this.spec = spec;
+    this.reducedMotion = reducedMotion;
+    this.time = 0;
+    this.stars = [];
+    this.sparks = [];
+    this.smoke = [];
+    this.shell = null;
+    this.flash = 0;
+    this.flashAge = 0;
+    this.flashX = 0;
+    this.flashY = 0;
+    this.justBurst = false;
+    this.accumulator = 0;
+    this.shellTrailTimer = 0;
+    this.smokeVariant = 0;
+    this.starIndex = 0;
+    this.satellites = spec.satellites.map((sat) => ({ spec: sat, fired: false }));
+    this.pending = [];
+    this.rng = mkRng((spec.seed ^ 0x9e3779b9) >>> 0);
+    this.cameraZ = 20.6;
+    this.cameraY = -1.5;
+    this.cameraTargetY = -1.5;
+    this.shakeX = 0;
+    this.shakeY = 0;
+
+    this.shell = {
+      x: 0,
+      y: GROUND_Y,
+      z: 0,
+      vx: 0,
+      vy: 0,
+      vz: 0,
+      age: 0,
+      life: 99,
+      size: 0.074,
+      baseIntensity: 9,
+      intensity: 9,
+      trail: 0.075,
+      rgb: [1.0, 0.72, 0.4],
+      kind: 'botan',
+      seed: this.rng(),
+      spawned: true,
+      settled: false,
+      active: true,
+      shedTimer: 0,
+      hold: false,
+      gravity: 1,
+    };
+  }
+
+  update(delta: number): void {
+    if (!this.spec) return;
+    const dt = Math.min(0.05, Math.max(0, delta));
+    this.accumulator += dt;
+    let steps = 0;
+    while (this.accumulator >= DT && steps < 8) {
+      this.step(DT);
+      this.accumulator -= DT;
+      steps += 1;
+    }
+    this.updateCamera(dt);
+  }
+
+  private step(dt: number): void {
+    const spec = this.spec;
+    if (!spec) return;
+    this.time += dt;
+    this.justBurst = false;
+
+    if (this.time < spec.burstTime) {
+      this.updateShell(dt);
+      this.updateSparks(dt);
+    } else {
+      if (this.stars.length === 0) this.burst();
+      this.spawnPending();
+      this.updateStars(dt);
+      this.updateSparks(dt);
+      this.updateSmoke(dt);
+    }
+
+    this.checkSatellites();
+
+    this.flash *= Math.exp(-dt * 7.5);
+    if (this.flash < 0.002) this.flash = 0;
+    this.flashAge += dt;
+  }
+
+  private updateShell(dt: number): void {
+    const shell = this.shell;
+    const spec = this.spec;
+    if (!shell || !spec) return;
+    const t = Math.min(1, this.time / spec.burstTime);
+    const eased = easeOutCubic(t);
+    const drift = Math.sin(t * Math.PI * 1.35) * 0.18;
+    shell.x = drift;
+    shell.y = GROUND_Y + (-GROUND_Y) * eased;
+    shell.vy = (0 - GROUND_Y) * 3 * (1 - t) ** 2 / spec.burstTime;
+    shell.age = this.time;
+    shell.intensity = shell.baseIntensity * (0.55 + t * 0.6);
+
+    this.shellTrailTimer -= dt;
+    if (this.shellTrailTimer <= 0) {
+      this.shellTrailTimer = 0.014;
+      const count = this.reducedMotion ? 2 : 3;
+      for (let i = 0; i < count; i += 1) {
+        this.addSpark(
+          shell.x + (this.rng() - 0.5) * 0.05,
+          shell.y + (this.rng() - 0.5) * 0.05,
+          (this.rng() - 0.5) * 0.1,
+          (this.rng() - 0.5) * 0.35,
+          -this.rng() * 0.55,
+          (this.rng() - 0.5) * 0.2,
+          0.38 + this.rng() * 0.35,
+          0.017 + this.rng() * 0.008,
+          [1.0, 0.52 + this.rng() * 0.2, 0.2],
+          2.2 + this.rng() * 1.8,
+          0.035,
+        );
+      }
+    }
+  }
+
+  private burst(): void {
+    const spec = this.spec;
+    if (!spec) return;
+    this.shell = null;
+    this.flash = 2.0;
+    this.flashAge = 0;
+    this.flashX = 0;
+    this.flashY = 0;
+    this.justBurst = true;
+
+    const coreRgb: [number, number, number] = [1.0, 0.82, 0.58];
+    for (let i = 0; i < 4; i += 1) {
+      this.stars.push({
+        x: (this.rng() - 0.5) * 0.25,
+        y: (this.rng() - 0.5) * 0.25,
+        z: 0,
+        vx: (this.rng() - 0.5) * 0.2,
+        vy: (this.rng() - 0.5) * 0.2,
+        vz: 0,
+        age: 0,
+        life: 0.16 + this.rng() * 0.12,
+        size: 0.2 + this.rng() * 0.12,
+        baseIntensity: 6 + this.rng() * 2.5,
+        intensity: 6,
+        trail: 0.02,
+        rgb: coreRgb,
+        kind: 'botan',
+        seed: this.rng(),
+        spawned: true,
+        settled: false,
+        active: true,
+        shedTimer: 0,
+        hold: true,
+        gravity: 1,
+      });
+    }
+
+    for (const star of spec.stars) {
+      if (star.delay > 0) {
+        this.pending.push({ at: spec.burstTime + star.delay, star });
+      } else {
+        this.spawnStar(star);
+      }
+    }
+    this.pending.sort((a, b) => a.at - b.at);
+    this.starIndex = 0;
+
+    this.addSmoke(0, 0, this.reducedMotion ? 6 : 14, 1, 1);
+  }
+
+  private spawnStar(star: StarSpec): void {
+    const free = star.hold === false;
+    this.stars.push({
+      x: free ? star.x : 0,
+      y: free ? star.y : 0,
+      z: 0,
+      vx: star.vx,
+      vy: star.vy,
+      vz: 0,
+      age: 0,
+      life: star.life,
+      size: star.size,
+      baseIntensity: star.intensity,
+      intensity: star.intensity,
+      trail: star.trail,
+      rgb: [star.rgb[0], star.rgb[1], star.rgb[2]],
+      kind: star.kind,
+      seed: star.seed,
+      spawned: false,
+      settled: false,
+      active: true,
+      shedTimer: 0.05 + star.seed * 0.25,
+      hold: star.hold !== false,
+      gravity: free ? (star.gravity ?? 1) : 1,
+    });
+  }
+
+  private spawnPending(): void {
+    if (!this.pending.length) return;
+    let index = 0;
+    while (index < this.pending.length && this.pending[index].at <= this.time) {
+      this.spawnStar(this.pending[index].star);
+      index += 1;
+    }
+    if (index) this.pending.splice(0, index);
+  }
+
+  private addSmoke(cx: number, cy: number, count: number, spread: number, sizeScale: number): void {
+    for (let i = 0; i < count; i += 1) {
+      const angle = this.rng() * Math.PI * 2;
+      const radius = this.rng() * 1.25 * spread;
+      const life = 2.2 + this.rng() * 1.3;
+      const baseOpacity = 0.016 + this.rng() * 0.026;
+      this.smoke.push({
+        x: cx + Math.cos(angle) * radius,
+        y: cy + Math.sin(angle) * radius * 0.7,
+        z: (this.rng() - 0.5) * 2.2,
+        vx: Math.cos(angle) * (0.1 + this.rng() * 0.22) * spread,
+        vy: Math.sin(angle) * (0.1 + this.rng() * 0.2) * spread + 0.06,
+        vz: (this.rng() - 0.5) * 0.08,
+        age: 0,
+        life,
+        size: (1.5 + this.rng() * 2.1) * sizeScale,
+        rotation: this.rng() * Math.PI * 2,
+        rotationSpeed: (this.rng() - 0.5) * 0.18,
+        opacity: baseOpacity,
+        baseOpacity,
+        warm: 0.8,
+        variant: this.smokeVariant++ % 4,
+        active: true,
+      });
+    }
+  }
+
+  private checkSatellites(): void {
+    const spec = this.spec;
+    if (!spec) return;
+    for (const pending of this.satellites) {
+      if (pending.fired) continue;
+      if (this.time < spec.burstTime + pending.spec.delay) continue;
+      pending.fired = true;
+      this.igniteSatellite(pending.spec);
+    }
+  }
+
+  private igniteSatellite(sat: SatelliteSpec): void {
+    for (const star of sat.stars) {
+      this.stars.push({
+        x: sat.x,
+        y: sat.y,
+        z: 0,
+        vx: star.vx,
+        vy: star.vy,
+        vz: 0,
+        age: 0,
+        life: star.life,
+        size: star.size,
+        baseIntensity: star.intensity,
+        intensity: star.intensity,
+        trail: star.trail,
+        rgb: [star.rgb[0], star.rgb[1], star.rgb[2]],
+        kind: star.kind,
+        seed: star.seed,
+        spawned: false,
+        settled: false,
+        active: true,
+        shedTimer: 0.05 + star.seed * 0.25,
+        hold: false,
+        gravity: 0.5,
+      });
+    }
+    this.flash = Math.max(this.flash, sat.flare);
+    this.flashAge = 0;
+    this.flashX = sat.x;
+    this.flashY = sat.y;
+    this.justBurst = true;
+    this.addSmoke(sat.x, sat.y, this.reducedMotion ? 3 : 8, 0.75, 0.62);
+  }
+
+  private updateStars(dt: number): void {
+    for (let i = 0; i < this.stars.length; i += 1) {
+      const star = this.stars[i];
+      if (!star.active) continue;
+      star.age += dt;
+      if (star.age >= star.life) {
+        star.active = false;
+        if (
+          star.kind !== 'crackle' &&
+          star.seed < 0.045 &&
+          this.sparks.length < 760
+        ) {
+          this.addSpark(
+            star.x,
+            star.y,
+            star.z,
+            (this.rng() - 0.5) * 0.16,
+            -0.1 - this.rng() * 0.22,
+            (this.rng() - 0.5) * 0.1,
+            0.5 + this.rng() * 0.5,
+            0.009 + this.rng() * 0.006,
+            star.rgb,
+            2.2 + this.rng() * 1.2,
+            0.02,
+          );
+        }
+        continue;
+      }
+      if (!star.settled) {
+        if (star.hold && star.age >= TARGET_TIME) {
+          star.vx *= 0.08;
+          star.vy *= 0.08;
+          star.settled = true;
+        }
+      }
+      const gravityScale = star.hold && star.settled ? 0.12 : star.gravity;
+      [star.x, star.y, star.vx, star.vy] = rk4Step(
+        star.x,
+        star.y,
+        star.vx,
+        star.vy,
+        dt,
+        gravityScale,
+      );
+      star.intensity = star.baseIntensity * this.starFade(star);
+
+      if (star.seed < 0.08 && this.sparks.length < 780) {
+        star.shedTimer -= dt;
+        if (star.shedTimer <= 0 && star.age < star.life * 0.85) {
+          star.shedTimer = 0.2 + star.seed * 3.2;
+          this.addSpark(
+            star.x,
+            star.y,
+            star.z,
+            star.vx * 0.22 + (this.rng() - 0.5) * 0.28,
+            star.vy * 0.18 - (0.08 + this.rng() * 0.3),
+            star.z + (this.rng() - 0.5) * 0.12,
+            0.35 + this.rng() * 0.45,
+            0.008 + this.rng() * 0.006,
+            star.rgb,
+            1.8 + this.rng() * 1.4,
+            0.018,
+          );
+        }
+      }
+
+      if (
+        star.kind === 'crackle' &&
+        !star.spawned &&
+        star.age > star.life * 0.6 &&
+        star.seed < 0.05 &&
+        this.sparks.length < 520
+      ) {
+        star.spawned = true;
+        const count = this.reducedMotion ? 1 : 2;
+        for (let s = 0; s < count; s += 1) {
+          this.addSpark(
+            star.x,
+            star.y,
+            star.z,
+            (this.rng() - 0.5) * 2.2,
+            (this.rng() - 0.5) * 2.2,
+            (this.rng() - 0.5) * 0.4,
+            0.35 + this.rng() * 0.5,
+            0.012 + this.rng() * 0.008,
+            star.rgb,
+            3.4,
+            0.025,
+          );
+        }
+      }
+    }
+    this.starIndex += dt;
+  }
+
+  private starFade(star: FireworkStar): number {
+    const t = star.age / star.life;
+    let fade = 1;
+    if (star.age < 0.045) fade = star.age / 0.045;
+    if (t > 0.72) fade *= Math.max(0, 1 - (t - 0.72) / 0.28);
+    if (star.kind === 'crackle') {
+      fade *= 0.82 + 0.18 * Math.sin(star.age * 58 + star.seed * 20) ** 2;
+    } else if (star.kind === 'willow') {
+      fade *= 0.88 + 0.12 * Math.sin(star.age * 8 + star.seed * 11);
+    }
+    return Math.max(0, fade);
+  }
+
+  private addSpark(
+    x: number,
+    y: number,
+    z: number,
+    vx: number,
+    vy: number,
+    vz: number,
+    life: number,
+    size: number,
+    rgb: [number, number, number],
+    intensity: number,
+    trail: number,
+  ): void {
+    if (this.sparks.length >= 900) return;
+    this.sparks.push({
+      x,
+      y,
+      z,
+      vx,
+      vy,
+      vz,
+      age: 0,
+      life,
+      size,
+      intensity,
+      trail,
+      rgb,
+      active: true,
+    });
+  }
+
+  private updateSparks(dt: number): void {
+    for (const spark of this.sparks) {
+      if (!spark.active) continue;
+      spark.age += dt;
+      if (spark.age >= spark.life) {
+        spark.active = false;
+        continue;
+      }
+      [spark.x, spark.y, spark.vx, spark.vy] = rk4Step(
+        spark.x,
+        spark.y,
+        spark.vx,
+        spark.vy,
+        dt,
+      );
+      spark.intensity *= 1 - dt * 0.55;
+    }
+  }
+
+  private updateSmoke(dt: number): void {
+    for (const puff of this.smoke) {
+      if (!puff.active) continue;
+      puff.age += dt;
+      if (puff.age >= puff.life) {
+        puff.active = false;
+        continue;
+      }
+      const t = puff.age / puff.life;
+      puff.x += puff.vx * dt;
+      puff.y += puff.vy * dt;
+      puff.z += puff.vz * dt;
+      puff.vx *= 1 - dt * 0.22;
+      puff.vy *= 1 - dt * 0.20;
+      puff.size += dt * 0.72;
+      puff.rotation += puff.rotationSpeed * dt;
+      puff.warm = Math.max(0, 1 - t * 3.2);
+      puff.opacity =
+        puff.baseOpacity *
+        smoothstep(0, 0.06, t) *
+        (1 - smoothstep(0.58, 1, t)) *
+        (1 + puff.warm * 0.2);
+    }
+  }
+
+  private updateCamera(dt: number): void {
+    const spec = this.spec;
+    if (!spec) return;
+    const t = this.time;
+    const intro = smoothstep(0, spec.burstTime + 0.25, t);
+    const settle = smoothstep(spec.burstTime, spec.burstTime + 2.2, t);
+    this.cameraZ = 20.6 - intro * 2.6 - settle * 0.35;
+    this.cameraTargetY = -1.5;
+    this.cameraY += (this.cameraTargetY - this.cameraY) * Math.min(1, dt * 2.2);
+
+    if (this.reducedMotion) {
+      this.shakeX = 0;
+      this.shakeY = 0;
+      return;
+    }
+    const shake = this.flash * 0.018;
+    this.shakeX = Math.sin(t * 73.0) * shake;
+    this.shakeY = Math.cos(t * 61.0) * shake * 0.7;
+  }
+
+  get progress(): number {
+    return this.spec ? Math.min(1, this.time / SHOW_DURATION) : 0;
+  }
+
+  get isFinished(): boolean {
+    return this.time >= SHOW_DURATION - 0.8;
+  }
+
+  get targetVisible(): boolean {
+    return this.time >= (this.spec?.burstTime ?? BURST_TIME) + TARGET_TIME - 0.08;
+  }
+}

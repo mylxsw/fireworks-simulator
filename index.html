@@ -1,0 +1,294 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no"
+    />
+    <meta name="theme-color" content="#070b18" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <meta
+      name="description"
+      content="花火实验室：画什么，天上就放什么。一个用 WebGL2 实时渲染的互动烟花 Demo。"
+    />
+    <title>花火实验室 · 画什么，天上就放什么</title>
+  </head>
+  <body>
+    <div id="app" data-scene="draw">
+      <section class="scene scene-draw" id="drawScene" aria-label="烟花创作">
+        <header class="topbar">
+          <div class="brand">
+            <div class="brand-mark" aria-hidden="true">花</div>
+            <div class="brand-copy">
+              <h1>花火实验室</h1>
+              <p>画什么，天上就放什么</p>
+            </div>
+          </div>
+          <div class="top-actions">
+            <button
+              id="presetBtn"
+              class="ghost-btn"
+              type="button"
+              aria-haspopup="dialog"
+              aria-controls="presetSheet"
+              title="灵感模板"
+            >
+              <span class="ghost-spark" aria-hidden="true">✦</span>灵感
+            </button>
+            <button
+              id="soundTop"
+              class="icon-btn"
+              type="button"
+              aria-label="切换声音"
+              title="切换声音"
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M5 9v6h3l4 3V6L8 9H5Z" />
+                <path d="M15.5 8.5a5 5 0 0 1 0 7" />
+                <path d="M18 6a8.5 8.5 0 0 1 0 12" />
+              </svg>
+            </button>
+          </div>
+        </header>
+
+        <main class="stage" id="stage">
+          <div class="paper-shell" id="paperShell">
+            <div class="paper-grain" aria-hidden="true"></div>
+            <canvas id="paper" aria-label="绘画画布"></canvas>
+            <div class="paper-hint" id="paperHint">
+              <span>画颗心、写个名字，或者从「灵感」挑一个</span>
+              <small>停笔后点击「发射」</small>
+            </div>
+            <div class="paper-tools" role="toolbar" aria-label="画布工具">
+              <button
+                class="paper-tool is-active"
+                data-tool="pen"
+                type="button"
+                aria-label="画笔"
+                title="画笔"
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="m4 20 4.2-1 10-10a2.1 2.1 0 0 0-3-3l-10 10L4 20Z" />
+                  <path d="m13.5 6.5 4 4" />
+                </svg>
+              </button>
+              <button
+                class="paper-tool"
+                data-tool="eraser"
+                type="button"
+                aria-label="橡皮，擦掉整笔"
+                title="橡皮（整笔）"
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="m4 16 7-7 7 7-3 3H7l-3-3Z" />
+                  <path d="m9 11 7 7" />
+                  <path d="M4 20h16" />
+                </svg>
+              </button>
+              <span class="tool-sep" aria-hidden="true"></span>
+              <button
+                id="undoBtn"
+                class="paper-tool"
+                type="button"
+                aria-label="撤销"
+                title="撤销"
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M9 7 4 12l5 5" />
+                  <path d="M4 12h9a6 6 0 0 1 6 6" />
+                </svg>
+              </button>
+              <button
+                id="redoBtn"
+                class="paper-tool"
+                type="button"
+                aria-label="重做"
+                title="重做"
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="m15 7 5 5-5 5" />
+                  <path d="M20 12h-9a6 6 0 0 0-6 6" />
+                </svg>
+              </button>
+              <button
+                id="clearBtn"
+                class="paper-tool"
+                type="button"
+                aria-label="清空画布"
+                title="清空"
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M5 7h14" />
+                  <path d="M9 7V5h6v2" />
+                  <path d="m7 7 1 13h8l1-13" />
+                </svg>
+              </button>
+            </div>
+            <div class="paper-badge" aria-hidden="true">2:3</div>
+          </div>
+        </main>
+
+        <section class="dock" aria-label="创作设置">
+          <div class="dock-row">
+            <span class="dock-label">城市</span>
+            <div class="cities" id="cities" role="radiogroup" aria-label="城市背景"></div>
+          </div>
+          <div class="dock-row">
+            <span class="dock-label">颜色</span>
+            <div class="swatches" id="swatches" role="radiogroup" aria-label="烟花颜色"></div>
+          </div>
+          <div class="dock-row">
+            <span class="dock-label">星型</span>
+            <div class="kinds" id="kinds" role="radiogroup" aria-label="星型"></div>
+          </div>
+          <div class="dock-row dock-row--last">
+            <label class="size-control">
+              <span class="dock-label">笔粗</span>
+              <input
+                id="sizeRange"
+                type="range"
+                min="1.2"
+                max="9"
+                step="0.2"
+                value="4.2"
+                aria-label="笔粗"
+              />
+              <span class="size-dot" id="sizeDot" aria-hidden="true"></span>
+            </label>
+            <button id="launchBtn" class="launch-btn" type="button">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M12 3c3 2.4 4.5 5.4 4.5 9 0 1.4-.3 2.7-.9 4l-3.6-2-3.6 2c-.6-1.3-.9-2.6-.9-4 0-3.6 1.5-6.6 4.5-9Z" />
+                <path d="M9.5 17.5 12 21l2.5-3.5" />
+              </svg>
+              <span>发射</span>
+            </button>
+          </div>
+        </section>
+
+        <div class="preset-scrim" id="presetScrim" aria-hidden="true"></div>
+        <section
+          class="preset-sheet"
+          id="presetSheet"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="presetTitle"
+          aria-hidden="true"
+          inert
+        >
+          <header class="preset-head">
+            <div>
+              <span class="preset-kicker">QUICK START</span>
+              <h2 id="presetTitle">挑一个灵感</h2>
+            </div>
+            <button id="presetClose" class="icon-btn" type="button" aria-label="关闭灵感模板">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="m6 6 12 12" />
+                <path d="m18 6-12 12" />
+              </svg>
+            </button>
+          </header>
+
+          <div class="preset-tabs" role="tablist" aria-label="灵感类型">
+            <button
+              class="preset-tab is-active"
+              type="button"
+              role="tab"
+              aria-selected="true"
+              data-preset-tab="shapes"
+            >
+              形状
+            </button>
+            <button
+              class="preset-tab"
+              type="button"
+              role="tab"
+              aria-selected="false"
+              data-preset-tab="text"
+            >
+              文字
+            </button>
+          </div>
+
+          <div class="preset-panel is-active" data-preset-panel="shapes" role="tabpanel">
+            <div class="shape-grid" id="shapeGrid"></div>
+            <p class="preset-note">点一下就会加到画布，随时可以撤销。</p>
+          </div>
+
+          <div class="preset-panel" data-preset-panel="text" role="tabpanel">
+            <div class="text-stage">
+              <canvas id="textPreview" width="240" height="360" aria-label="文字星点预览"></canvas>
+              <span class="text-stage-label">星点预览</span>
+            </div>
+            <textarea
+              id="textInput"
+              class="text-field"
+              rows="1"
+              maxlength="48"
+              autocomplete="off"
+              spellcheck="false"
+              placeholder="写点什么，回车可换行"
+              aria-label="烟花文字"
+            >新年快乐</textarea>
+            <div class="preset-row">
+              <span class="preset-label">字体</span>
+              <div class="preset-chips" id="fontChips"></div>
+            </div>
+            <div class="preset-row">
+              <span class="preset-label">排布</span>
+              <div class="preset-chips" id="layoutChips"></div>
+            </div>
+            <div class="quick-texts" id="quickTexts"></div>
+            <button id="addTextBtn" class="primary-btn preset-add" type="button">加到画布</button>
+          </div>
+        </section>
+      </section>
+
+      <section class="scene scene-show" id="showScene" aria-label="夜空演出" aria-hidden="true">
+        <canvas id="fx" aria-label="烟花演出画布"></canvas>
+        <div class="show-vignette" aria-hidden="true"></div>
+
+        <header class="show-top">
+          <button id="backBtn" class="icon-btn glow" type="button" aria-label="返回画布">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="m15 5-7 7 7 7" />
+            </svg>
+          </button>
+          <div class="show-title">
+            <span>LIVE</span>
+            <strong>夜空演出</strong>
+          </div>
+          <button
+            id="soundShow"
+            class="icon-btn glow"
+            type="button"
+            aria-label="切换声音"
+            title="切换声音"
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M5 9v6h3l4 3V6L8 9H5Z" />
+              <path d="M15.5 8.5a5 5 0 0 1 0 7" />
+              <path d="M18 6a8.5 8.5 0 0 1 0 12" />
+            </svg>
+          </button>
+        </header>
+
+        <div class="show-hint" id="showHint">轻触夜空，再放一发</div>
+
+        <div class="result-card" id="resultCard" role="dialog" aria-label="烟花结果">
+          <div class="result-kicker">YOUR FIREWORK</div>
+          <h2>你的烟花，升空了。</h2>
+          <p id="resultMeta">画布上的每一笔，都变成了今晚的星。</p>
+          <div class="result-actions">
+            <button id="saveBtn" class="primary-btn" type="button">保存照片</button>
+            <button id="againBtn" class="secondary-btn" type="button">再放一次</button>
+            <button id="editBtn" class="secondary-btn" type="button">再画一张</button>
+          </div>
+        </div>
+      </section>
+
+      <div class="toast" id="toast" role="status" aria-live="polite"></div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
