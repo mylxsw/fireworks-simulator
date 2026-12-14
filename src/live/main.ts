@@ -1,0 +1,478 @@
+import './live.css';
+import { BACKDROPS, DEFAULT_BACKDROP, type BackdropSpec } from '../backdrops';
+import { ShowAudio } from '../audio/audio';
+import { compileFirework } from '../firework/compiler';
+import { ShowSimulation } from '../firework/simulation';
+import { buildTextPreset } from '../presets';
+import { ShowRenderer } from '../render/renderer';
+import {
+  COLOR_BY_ID,
+  type ColorId,
+  type FireworkSpec,
+  type StarKind,
+} from '../firework/types';
+
+interface LiveRequest {
+  id: string;
+  user: string;
+  text: string;
+  createdAt: number;
+  index: number;
+  startedAt?: number;
+}
+
+interface LiveCity {
+  id: string;
+  name: string;
+}
+
+interface LiveState {
+  paused: boolean;
+  showNickname: boolean;
+  soundEnabled: boolean;
+  city: string;
+  cities: LiveCity[];
+  nowPlaying: LiveRequest | null;
+  queue: LiveRequest[];
+  playedCount: number;
+}
+
+type StateEvent = LiveState & { type: 'state' };
+type LiveEvent = StateEvent | { type: 'skip'; id: string };
+
+function byId<T extends HTMLElement>(id: string): T {
+  const node = document.getElementById(id);
+  if (!node) throw new Error(`Missing element #${id}`);
+  return node as T;
+}
+
+const app = byId<HTMLDivElement>('liveApp');
+const idleBackdrop = byId<HTMLImageElement>('liveBackdrop');
+const fx = byId<HTMLCanvasElement>('liveFx');
+const queueCountEl = byId<HTMLElement>('liveQueueCount');
+const playedCountEl = byId<HTMLElement>('livePlayedCount');
+const liveNext = byId<HTMLElement>('liveNext');
+const liveNow = byId<HTMLElement>('liveNow');
+const liveNowUser = byId<HTMLElement>('liveNowUser');
+const liveNowText = byId<HTMLElement>('liveNowText');
+const liveNowMeta = byId<HTMLElement>('liveNowMeta');
+const liveNotice = byId<HTMLElement>('liveNotice');
+const liveAudioHint = byId<HTMLButtonElement>('liveAudioHint');
+
+const params = new URLSearchParams(window.location.search);
+const urlToken = params.get('token');
+if (urlToken) sessionStorage.setItem('hanabi-live-token', urlToken);
+const token = urlToken ?? sessionStorage.getItem('hanabi-live-token') ?? '';
+
+const LIVE_COLORS: ColorId[] = ['gold', 'white', 'yellow', 'blue', 'red', 'violet'];
+const LIVE_KIND: StarKind = 'botan';
+
+const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+const audio = new ShowAudio();
+const sim = new ShowSimulation();
+
+let state: LiveState = {
+  paused: false,
+  showNickname: true,
+  soundEnabled: true,
+  city: DEFAULT_BACKDROP.id,
+  cities: BACKDROPS.map((item) => ({ id: item.id, name: item.name })),
+  nowPlaying: null,
+  queue: [],
+  playedCount: 0,
+};
+
+let renderer: ShowRenderer | null = null;
+let rendererPromise: Promise<ShowRenderer | null> | null = null;
+let livePlaying: LiveRequest | null = null;
+let currentSpec: FireworkSpec | null = null;
+let currentColor: ColorId = 'gold';
+let currentBackdrop: BackdropSpec = DEFAULT_BACKDROP;
+let idleCityId = '';
+let rafId = 0;
+let lastFrame = 0;
+let nextPending = false;
+let nextTimer = 0;
+let nextAllowedAt = 0;
+let noticeTimer = 0;
+let connected = false;
+let audioUnlocked = false;
+let eventSource: EventSource | null = null;
+
+function api(path: string, init: RequestInit = {}): Promise<Response> {
+  const headers = new Headers(init.headers);
+  if (token) headers.set('x-live-token', token);
+  return fetch(path, { ...init, headers });
+}
+
+async function postJSON(path: string, body: unknown): Promise<Response | null> {
+  try {
+    return await api(path, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+  } catch (error) {
+    console.error(error);
+    return null;
+  }
+}
+
+function showNotice(message: string, sticky = false): void {
+  liveNotice.hidden = false;
+  liveNotice.textContent = message;
+  window.clearTimeout(noticeTimer);
+  if (!sticky) {
+    noticeTimer = window.setTimeout(hideNotice, 3200);
+  }
+}
+
+function hideNotice(): void {
+  window.clearTimeout(noticeTimer);
+  liveNotice.hidden = true;
+}
+
+function updateSoundHint(): void {
+  liveAudioHint.classList.toggle('is-hidden', !state.soundEnabled || audioUnlocked);
+}
+
+async function unlockAudio(): Promise<void> {
+  await audio.unlock();
+  audioUnlocked = audio.running;
+  updateSoundHint();
+}
+
+function applyIdleCity(id: string): void {
+  const spec = BACKDROPS.find((item) => item.id === id) ?? DEFAULT_BACKDROP;
+  if (idleCityId === spec.id) return;
+  idleCityId = spec.id;
+  idleBackdrop.src = spec.asset;
+}
+
+function colorFor(index: number): ColorId {
+  const safe = Number.isFinite(index) && index > 0 ? Math.floor(index) : 1;
+  return LIVE_COLORS[(safe - 1) % LIVE_COLORS.length];
+}
+
+function setNowCard(request: LiveRequest, color: ColorId): void {
+  currentColor = color;
+  liveNowUser.textContent = state.showNickname ? `来自 @${request.user}` : '来自一位观众';
+  liveNowText.textContent = request.text;
+  liveNowMeta.textContent = `第 ${request.index} 发 · 排队 ${state.queue.length} 人`;
+  liveNow.style.setProperty('--now-accent', COLOR_BY_ID[color].hex);
+}
+
+function updateChrome(): void {
+  queueCountEl.textContent = `排队 ${state.queue.length} 人`;
+  playedCountEl.textContent = `已放 ${state.playedCount} 发`;
+
+  if (state.paused) {
+    liveNext.textContent = '排队已暂停';
+  } else if (state.queue.length) {
+    const next = state.queue[0];
+    liveNext.textContent = state.showNickname ? `下一位：@${next.user}` : '下一位观众';
+  } else {
+    liveNext.textContent = state.nowPlaying ? '下一发准备中' : '等待第一条弹幕';
+  }
+
+  if (livePlaying) {
+    liveNowUser.textContent = state.showNickname ? `来自 @${livePlaying.user}` : '来自一位观众';
+    liveNowMeta.textContent = `第 ${livePlaying.index} 发 · 排队 ${state.queue.length} 人`;
+    liveNow.style.setProperty('--now-accent', COLOR_BY_ID[currentColor].hex);
+  }
+
+  updateSoundHint();
+}
+
+function applyState(next: LiveState): void {
+  state = {
+    ...state,
+    ...next,
+    cities: next.cities?.length ? next.cities : state.cities,
+  };
+  audio.setEnabled(state.soundEnabled);
+  if (state.soundEnabled && !audioUnlocked) {
+    void unlockAudio();
+  }
+  applyIdleCity(state.city);
+  updateChrome();
+  if (!nextPending && !livePlaying && !state.paused && (state.queue.length || state.nowPlaying)) {
+    scheduleNext(120);
+  }
+}
+
+function ensureRenderer(): Promise<ShowRenderer | null> {
+  if (renderer) return Promise.resolve(renderer);
+  if (!rendererPromise) {
+    rendererPromise = ShowRenderer.create(fx)
+      .then((instance) => {
+        renderer = instance;
+        instance.setBackdropGain(0.95);
+        return instance;
+      })
+      .catch((error: unknown) => {
+        console.error(error);
+        rendererPromise = null;
+        return null;
+      });
+  }
+  return rendererPromise;
+}
+
+function startLoop(): void {
+  if (rafId) cancelAnimationFrame(rafId);
+  lastFrame = 0;
+  rafId = requestAnimationFrame(tick);
+}
+
+function stopLoop(): void {
+  if (rafId) cancelAnimationFrame(rafId);
+  rafId = 0;
+  lastFrame = 0;
+}
+
+function tick(now: number): void {
+  const delta = lastFrame ? (now - lastFrame) / 1000 : 1 / 60;
+  lastFrame = now;
+  sim.update(delta);
+  renderer?.render(sim);
+
+  if (currentSpec && sim.time >= currentSpec.duration - 0.55) {
+    finishShow();
+    return;
+  }
+  rafId = requestAnimationFrame(tick);
+}
+
+function failShow(request: LiveRequest, message: string): void {
+  showNotice(message);
+  if (livePlaying?.id === request.id) livePlaying = null;
+  if (state.nowPlaying?.id === request.id) state.nowPlaying = null;
+  currentSpec = null;
+  app.dataset.playing = '0';
+  stopLoop();
+  audio.stopShow(0.2);
+  updateChrome();
+  void postJSON('/api/live/done', { id: request.id });
+  nextAllowedAt = Date.now() + 1000;
+  scheduleNext(1000);
+}
+
+async function startShow(request: LiveRequest): Promise<void> {
+  if (livePlaying) return;
+  livePlaying = request;
+  state.nowPlaying = request;
+
+  const color = colorFor(request.index);
+  const strokes = buildTextPreset(request.text, 'song', 'row', color, LIVE_KIND);
+  if (!strokes.length) {
+    failShow(request, '这条文字暂时放不出来');
+    return;
+  }
+
+  let spec: FireworkSpec;
+  try {
+    spec = compileFirework(strokes);
+  } catch (error) {
+    console.error(error);
+    failShow(request, '这条文字暂时放不出来');
+    return;
+  }
+
+  setNowCard(request, color);
+  showNotice('正在准备这一发…');
+
+  const instance = await ensureRenderer();
+  if (livePlaying?.id !== request.id) return;
+  if (!instance) {
+    failShow(request, '这台设备暂时无法启动夜空');
+    return;
+  }
+
+  const citySpec = BACKDROPS.find((item) => item.id === state.city) ?? DEFAULT_BACKDROP;
+  if (citySpec.id !== currentBackdrop.id) {
+    const ok = await instance.setBackdrop(citySpec);
+    if (livePlaying?.id !== request.id) return;
+    if (ok) currentBackdrop = citySpec;
+  }
+
+  currentSpec = spec;
+  hideNotice();
+  instance.resize();
+  sim.start(spec, reducedMotion);
+  instance.render(sim);
+  app.dataset.playing = '1';
+  startLoop();
+  updateChrome();
+
+  void audio.unlock().then(() => {
+    audioUnlocked = audio.running;
+    updateSoundHint();
+    if (livePlaying?.id === request.id && state.soundEnabled) {
+      audio.playShow(
+        spec.burstTime,
+        spec.satellites.map((satellite) => satellite.delay),
+      );
+    }
+  });
+}
+
+function finishShow(): void {
+  if (!livePlaying) return;
+  const request = livePlaying;
+  livePlaying = null;
+  currentSpec = null;
+  stopLoop();
+  app.dataset.playing = '0';
+  audio.stopShow(0.7);
+  state.nowPlaying = null;
+  nextAllowedAt = Date.now() + 1300;
+  updateChrome();
+  void postJSON('/api/live/done', { id: request.id });
+  scheduleNext(1300);
+}
+
+function abortShow(): void {
+  if (!livePlaying) return;
+  livePlaying = null;
+  currentSpec = null;
+  stopLoop();
+  app.dataset.playing = '0';
+  audio.stopShow(0.3);
+  state.nowPlaying = null;
+  nextAllowedAt = Date.now() + 900;
+  updateChrome();
+  scheduleNext(900);
+}
+
+function scheduleNext(delay: number): void {
+  window.clearTimeout(nextTimer);
+  const wait = Math.max(0, delay, nextAllowedAt - Date.now());
+  nextTimer = window.setTimeout(() => {
+    void maybeStartNext();
+  }, wait);
+}
+
+async function maybeStartNext(): Promise<void> {
+  if (livePlaying || nextPending || state.paused) return;
+  if (!state.queue.length && !state.nowPlaying) return;
+  if (Date.now() < nextAllowedAt) {
+    scheduleNext(nextAllowedAt - Date.now());
+    return;
+  }
+
+  nextPending = true;
+  try {
+    const response = await api('/api/live/next', { method: 'POST' });
+    if (response.status === 204) {
+      if (!state.paused && (state.queue.length || state.nowPlaying)) {
+        scheduleNext(1500);
+      }
+      return;
+    }
+    if (!response.ok) throw new Error(`next failed: ${response.status}`);
+    const request = (await response.json()) as LiveRequest;
+    if (!request?.id) return;
+    await startShow(request);
+  } catch (error) {
+    console.error(error);
+    showNotice('直播服务未响应，稍后重试', true);
+    scheduleNext(3000);
+  } finally {
+    nextPending = false;
+  }
+}
+
+async function refreshState(): Promise<void> {
+  try {
+    const response = await api('/api/live/state');
+    if (!response.ok) throw new Error(`state failed: ${response.status}`);
+    const data = (await response.json()) as StateEvent;
+    applyState(data);
+  } catch (error) {
+    console.error(error);
+    showNotice('请先启动直播服务：npm run live', true);
+  }
+}
+
+function connectEvents(): void {
+  eventSource?.close();
+  const suffix = token ? `?token=${encodeURIComponent(token)}` : '';
+  const source = new EventSource(`/api/live/events${suffix}`);
+  eventSource = source;
+
+  source.onopen = () => {
+    connected = true;
+    hideNotice();
+  };
+
+  source.onerror = () => {
+    connected = false;
+    showNotice('直播服务连接中断，正在重连…', true);
+  };
+
+  source.onmessage = (event) => {
+    try {
+      const data = JSON.parse(event.data) as LiveEvent;
+      if (data.type === 'state') {
+        applyState(data);
+      } else if (data.type === 'skip' && livePlaying?.id === data.id) {
+        abortShow();
+      }
+    } catch (error) {
+      console.error(error);
+    }
+  };
+}
+
+async function bootstrap(): Promise<void> {
+  applyIdleCity(state.city);
+  updateChrome();
+  showNotice('正在连接直播服务…');
+  await refreshState();
+  connectEvents();
+
+  window.setInterval(() => {
+    if (!connected) void refreshState();
+    if (!livePlaying && !state.paused && (state.queue.length || state.nowPlaying)) {
+      void maybeStartNext();
+    }
+  }, 3500);
+}
+
+liveAudioHint.addEventListener('click', () => {
+  void unlockAudio();
+});
+
+document.addEventListener(
+  'pointerdown',
+  () => {
+    void unlockAudio();
+  },
+  { once: true },
+);
+
+window.addEventListener('resize', () => {
+  renderer?.resize();
+});
+
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) lastFrame = 0;
+});
+
+window.addEventListener('beforeunload', () => {
+  eventSource?.close();
+  audio.dispose();
+  renderer?.dispose();
+});
+
+if ((import.meta as { env?: { DEV?: boolean } }).env?.DEV) {
+  (window as unknown as Record<string, unknown>).__hanabiLive = {
+    getState: () => state,
+    getPlaying: () => livePlaying,
+    getSpec: () => currentSpec,
+    next: maybeStartNext,
+  };
+}
+
+void bootstrap();

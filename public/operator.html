@@ -1,0 +1,929 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#070b14" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <title>花火实验室 · 直播操作台</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --ink: #f7f0e6;
+        --muted: rgba(247, 240, 230, 0.55);
+        --dim: rgba(247, 240, 230, 0.34);
+        --gold: #ffb35c;
+        --gold-soft: #ffd6a1;
+        --panel: #101623;
+        --panel-2: #0b101a;
+        --line: rgba(255, 255, 255, 0.09);
+        --green: #70e0a8;
+        --red: #ff8075;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        margin: 0;
+        min-height: 100%;
+        background: #070b14;
+        color: var(--ink);
+        font-family: "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", sans-serif;
+        -webkit-font-smoothing: antialiased;
+      }
+
+      body {
+        background:
+          radial-gradient(80% 50% at 12% 0%, rgba(255, 157, 66, 0.09), transparent 60%),
+          radial-gradient(70% 50% at 100% 8%, rgba(97, 168, 255, 0.07), transparent 58%),
+          #070b14;
+      }
+
+      a {
+        color: var(--gold-soft);
+        text-decoration: none;
+      }
+
+      button,
+      input,
+      select {
+        font: inherit;
+      }
+
+      .wrap {
+        width: min(1180px, 100% - 36px);
+        margin: 0 auto;
+        padding: 26px 0 46px;
+      }
+
+      .top {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 20px;
+        padding-bottom: 22px;
+      }
+
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+      }
+
+      .mark {
+        display: grid;
+        place-items: center;
+        width: 42px;
+        height: 42px;
+        border-radius: 50%;
+        border: 1px solid rgba(255, 196, 107, 0.55);
+        background: radial-gradient(circle at 34% 28%, #ffecc0, #ff9d42 56%, #7a2c0c);
+        color: #3a1503;
+        font-family: "Songti SC", "STSong", serif;
+        font-size: 20px;
+        font-weight: 700;
+        box-shadow: 0 0 28px rgba(255, 157, 66, 0.24);
+      }
+
+      .brand h1 {
+        margin: 0;
+        font-family: "Songti SC", "STSong", serif;
+        font-size: 20px;
+        font-weight: 600;
+        letter-spacing: 0.1em;
+      }
+
+      .brand p {
+        margin: 3px 0 0;
+        color: var(--dim);
+        font-size: 10px;
+        letter-spacing: 0.18em;
+      }
+
+      .top-right {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        flex-wrap: wrap;
+        justify-content: flex-end;
+      }
+
+      .status {
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
+        padding: 7px 11px;
+        border: 1px solid var(--line);
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.025);
+        color: var(--muted);
+        font-size: 11px;
+        letter-spacing: 0.04em;
+      }
+
+      .dot {
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        background: var(--red);
+        box-shadow: 0 0 10px rgba(255, 128, 117, 0.6);
+      }
+
+      .dot.on {
+        background: var(--green);
+        box-shadow: 0 0 10px rgba(112, 224, 168, 0.6);
+      }
+
+      .link-btn {
+        display: inline-flex;
+        align-items: center;
+        height: 32px;
+        padding: 0 12px;
+        border: 1px solid rgba(255, 196, 107, 0.25);
+        border-radius: 9px;
+        color: var(--gold-soft);
+        font-size: 11px;
+        letter-spacing: 0.04em;
+      }
+
+      .link-btn:hover {
+        background: rgba(255, 157, 66, 0.08);
+      }
+
+      .grid {
+        display: grid;
+        grid-template-columns: 1.05fr 0.95fr;
+        gap: 16px;
+        align-items: start;
+      }
+
+      .card {
+        border: 1px solid var(--line);
+        border-radius: 18px;
+        background:
+          linear-gradient(160deg, rgba(255, 255, 255, 0.025), transparent 40%),
+          var(--panel);
+        padding: 18px;
+        box-shadow: 0 20px 50px rgba(0, 0, 0, 0.18);
+      }
+
+      .card h2 {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        margin: 0 0 14px;
+        color: rgba(247, 240, 230, 0.84);
+        font-size: 13px;
+        font-weight: 500;
+        letter-spacing: 0.12em;
+      }
+
+      .card h2 small {
+        color: var(--dim);
+        font-size: 10px;
+        font-weight: 400;
+        letter-spacing: 0.04em;
+      }
+
+      .hint {
+        margin: 0 0 14px;
+        color: var(--dim);
+        font-size: 11px;
+        line-height: 1.7;
+      }
+
+      .hint code {
+        padding: 2px 5px;
+        border-radius: 5px;
+        background: rgba(255, 255, 255, 0.055);
+        color: var(--gold-soft);
+        font-size: 10px;
+      }
+
+      .field {
+        display: block;
+        margin-bottom: 12px;
+      }
+
+      .field > span {
+        display: block;
+        margin-bottom: 6px;
+        color: var(--muted);
+        font-size: 11px;
+        letter-spacing: 0.06em;
+      }
+
+      .input,
+      select {
+        width: 100%;
+        height: 40px;
+        padding: 0 11px;
+        border: 1px solid var(--line);
+        border-radius: 10px;
+        outline: none;
+        background: #080d17;
+        color: var(--ink);
+        font-size: 13px;
+        transition: border-color 0.18s ease, background 0.18s ease;
+      }
+
+      .input:focus,
+      select:focus {
+        border-color: rgba(255, 196, 107, 0.55);
+        background: #0a101b;
+      }
+
+      .prefix-row {
+        display: flex;
+        align-items: stretch;
+        overflow: hidden;
+        border: 1px solid var(--line);
+        border-radius: 10px;
+        background: #080d17;
+      }
+
+      .prefix {
+        display: flex;
+        align-items: center;
+        padding: 0 12px;
+        border-right: 1px solid var(--line);
+        color: var(--gold-soft);
+        font-family: "Songti SC", "STSong", serif;
+        font-size: 13px;
+        letter-spacing: 0.08em;
+        white-space: nowrap;
+      }
+
+      .prefix-row .input {
+        border: 0;
+        border-radius: 0;
+        background: transparent;
+      }
+
+      .quick {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        margin: 2px 0 14px;
+      }
+
+      .quick button {
+        padding: 5px 9px;
+        border: 1px dashed rgba(255, 255, 255, 0.13);
+        border-radius: 8px;
+        background: transparent;
+        color: var(--muted);
+        font-size: 10px;
+        cursor: pointer;
+        transition: 0.18s ease;
+      }
+
+      .quick button:hover {
+        border-color: rgba(255, 196, 107, 0.4);
+        color: var(--gold-soft);
+      }
+
+      .primary {
+        width: 100%;
+        height: 42px;
+        border: 0;
+        border-radius: 10px;
+        background: linear-gradient(180deg, #ffd6a1, #ffb35c);
+        color: #361504;
+        font-size: 13px;
+        font-weight: 600;
+        letter-spacing: 0.1em;
+        cursor: pointer;
+        box-shadow: 0 10px 24px rgba(255, 157, 66, 0.18);
+      }
+
+      .primary:hover {
+        filter: brightness(1.04);
+      }
+
+      .primary:disabled {
+        opacity: 0.55;
+        cursor: wait;
+      }
+
+      .feedback {
+        min-height: 18px;
+        margin: 10px 0 0;
+        color: var(--gold-soft);
+        font-size: 11px;
+        line-height: 1.55;
+      }
+
+      .feedback.error {
+        color: var(--red);
+      }
+
+      .feedback.ok {
+        color: var(--green);
+      }
+
+      .now-box {
+        min-height: 82px;
+        padding: 13px 14px;
+        border: 1px solid var(--line);
+        border-left: 3px solid var(--gold);
+        border-radius: 12px;
+        background: linear-gradient(150deg, rgba(255, 179, 92, 0.06), rgba(255, 255, 255, 0.018));
+      }
+
+      .now-empty {
+        color: var(--dim);
+        font-size: 12px;
+        letter-spacing: 0.04em;
+      }
+
+      .now-user {
+        margin: 0 0 4px;
+        color: var(--gold);
+        font-size: 10px;
+        letter-spacing: 0.08em;
+      }
+
+      .now-text {
+        margin: 0;
+        font-family: "Songti SC", "STSong", serif;
+        font-size: 21px;
+        letter-spacing: 0.06em;
+      }
+
+      .now-meta {
+        margin: 6px 0 0;
+        color: var(--dim);
+        font-size: 10px;
+      }
+
+      .controls {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin-top: 12px;
+      }
+
+      .controls button,
+      .settings button {
+        height: 34px;
+        padding: 0 12px;
+        border: 1px solid var(--line);
+        border-radius: 9px;
+        background: rgba(255, 255, 255, 0.025);
+        color: var(--muted);
+        font-size: 11px;
+        cursor: pointer;
+        transition: 0.18s ease;
+      }
+
+      .controls button:hover,
+      .settings button:hover {
+        border-color: rgba(255, 196, 107, 0.35);
+        color: var(--gold-soft);
+      }
+
+      .controls button:disabled {
+        opacity: 0.4;
+        cursor: not-allowed;
+      }
+
+      .controls .danger {
+        border-color: rgba(255, 128, 117, 0.18);
+        color: rgba(255, 128, 117, 0.78);
+      }
+
+      .settings {
+        display: grid;
+        gap: 11px;
+      }
+
+      .toggle {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        color: var(--muted);
+        font-size: 12px;
+      }
+
+      .toggle input {
+        width: 16px;
+        height: 16px;
+        accent-color: #ffb35c;
+      }
+
+      .settings .row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+
+      .settings .row select {
+        flex: 1;
+      }
+
+      .queue-card {
+        grid-column: 1 / -1;
+      }
+
+      .queue-list {
+        display: grid;
+        gap: 0;
+        margin: 0;
+        padding: 0;
+        list-style: none;
+      }
+
+      .queue-item {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        padding: 10px 2px;
+        border-bottom: 1px solid rgba(255, 255, 255, 0.055);
+      }
+
+      .queue-item:last-child {
+        border-bottom: 0;
+      }
+
+      .queue-index {
+        flex: 0 0 22px;
+        color: var(--dim);
+        font-size: 10px;
+        text-align: right;
+      }
+
+      .queue-body {
+        min-width: 0;
+        flex: 1;
+      }
+
+      .queue-user {
+        color: var(--gold);
+        font-size: 10px;
+        letter-spacing: 0.04em;
+      }
+
+      .queue-text {
+        margin-top: 2px;
+        color: var(--ink);
+        font-family: "Songti SC", "STSong", serif;
+        font-size: 15px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .queue-item button {
+        flex: 0 0 auto;
+        padding: 4px 8px;
+        border: 1px solid transparent;
+        border-radius: 7px;
+        background: transparent;
+        color: var(--dim);
+        font-size: 10px;
+        cursor: pointer;
+      }
+
+      .queue-item button:hover {
+        border-color: rgba(255, 128, 117, 0.2);
+        color: var(--red);
+      }
+
+      .empty {
+        margin: 4px 0 0;
+        color: var(--dim);
+        font-size: 11px;
+      }
+
+      .footer {
+        display: flex;
+        justify-content: space-between;
+        gap: 16px;
+        margin-top: 18px;
+        color: var(--dim);
+        font-size: 10px;
+        line-height: 1.7;
+      }
+
+      .footer code {
+        color: rgba(255, 214, 161, 0.6);
+      }
+
+      @media (max-width: 860px) {
+        .grid {
+          grid-template-columns: 1fr;
+        }
+
+        .top {
+          align-items: flex-start;
+          flex-direction: column;
+        }
+
+        .top-right {
+          justify-content: flex-start;
+        }
+
+        .footer {
+          flex-direction: column;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <header class="top">
+        <div class="brand">
+          <span class="mark" aria-hidden="true">花</span>
+          <div>
+            <h1>花火实验室 · 直播操作台</h1>
+            <p>DOUYIN LIVE CONTROL</p>
+          </div>
+        </div>
+        <div class="top-right">
+          <span class="status"><span class="dot" id="statusDot"></span><span id="statusText">连接中…</span></span>
+          <a class="link-btn" id="openLive" href="/live.html" target="_blank" rel="noreferrer">打开直播画面</a>
+        </div>
+      </header>
+
+      <main class="grid">
+        <section class="card">
+          <h2>模拟一条弹幕 <small>本地测试</small></h2>
+          <p class="hint">
+            观众在直播间发送 <code>烟花 新年快乐</code> 即可排队。当前先用本地模拟跑通流程；真实弹幕接入后，由外部服务向
+            <code>POST /api/live/messages</code> 推送 <code>{ user, userId, text }</code>，其中
+            <code>userId</code> 用于去重和冷却。
+          </p>
+          <form id="sendForm">
+            <label class="field">
+              <span>观众昵称</span>
+              <input class="input" id="userInput" maxlength="24" value="测试观众" autocomplete="off" />
+            </label>
+            <label class="field">
+              <span>弹幕内容</span>
+              <div class="prefix-row">
+                <span class="prefix">烟花</span>
+                <input
+                  class="input"
+                  id="contentInput"
+                  maxlength="12"
+                  placeholder="新年快乐"
+                  autocomplete="off"
+                />
+              </div>
+            </label>
+            <div class="quick" id="quick">
+              <button type="button" data-text="新年快乐">新年快乐</button>
+              <button type="button" data-text="生日快乐">生日快乐</button>
+              <button type="button" data-text="平安喜乐">平安喜乐</button>
+              <button type="button" data-text="心想事成">心想事成</button>
+            </div>
+            <button class="primary" id="sendBtn" type="submit">加入队列</button>
+            <p class="feedback" id="feedback" role="status"></p>
+          </form>
+        </section>
+
+        <section class="card">
+          <h2>当前演出 <small id="queueSummary">排队 0 人</small></h2>
+          <div class="now-box" id="nowBox">
+            <span class="now-empty">暂无演出</span>
+          </div>
+          <div class="controls">
+            <button id="pauseBtn" type="button">暂停连播</button>
+            <button id="skipBtn" type="button" disabled>跳过当前</button>
+            <button class="danger" id="clearBtn" type="button">清空待播</button>
+          </div>
+        </section>
+
+        <section class="card settings">
+          <h2>直播设置</h2>
+          <label class="toggle">
+            <span>显示观众昵称</span>
+            <input type="checkbox" id="nicknameToggle" checked />
+          </label>
+          <label class="toggle">
+            <span>开启声音</span>
+            <input type="checkbox" id="soundToggle" checked />
+          </label>
+          <div class="row">
+            <select id="citySelect" aria-label="城市背景"></select>
+          </div>
+          <div class="row">
+            <button id="copyBtn" type="button">复制 OBS 地址</button>
+            <button id="refreshBtn" type="button">刷新状态</button>
+          </div>
+        </section>
+
+        <section class="card queue-card">
+          <h2>排队列表 <small id="queueCount">0 人</small></h2>
+          <ol class="queue-list" id="queueList"></ol>
+          <p class="empty" id="queueEmpty">还没有人排队</p>
+        </section>
+      </main>
+
+      <footer class="footer">
+        <span>发送格式：<code>烟花 + 内容</code>，最多 12 个字符；同一观众同时只能排一单。</span>
+        <span>直播画面供 OBS 浏览器源使用；操作台不要放进直播画面。</span>
+      </footer>
+    </div>
+
+    <script>
+      (() => {
+        const params = new URLSearchParams(location.search);
+        const urlToken = params.get('token');
+        if (urlToken) sessionStorage.setItem('hanabi-live-token', urlToken);
+        const token = urlToken || sessionStorage.getItem('hanabi-live-token') || '';
+
+        const $ = (id) => document.getElementById(id);
+        const statusDot = $('statusDot');
+        const statusText = $('statusText');
+        const openLive = $('openLive');
+        const sendForm = $('sendForm');
+        const userInput = $('userInput');
+        const contentInput = $('contentInput');
+        const sendBtn = $('sendBtn');
+        const feedback = $('feedback');
+        const quick = $('quick');
+        const nowBox = $('nowBox');
+        const queueSummary = $('queueSummary');
+        const queueList = $('queueList');
+        const queueEmpty = $('queueEmpty');
+        const queueCount = $('queueCount');
+        const pauseBtn = $('pauseBtn');
+        const skipBtn = $('skipBtn');
+        const clearBtn = $('clearBtn');
+        const nicknameToggle = $('nicknameToggle');
+        const soundToggle = $('soundToggle');
+        const citySelect = $('citySelect');
+        const copyBtn = $('copyBtn');
+        const refreshBtn = $('refreshBtn');
+
+        let state = {
+          paused: false,
+          showNickname: true,
+          soundEnabled: true,
+          city: 'harbor',
+          cities: [],
+          nowPlaying: null,
+          queue: [],
+          playedCount: 0,
+        };
+        let connected = false;
+        let eventSource = null;
+        let feedbackTimer = 0;
+
+        if (token) {
+          openLive.href = `/live.html?token=${encodeURIComponent(token)}`;
+        }
+
+        function api(path, init = {}) {
+          const headers = new Headers(init.headers || {});
+          if (token) headers.set('x-live-token', token);
+          return fetch(path, { ...init, headers });
+        }
+
+        function setFeedback(message, kind = '') {
+          feedback.textContent = message || '';
+          feedback.className = `feedback${kind ? ` ${kind}` : ''}`;
+          clearTimeout(feedbackTimer);
+          if (message) {
+            feedbackTimer = setTimeout(() => {
+              feedback.textContent = '';
+              feedback.className = 'feedback';
+            }, 4200);
+          }
+        }
+
+        function setConnected(value) {
+          connected = value;
+          statusDot.classList.toggle('on', value);
+          statusText.textContent = value ? '直播服务已连接' : '未连接直播服务';
+        }
+
+        function renderCityOptions() {
+          if (!state.cities.length) return;
+          const current = citySelect.value;
+          if (citySelect.options.length !== state.cities.length) {
+            citySelect.textContent = '';
+            for (const city of state.cities) {
+              const option = document.createElement('option');
+              option.value = city.id;
+              option.textContent = city.name;
+              citySelect.appendChild(option);
+            }
+          }
+          citySelect.value = current || state.city;
+        }
+
+        function renderNow() {
+          nowBox.textContent = '';
+          const now = state.nowPlaying;
+          if (!now) {
+            const empty = document.createElement('span');
+            empty.className = 'now-empty';
+            empty.textContent = '暂无演出';
+            nowBox.appendChild(empty);
+            skipBtn.disabled = true;
+            return;
+          }
+
+          skipBtn.disabled = false;
+          const user = document.createElement('p');
+          user.className = 'now-user';
+          user.textContent = `@${now.user}`;
+          const text = document.createElement('p');
+          text.className = 'now-text';
+          text.textContent = now.text;
+          const meta = document.createElement('p');
+          meta.className = 'now-meta';
+          const time = now.startedAt ? new Date(now.startedAt).toLocaleTimeString() : '';
+          meta.textContent = `第 ${now.index} 发${time ? ` · ${time}` : ''}`;
+          nowBox.append(user, text, meta);
+        }
+
+        function renderQueue() {
+          queueList.textContent = '';
+          queueEmpty.hidden = state.queue.length > 0;
+          queueCount.textContent = `${state.queue.length} 人`;
+          queueSummary.textContent = `排队 ${state.queue.length} 人 · 已放 ${state.playedCount} 发`;
+          clearBtn.disabled = state.queue.length === 0;
+
+          const fragment = document.createDocumentFragment();
+          state.queue.forEach((item, index) => {
+            const li = document.createElement('li');
+            li.className = 'queue-item';
+
+            const number = document.createElement('span');
+            number.className = 'queue-index';
+            number.textContent = String(index + 1).padStart(2, '0');
+
+            const body = document.createElement('div');
+            body.className = 'queue-body';
+            const user = document.createElement('div');
+            user.className = 'queue-user';
+            user.textContent = `@${item.user}`;
+            const text = document.createElement('div');
+            text.className = 'queue-text';
+            text.textContent = item.text;
+            body.append(user, text);
+
+            const remove = document.createElement('button');
+            remove.type = 'button';
+            remove.textContent = '移除';
+            remove.addEventListener('click', () => control('remove', { id: item.id }));
+
+            li.append(number, body, remove);
+            fragment.appendChild(li);
+          });
+          queueList.appendChild(fragment);
+        }
+
+        function render() {
+          pauseBtn.textContent = state.paused ? '继续连播' : '暂停连播';
+          nicknameToggle.checked = Boolean(state.showNickname);
+          soundToggle.checked = Boolean(state.soundEnabled);
+          renderCityOptions();
+          citySelect.value = state.city;
+          renderNow();
+          renderQueue();
+        }
+
+        function applyState(next) {
+          state = {
+            ...state,
+            ...next,
+            cities: next.cities && next.cities.length ? next.cities : state.cities,
+          };
+          render();
+        }
+
+        async function loadState() {
+          try {
+            const response = await api('/api/live/state');
+            if (!response.ok) throw new Error(`state ${response.status}`);
+            const data = await response.json();
+            applyState(data);
+            setConnected(true);
+          } catch (error) {
+            console.error(error);
+            setConnected(false);
+            setFeedback('未连接到直播服务，请先运行 npm run live。', 'error');
+          }
+        }
+
+        async function control(action, extra = {}) {
+          try {
+            const response = await api('/api/live/control', {
+              method: 'POST',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({ action, ...extra }),
+            });
+            const data = await response.json().catch(() => ({}));
+            if (!response.ok || data.ok === false) {
+              throw new Error(data.reason || `control ${response.status}`);
+            }
+            setTimeout(loadState, 120);
+          } catch (error) {
+            console.error(error);
+            setFeedback(error.message || '操作失败', 'error');
+          }
+        }
+
+        function connectEvents() {
+          eventSource?.close();
+          const suffix = token ? `?token=${encodeURIComponent(token)}` : '';
+          const source = new EventSource(`/api/live/events${suffix}`);
+          eventSource = source;
+
+          source.onopen = () => setConnected(true);
+          source.onerror = () => setConnected(false);
+          source.onmessage = (event) => {
+            try {
+              const data = JSON.parse(event.data);
+              if (data.type === 'state') applyState(data);
+            } catch (error) {
+              console.error(error);
+            }
+          };
+        }
+
+        sendForm.addEventListener('submit', async (event) => {
+          event.preventDefault();
+          const user = userInput.value.trim() || '测试观众';
+          const content = contentInput.value.trim();
+          if (!content) {
+            setFeedback('先写点想放的内容', 'error');
+            contentInput.focus();
+            return;
+          }
+
+          sendBtn.disabled = true;
+          setFeedback('正在加入队列…');
+          try {
+            const response = await api('/api/live/messages', {
+              method: 'POST',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({ user, text: `烟花 ${content}` }),
+            });
+            const data = await response.json().catch(() => ({}));
+            if (!response.ok || !data.ok) {
+              throw new Error(data.reason || '加入失败');
+            }
+            contentInput.value = '';
+            setFeedback(`已加入队列：烟花 ${content}`, 'ok');
+            contentInput.focus();
+          } catch (error) {
+            console.error(error);
+            setFeedback(error.message || '加入失败', 'error');
+          } finally {
+            sendBtn.disabled = false;
+          }
+        });
+
+        quick.addEventListener('click', (event) => {
+          const target = event.target.closest('button[data-text]');
+          if (!target) return;
+          contentInput.value = target.dataset.text || '';
+          contentInput.focus();
+        });
+
+        pauseBtn.addEventListener('click', () => control(state.paused ? 'resume' : 'pause'));
+        skipBtn.addEventListener('click', () => control('skip'));
+        clearBtn.addEventListener('click', () => {
+          if (state.queue.length && !confirm('清空所有待播烟花？当前正在播放的这一发不会中断。')) return;
+          control('clear');
+        });
+        nicknameToggle.addEventListener('change', () =>
+          control('nickname', { value: nicknameToggle.checked }),
+        );
+        soundToggle.addEventListener('change', () =>
+          control('sound', { value: soundToggle.checked }),
+        );
+        citySelect.addEventListener('change', () => control('city', { city: citySelect.value }));
+        refreshBtn.addEventListener('click', loadState);
+
+        copyBtn.addEventListener('click', async () => {
+          const url = `${location.origin}/live.html${token ? `?token=${encodeURIComponent(token)}` : ''}`;
+          try {
+            await navigator.clipboard.writeText(url);
+            setFeedback('已复制直播画面地址，可直接粘贴到 OBS 浏览器源。', 'ok');
+          } catch {
+            window.prompt('复制这个地址到 OBS 浏览器源：', url);
+          }
+        });
+
+        setInterval(() => {
+          if (!connected) loadState();
+        }, 2000);
+
+        void loadState();
+        connectEvents();
+      })();
+    </script>
+  </body>
+</html>

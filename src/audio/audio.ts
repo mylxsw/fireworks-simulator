@@ -95,6 +95,10 @@ export class ShowAudio {
     return typeof window !== 'undefined' && 'AudioContext' in window;
   }
 
+  get running(): boolean {
+    return this.ctx?.state === 'running';
+  }
+
   async unlock(): Promise<void> {
     const ctx = this.ensure();
     if (!ctx) return;

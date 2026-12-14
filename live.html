@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no"
+    />
+    <meta name="theme-color" content="#03050b" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <meta name="description" content="花火实验室直播画面：发弹幕，放一朵自己的烟花。" />
+    <title>花火实验室 · 直播画面</title>
+  </head>
+  <body>
+    <div id="liveApp" data-playing="0">
+      <img id="liveBackdrop" class="live-backdrop" alt="" decoding="async" />
+      <canvas id="liveFx" class="live-fx" aria-label="烟花演出画面"></canvas>
+      <div class="live-vignette" aria-hidden="true"></div>
+
+      <header class="live-top">
+        <div class="live-brand">
+          <span class="live-mark" aria-hidden="true">花</span>
+          <span class="live-brand-name">花火实验室</span>
+          <span class="live-badge">LIVE</span>
+        </div>
+        <div class="live-stats" aria-live="polite">
+          <span id="liveQueueCount">排队 0 人</span>
+          <span class="live-stat-sep" aria-hidden="true">·</span>
+          <span id="livePlayedCount">已放 0 发</span>
+        </div>
+      </header>
+
+      <section class="live-idle" id="liveIdle">
+        <p class="live-kicker">DOUYIN LIVE</p>
+        <h1>发一条弹幕<br />放一朵自己的烟花</h1>
+        <p class="live-rule">发送 <strong>「烟花 新年快乐」</strong> 加入排队</p>
+        <p class="live-sub">轮到你时，你的文字会在夜空绽放</p>
+        <div class="live-next" id="liveNext">等待第一条弹幕</div>
+      </section>
+
+      <section class="live-now" id="liveNow" aria-live="polite">
+        <span class="live-now-accent" aria-hidden="true"></span>
+        <div class="live-now-body">
+          <p class="live-now-user" id="liveNowUser">来自 @观众</p>
+          <p class="live-now-text" id="liveNowText">新年快乐</p>
+          <p class="live-now-meta" id="liveNowMeta">第 1 发 · 排队 0 人</p>
+        </div>
+      </section>
+
+      <div class="live-notice" id="liveNotice" role="status" hidden></div>
+
+      <button class="live-audio-hint" id="liveAudioHint" type="button">
+        点击画面开启声音
+      </button>
+    </div>
+    <script type="module" src="/src/live/main.ts"></script>
+  </body>
+</html>

@@ -1,0 +1,464 @@
+:root {
+  color-scheme: dark;
+  --ink: #fff6e9;
+  --muted: rgba(255, 246, 233, 0.56);
+  --dim: rgba(255, 246, 233, 0.36);
+  --gold: #ffb35c;
+  --gold-soft: #ffd6a1;
+  --panel: rgba(7, 10, 19, 0.58);
+  --line: rgba(255, 255, 255, 0.12);
+  --now-accent: #ffc46b;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+  background: #03050b;
+}
+
+body {
+  font-family: "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", sans-serif;
+  color: var(--ink);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+button {
+  font: inherit;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+#liveApp {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  isolation: isolate;
+  background: #03050b;
+}
+
+.live-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 56%;
+  filter: brightness(0.84) saturate(1.08) contrast(1.02);
+  transform: scale(1.07);
+  transform-origin: 50% 58%;
+  animation: liveDrift 34s ease-in-out infinite alternate;
+  transition: opacity 0.8s ease;
+}
+
+.live-fx {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  display: block;
+  opacity: 0;
+  transition: opacity 0.55s ease;
+}
+
+#liveApp[data-playing="1"] .live-fx {
+  opacity: 1;
+}
+
+#liveApp[data-playing="1"] .live-backdrop {
+  opacity: 0;
+  animation-play-state: paused;
+}
+
+.live-vignette {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  background:
+    linear-gradient(
+      180deg,
+      rgba(2, 4, 10, 0.5) 0%,
+      transparent 20%,
+      transparent 68%,
+      rgba(2, 4, 10, 0.78) 100%
+    ),
+    radial-gradient(120% 90% at 50% 45%, transparent 48%, rgba(0, 0, 0, 0.42) 100%);
+}
+
+.live-top {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  padding:
+    clamp(20px, 3.2vw, 46px)
+    clamp(22px, 4vw, 64px);
+  pointer-events: none;
+}
+
+.live-brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  text-shadow: 0 2px 18px rgba(0, 0, 0, 0.6);
+}
+
+.live-mark {
+  display: grid;
+  place-items: center;
+  width: clamp(34px, 3.2vw, 46px);
+  height: clamp(34px, 3.2vw, 46px);
+  border-radius: 50%;
+  border: 1px solid rgba(255, 196, 107, 0.55);
+  background:
+    radial-gradient(circle at 34% 28%, rgba(255, 236, 190, 0.95), rgba(255, 157, 66, 0.5) 55%, rgba(120, 44, 12, 0.3));
+  color: #3a1503;
+  font-family: "Songti SC", "STSong", "Noto Serif SC", serif;
+  font-size: clamp(16px, 1.5vw, 21px);
+  font-weight: 700;
+  box-shadow:
+    0 0 28px rgba(255, 157, 66, 0.32),
+    0 1px 0 rgba(255, 255, 255, 0.45) inset;
+}
+
+.live-brand-name {
+  font-family: "Songti SC", "STSong", "Noto Serif SC", serif;
+  font-size: clamp(18px, 1.8vw, 26px);
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  white-space: nowrap;
+}
+
+.live-badge {
+  padding: 3px 8px 2px;
+  border: 1px solid rgba(255, 179, 92, 0.6);
+  border-radius: 999px;
+  color: var(--gold-soft);
+  font-size: clamp(8px, 0.72vw, 10px);
+  letter-spacing: 0.24em;
+  line-height: 1.4;
+}
+
+.live-stats {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 13px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 999px;
+  background: rgba(5, 8, 16, 0.34);
+  color: var(--muted);
+  font-size: clamp(10px, 0.92vw, 12px);
+  letter-spacing: 0.08em;
+  white-space: nowrap;
+  backdrop-filter: blur(10px);
+}
+
+.live-stat-sep {
+  color: var(--dim);
+}
+
+.live-idle {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0;
+  padding:
+    clamp(90px, 12vh, 150px)
+    clamp(24px, 6vw, 96px)
+    clamp(70px, 10vh, 120px);
+  text-align: center;
+  background:
+    radial-gradient(70% 60% at 50% 46%, rgba(6, 9, 18, 0.58), rgba(3, 5, 11, 0.2) 70%, transparent);
+  transition: opacity 0.55s ease, transform 0.55s ease, visibility 0.55s;
+}
+
+#liveApp[data-playing="1"] .live-idle {
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(-12px);
+}
+
+.live-kicker {
+  margin: 0 0 clamp(14px, 1.6vh, 22px);
+  color: var(--gold);
+  font-size: clamp(9px, 0.9vw, 12px);
+  letter-spacing: 0.5em;
+  text-indent: 0.5em;
+  text-shadow: 0 2px 18px rgba(0, 0, 0, 0.7);
+}
+
+.live-idle h1 {
+  margin: 0;
+  font-family: "Songti SC", "STSong", "Noto Serif SC", serif;
+  font-size: clamp(38px, 5.4vw, 82px);
+  font-weight: 500;
+  line-height: 1.16;
+  letter-spacing: 0.04em;
+  color: #fff4e2;
+  text-shadow:
+    0 3px 26px rgba(0, 0, 0, 0.6),
+    0 0 70px rgba(255, 179, 92, 0.1);
+}
+
+.live-rule {
+  margin: clamp(18px, 2.4vh, 30px) 0 0;
+  color: rgba(255, 246, 233, 0.72);
+  font-size: clamp(15px, 1.42vw, 22px);
+  letter-spacing: 0.06em;
+}
+
+.live-rule strong {
+  display: inline-block;
+  margin-left: 4px;
+  padding: 3px 12px 4px;
+  border: 1px solid rgba(255, 196, 107, 0.38);
+  border-radius: 10px;
+  background: rgba(255, 157, 66, 0.1);
+  color: var(--gold-soft);
+  font-weight: 500;
+  letter-spacing: 0.08em;
+}
+
+.live-sub {
+  margin: clamp(10px, 1.4vh, 16px) 0 0;
+  color: var(--dim);
+  font-size: clamp(11px, 1.02vw, 15px);
+  letter-spacing: 0.08em;
+}
+
+.live-next {
+  display: inline-flex;
+  align-items: center;
+  min-height: 34px;
+  margin-top: clamp(22px, 3vh, 38px);
+  padding: 8px 16px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 999px;
+  background: rgba(5, 8, 16, 0.38);
+  color: rgba(255, 246, 233, 0.46);
+  font-size: clamp(10px, 0.94vw, 13px);
+  letter-spacing: 0.12em;
+  backdrop-filter: blur(10px);
+}
+
+.live-now {
+  position: absolute;
+  left: clamp(22px, 4vw, 64px);
+  bottom: clamp(44px, 7vh, 84px);
+  z-index: 5;
+  display: flex;
+  gap: 16px;
+  max-width: min(760px, calc(100vw - 44px));
+  padding: clamp(16px, 1.8vw, 24px) clamp(20px, 2.4vw, 30px);
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  border-radius: 20px;
+  background:
+    linear-gradient(150deg, rgba(18, 22, 36, 0.84), rgba(6, 9, 18, 0.9)),
+    radial-gradient(120% 90% at 0% 0%, rgba(255, 179, 92, 0.12), transparent 58%);
+  box-shadow:
+    0 24px 70px rgba(0, 0, 0, 0.52),
+    0 1px 0 rgba(255, 255, 255, 0.08) inset;
+  backdrop-filter: blur(16px);
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(24px);
+  transition:
+    opacity 0.5s ease,
+    transform 0.5s cubic-bezier(0.2, 0.8, 0.2, 1),
+    visibility 0.5s;
+}
+
+#liveApp[data-playing="1"] .live-now {
+  opacity: 1;
+  visibility: visible;
+  transform: translateY(0);
+}
+
+.live-now-accent {
+  flex: 0 0 3px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, var(--now-accent), rgba(255, 255, 255, 0.12));
+  box-shadow: 0 0 20px color-mix(in srgb, var(--now-accent) 50%, transparent);
+}
+
+.live-now-body {
+  min-width: 0;
+}
+
+.live-now-user {
+  margin: 0 0 6px;
+  color: var(--gold);
+  font-size: clamp(10px, 1vw, 13px);
+  letter-spacing: 0.12em;
+}
+
+.live-now-text {
+  margin: 0;
+  font-family: "Songti SC", "STSong", "Noto Serif SC", serif;
+  font-size: clamp(26px, 3.2vw, 48px);
+  font-weight: 500;
+  line-height: 1.22;
+  letter-spacing: 0.06em;
+  color: #fff4e3;
+  overflow-wrap: anywhere;
+  text-shadow: 0 2px 22px rgba(0, 0, 0, 0.55);
+}
+
+.live-now-meta {
+  margin: 8px 0 0;
+  color: var(--dim);
+  font-size: clamp(9px, 0.86vw, 12px);
+  letter-spacing: 0.1em;
+}
+
+.live-notice {
+  position: absolute;
+  top: clamp(82px, 11vh, 126px);
+  left: 50%;
+  z-index: 7;
+  transform: translateX(-50%);
+  max-width: calc(100vw - 48px);
+  padding: 9px 16px;
+  border: 1px solid rgba(255, 179, 92, 0.3);
+  border-radius: 999px;
+  background: rgba(9, 12, 22, 0.78);
+  color: var(--gold-soft);
+  font-size: clamp(10px, 0.92vw, 12px);
+  letter-spacing: 0.06em;
+  text-align: center;
+  backdrop-filter: blur(12px);
+}
+
+.live-audio-hint {
+  position: absolute;
+  right: clamp(20px, 3vw, 40px);
+  bottom: clamp(20px, 3vw, 40px);
+  z-index: 7;
+  padding: 9px 13px;
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  border-radius: 999px;
+  background: rgba(5, 8, 16, 0.42);
+  color: var(--dim);
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  cursor: pointer;
+  backdrop-filter: blur(10px);
+  transition: opacity 0.35s ease, visibility 0.35s;
+}
+
+.live-audio-hint:hover {
+  color: var(--gold-soft);
+  border-color: rgba(255, 196, 107, 0.34);
+}
+
+.live-audio-hint.is-hidden {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+@keyframes liveDrift {
+  from {
+    transform: scale(1.07) translate3d(0, 0, 0);
+  }
+  to {
+    transform: scale(1.11) translate3d(-1.2%, 0.7%, 0);
+  }
+}
+
+@media (max-width: 900px) {
+  .live-stats {
+    padding: 7px 10px;
+  }
+
+  .live-brand {
+    gap: 9px;
+  }
+
+  .live-now {
+    bottom: 28px;
+    border-radius: 16px;
+  }
+
+  .live-idle {
+    padding-left: 22px;
+    padding-right: 22px;
+  }
+}
+
+@media (max-width: 600px) {
+  .live-top {
+    padding: 18px 18px 0;
+  }
+
+  .live-brand-name {
+    letter-spacing: 0.08em;
+  }
+
+  .live-badge {
+    display: none;
+  }
+
+  .live-stats {
+    gap: 5px;
+    font-size: 9px;
+  }
+
+  .live-rule {
+    max-width: 300px;
+    line-height: 1.9;
+  }
+
+  .live-rule strong {
+    margin-top: 6px;
+  }
+
+  .live-now {
+    left: 16px;
+    right: 16px;
+    bottom: 22px;
+    max-width: none;
+    padding: 14px 16px;
+  }
+
+  .live-audio-hint {
+    right: 16px;
+    bottom: 16px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .live-backdrop {
+    animation: none;
+  }
+
+  .live-idle,
+  .live-now,
+  .live-backdrop,
+  .live-fx {
+    transition-duration: 0.01ms;
+  }
+}

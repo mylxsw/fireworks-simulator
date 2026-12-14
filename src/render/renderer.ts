@@ -145,6 +145,7 @@ export class ShowRenderer {
   private backdrop: BackdropSpec = DEFAULT_BACKDROP;
   private horizonBase = DEFAULT_BACKDROP.horizon;
   private backdropToken = 0;
+  private bgGain = 1.3;
   private smokeTex: WebGLTexture | null = null;
 
   private pixelWidth = 0;
@@ -351,6 +352,10 @@ export class ShowRenderer {
       );
     }
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+  }
+
+  setBackdropGain(value: number): void {
+    this.bgGain = value;
   }
 
   async setBackdrop(spec: BackdropSpec): Promise<boolean> {
@@ -687,6 +692,7 @@ export class ShowRenderer {
     gl.uniform1f(gl.getUniformLocation(this.progComposite, 'uExposure'), 0.9);
     gl.uniform1f(gl.getUniformLocation(this.progComposite, 'uHorizon'), this.horizon);
     gl.uniform1f(gl.getUniformLocation(this.progComposite, 'uBgAspect'), BACKDROP_ASPECT);
+    gl.uniform1f(gl.getUniformLocation(this.progComposite, 'uBgGain'), this.bgGain);
     gl.uniform1f(gl.getUniformLocation(this.progComposite, 'uFlash'), Math.min(2.2, sim.flash));
     gl.uniform2f(gl.getUniformLocation(this.progComposite, 'uFlashPos'), flashUv[0], flashUv[1]);
     gl.uniform3f(gl.getUniformLocation(this.progComposite, 'uFlashColor'), 1.0, 0.72, 0.42);

@@ -298,6 +298,7 @@ uniform float uTime;
 uniform float uExposure;
 uniform float uHorizon;
 uniform float uBgAspect;
+uniform float uBgGain;
 uniform float uFlash;
 uniform vec2 uFlashPos;
 uniform vec3 uFlashColor;
@@ -424,7 +425,7 @@ void main() {
   vec3 starTint = mix(vec3(0.7, 0.82, 1.0), vec3(1.0, 0.92, 0.8), fract(starHash * 13.7));
   vec3 skyStars = starTint * starMask * max(0.0, starTwinkle) * 0.32;
 
-  vec3 color = bg * 1.3 + scene + bloom * 0.46 + reflection + skyStars;
+  vec3 color = bg * uBgGain + scene + bloom * 0.46 + reflection + skyStars;
 
   // Shimmer along the bright ribbons of moonlight and city light on the water.
   vec2 glintP = vec2(uv.x * aspect, depthBelow * 3.2);

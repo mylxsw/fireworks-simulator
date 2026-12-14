@@ -1,0 +1,479 @@
+import { createServer } from 'node:http';
+import { createReadStream, existsSync } from 'node:fs';
+import { stat } from 'node:fs/promises';
+import { createHash, randomUUID } from 'node:crypto';
+import { extname, resolve, sep } from 'node:path';
+
+const ROOT = resolve(import.meta.dirname, '..');
+const DIST = resolve(ROOT, 'dist');
+const PORT = Number(process.env.LIVE_PORT || 8787);
+const HOST = process.env.LIVE_HOST || '127.0.0.1';
+const TOKEN = process.env.LIVE_TOKEN || '';
+const COOLDOWN_MS = Number(process.env.LIVE_COOLDOWN_MS || 20_000);
+const MAX_QUEUE = Number(process.env.LIVE_MAX_QUEUE || 30);
+const MAX_TEXT = 12;
+const STALE_SHOW_MS = 20_000;
+
+const BLOCKLIST = (process.env.LIVE_BLOCKLIST || '')
+  .split(',')
+  .map((word) => word.trim())
+  .filter(Boolean);
+
+const CITIES = [
+  { id: 'harbor', name: '夜海' },
+  { id: 'hongyadong', name: '重庆 · 洪崖洞' },
+  { id: 'bund', name: '上海 · 外滩' },
+  { id: 'victoria', name: '香港 · 维港' },
+];
+
+const state = {
+  paused: false,
+  showNickname: true,
+  soundEnabled: true,
+  city: CITIES[0].id,
+  nowPlaying: null,
+  queue: [],
+  playedCount: 0,
+};
+
+const lastAccepted = new Map();
+const sseClients = new Set();
+
+function sanitizeUser(value) {
+  const raw = String(value ?? '')
+    .normalize('NFKC')
+    .replace(/^@+/, '')
+    .replace(/[\u0000-\u001f\u007f]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const chars = Array.from(raw);
+  return chars.slice(0, 24).join('') || '匿名观众';
+}
+
+function hashUserId(value) {
+  const raw = String(value ?? '')
+    .normalize('NFKC')
+    .replace(/[\u0000-\u001f\u007f]/g, '')
+    .trim();
+  if (!raw) return '';
+  return `id:${createHash('sha256').update(raw).digest('hex').slice(0, 24)}`;
+}
+
+function parseDanmaku(value) {
+  const raw = String(value ?? '')
+    .normalize('NFKC')
+    .replace(/\r?\n/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const match = raw.match(/^#?\s*烟花\s*[:：,，]?\s*(.*)$/u);
+  if (!match) {
+    return { ok: false, reason: '格式不对，请发送「烟花 新年快乐」' };
+  }
+
+  let content = match[1]
+    .replace(/[\u0000-\u001f\u007f]/g, '')
+    .replace(/[^\p{Script=Han}\p{Script=Latin}\p{Nd}\s，。！？、：；,.!?:;'"“”‘’（）()【】\[\]《》<>·—…\-~]/gu, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (!content) {
+    return { ok: false, reason: '在“烟花”后面写上想放的内容' };
+  }
+  if (BLOCKLIST.some((word) => content.includes(word))) {
+    return { ok: false, reason: '这句话不适合在直播间放' };
+  }
+
+  content = Array.from(content).slice(0, MAX_TEXT).join('').trim();
+  if (!content) {
+    return { ok: false, reason: '文字里没有可以放上天的字符' };
+  }
+  return { ok: true, content };
+}
+
+function publicRequest(request) {
+  if (!request) return null;
+  const { id, user, text, createdAt, index, startedAt } = request;
+  return { id, user, text, createdAt, index, ...(startedAt ? { startedAt } : {}) };
+}
+
+function statePayload() {
+  return {
+    type: 'state',
+    ...state,
+    nowPlaying: publicRequest(state.nowPlaying),
+    queue: state.queue.map(publicRequest),
+    cities: CITIES,
+  };
+}
+
+function broadcast(payload) {
+  const data = `data: ${JSON.stringify(payload)}\n\n`;
+  for (const client of sseClients) {
+    try {
+      client.write(data);
+    } catch {
+      sseClients.delete(client);
+    }
+  }
+}
+
+function broadcastState() {
+  broadcast(statePayload());
+}
+
+function addMessage(userValue, textValue, userIdValue) {
+  const parsed = parseDanmaku(textValue);
+  if (!parsed.ok) return parsed;
+
+  const user = sanitizeUser(userValue);
+  const userKey = hashUserId(userIdValue) || user.toLocaleLowerCase('zh-CN');
+  const now = Date.now();
+
+  if (state.queue.length >= MAX_QUEUE) {
+    return { ok: false, reason: '排队的人有点多，稍后再来' };
+  }
+
+  const pending = state.queue.find((item) => item.userKey === userKey);
+  if (pending || state.nowPlaying?.userKey === userKey) {
+    return { ok: false, reason: '你已经在排队啦，等这发放完再来' };
+  }
+
+  const last = lastAccepted.get(userKey) || 0;
+  if (now - last < COOLDOWN_MS) {
+    const wait = Math.ceil((COOLDOWN_MS - (now - last)) / 1000);
+    return { ok: false, reason: `歇一会儿，${wait} 秒后再来` };
+  }
+
+  const request = {
+    id: randomUUID(),
+    user,
+    userKey,
+    text: parsed.content,
+    createdAt: now,
+    index: 0,
+  };
+  state.queue.push(request);
+  lastAccepted.set(userKey, now);
+  broadcastState();
+  return { ok: true, request };
+}
+
+function claimNext() {
+  if (state.paused) return null;
+
+  if (state.nowPlaying) {
+    const age = Date.now() - (state.nowPlaying.startedAt || 0);
+    if (age < STALE_SHOW_MS) {
+      return { ...state.nowPlaying, resumed: true };
+    }
+    state.nowPlaying = null;
+  }
+
+  const request = state.queue.shift();
+  if (!request) {
+    broadcastState();
+    return null;
+  }
+
+  state.playedCount += 1;
+  state.nowPlaying = {
+    ...request,
+    index: state.playedCount,
+    startedAt: Date.now(),
+  };
+  broadcastState();
+  return state.nowPlaying;
+}
+
+function completeShow(id) {
+  if (!state.nowPlaying || state.nowPlaying.id !== id) return false;
+  state.nowPlaying = null;
+  broadcastState();
+  return true;
+}
+
+function skipShow() {
+  if (!state.nowPlaying) return null;
+  const id = state.nowPlaying.id;
+  state.nowPlaying = null;
+  broadcast({ type: 'skip', id });
+  broadcastState();
+  return id;
+}
+
+function applyControl(body) {
+  const action = String(body.action || '');
+  switch (action) {
+    case 'pause':
+      state.paused = true;
+      break;
+    case 'resume':
+      state.paused = false;
+      break;
+    case 'skip':
+      skipShow();
+      return { ok: true };
+    case 'clear':
+      state.queue = [];
+      break;
+    case 'remove': {
+      const id = String(body.id || '');
+      state.queue = state.queue.filter((item) => item.id !== id);
+      break;
+    }
+    case 'nickname':
+      state.showNickname = Boolean(body.value);
+      break;
+    case 'sound':
+      state.soundEnabled = Boolean(body.value);
+      break;
+    case 'city': {
+      const city = String(body.city || '');
+      if (!CITIES.some((item) => item.id === city)) {
+        return { ok: false, reason: '未知城市' };
+      }
+      state.city = city;
+      break;
+    }
+    case 'reset':
+      state.playedCount = 0;
+      break;
+    default:
+      return { ok: false, reason: '未知操作' };
+  }
+  broadcastState();
+  return { ok: true };
+}
+
+function authorized(req, url) {
+  if (!TOKEN) return true;
+  const header = req.headers['x-live-token'];
+  return header === TOKEN || url.searchParams.get('token') === TOKEN;
+}
+
+function respondJson(res, status, data) {
+  if (res.headersSent) return;
+  res.writeHead(status, {
+    'content-type': 'application/json; charset=utf-8',
+    'cache-control': 'no-store',
+  });
+  res.end(JSON.stringify(data));
+}
+
+function readJson(req) {
+  return new Promise((resolvePromise, reject) => {
+    let body = '';
+    req.setEncoding('utf8');
+    req.on('data', (chunk) => {
+      body += chunk;
+      if (body.length > 8192) {
+        reject(new Error('body-too-large'));
+        req.destroy();
+      }
+    });
+    req.on('end', () => {
+      try {
+        resolvePromise(body ? JSON.parse(body) : {});
+      } catch {
+        reject(new Error('bad-json'));
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.svg': 'image/svg+xml',
+  '.ico': 'image/x-icon',
+  '.woff2': 'font/woff2',
+  '.map': 'application/json; charset=utf-8',
+};
+
+async function serveStatic(req, res, url) {
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    res.writeHead(405).end('Method Not Allowed');
+    return;
+  }
+
+  if (!existsSync(DIST)) {
+    res.writeHead(503, { 'content-type': 'text/plain; charset=utf-8' });
+    res.end('dist/ 不存在，请先运行 npm run build。');
+    return;
+  }
+
+  let pathname;
+  try {
+    pathname = decodeURIComponent(url.pathname);
+  } catch {
+    res.writeHead(400).end('Bad Request');
+    return;
+  }
+
+  const relative = pathname === '/' ? '/index.html' : pathname;
+  let filePath = resolve(DIST, `.${relative}`);
+  if (filePath !== DIST && !filePath.startsWith(`${DIST}${sep}`)) {
+    res.writeHead(403).end('Forbidden');
+    return;
+  }
+
+  try {
+    let info = await stat(filePath);
+    if (info.isDirectory()) {
+      filePath = resolve(filePath, 'index.html');
+      info = await stat(filePath);
+    }
+    if (!info.isFile()) throw new Error('not-file');
+    res.writeHead(200, {
+      'content-type': MIME[extname(filePath).toLowerCase()] || 'application/octet-stream',
+      'content-length': info.size,
+      'cache-control': filePath.endsWith('.html') ? 'no-cache' : 'public, max-age=3600',
+    });
+    if (req.method === 'HEAD') {
+      res.end();
+      return;
+    }
+    createReadStream(filePath).pipe(res);
+  } catch {
+    res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });
+    res.end('Not Found');
+  }
+}
+
+async function handleApi(req, res, url) {
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Headers', 'content-type, x-live-token');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+
+  if (req.method === 'OPTIONS') {
+    res.writeHead(204).end();
+    return;
+  }
+  if (!authorized(req, url)) {
+    respondJson(res, 401, { ok: false, reason: 'unauthorized' });
+    return;
+  }
+
+  const pathname = url.pathname;
+
+  if (pathname === '/api/live/health' && req.method === 'GET') {
+    respondJson(res, 200, { ok: true, now: Date.now() });
+    return;
+  }
+
+  if (pathname === '/api/live/state' && req.method === 'GET') {
+    respondJson(res, 200, statePayload());
+    return;
+  }
+
+  if (pathname === '/api/live/events' && req.method === 'GET') {
+    res.writeHead(200, {
+      'content-type': 'text/event-stream; charset=utf-8',
+      'cache-control': 'no-cache, no-transform',
+      connection: 'keep-alive',
+      'x-accel-buffering': 'no',
+    });
+    res.write(`data: ${JSON.stringify(statePayload())}\n\n`);
+    sseClients.add(res);
+    req.on('close', () => sseClients.delete(res));
+    return;
+  }
+
+  if (pathname === '/api/live/messages' && req.method === 'POST') {
+    try {
+      const body = await readJson(req);
+      const result = addMessage(body.user, body.text, body.userId);
+      respondJson(res, 200, result);
+    } catch {
+      respondJson(res, 400, { ok: false, reason: '请求内容无法解析' });
+    }
+    return;
+  }
+
+  if (pathname === '/api/live/next' && req.method === 'POST') {
+    const request = claimNext();
+    if (!request) {
+      res.writeHead(204, { 'cache-control': 'no-store' }).end();
+      return;
+    }
+    respondJson(res, 200, request);
+    return;
+  }
+
+  if (pathname === '/api/live/done' && req.method === 'POST') {
+    try {
+      const body = await readJson(req);
+      const id = String(body.id || '');
+      respondJson(res, 200, { ok: completeShow(id) });
+    } catch {
+      respondJson(res, 400, { ok: false, reason: '请求内容无法解析' });
+    }
+    return;
+  }
+
+  if (pathname === '/api/live/control' && req.method === 'POST') {
+    try {
+      const body = await readJson(req);
+      respondJson(res, 200, applyControl(body));
+    } catch {
+      respondJson(res, 400, { ok: false, reason: '请求内容无法解析' });
+    }
+    return;
+  }
+
+  respondJson(res, 404, { ok: false, reason: 'not-found' });
+}
+
+const server = createServer((req, res) => {
+  void (async () => {
+    const url = new URL(req.url || '/', 'http://localhost');
+    if (url.pathname.startsWith('/api/')) {
+      await handleApi(req, res, url);
+    } else {
+      await serveStatic(req, res, url);
+    }
+  })().catch((error) => {
+    console.error(error);
+    if (!res.headersSent) {
+      respondJson(res, 500, { ok: false, reason: 'server-error' });
+    } else {
+      res.end();
+    }
+  });
+});
+
+setInterval(() => {
+  for (const client of sseClients) {
+    try {
+      client.write(': ping\n\n');
+    } catch {
+      sseClients.delete(client);
+    }
+  }
+}, 20_000).unref();
+
+server.listen(PORT, HOST, () => {
+  const base = `http://${HOST === '0.0.0.0' ? '127.0.0.1' : HOST}:${PORT}`;
+  console.log('');
+  console.log('  花火实验室 · 直播服务');
+  console.log(`  直播画面  ${base}/live.html`);
+  console.log(`  操作台    ${base}/operator.html`);
+  console.log(`  OBS 浏览器源使用上面的直播画面地址，建议 1920×1080。`);
+  if (TOKEN) {
+    console.log(`  已启用访问令牌：请在地址后追加 ?token=...`);
+  } else {
+    console.log(`  当前仅监听本机；如需局域网接入，设置 LIVE_HOST=0.0.0.0 并配置 LIVE_TOKEN。`);
+  }
+  console.log('');
+});
+
+process.on('SIGINT', () => {
+  console.log('\n  正在关闭直播服务…');
+  server.close(() => process.exit(0));
+});
