@@ -1,10 +1,28 @@
 import { createServer } from 'node:http';
-import { createReadStream, existsSync } from 'node:fs';
+import { createReadStream, existsSync, readFileSync } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { createHash, randomUUID } from 'node:crypto';
 import { extname, resolve, sep } from 'node:path';
+import { parseEnv } from 'node:util';
+import { DOUYIN_CALLBACK_PATH, DouyinError, createDouyinService } from './douyin.mjs';
 
 const ROOT = resolve(import.meta.dirname, '..');
+
+function loadDotEnv() {
+  const file = resolve(ROOT, '.env');
+  if (!existsSync(file)) return;
+  try {
+    const parsed = parseEnv(readFileSync(file, 'utf8'));
+    for (const [key, value] of Object.entries(parsed)) {
+      if (process.env[key] === undefined) process.env[key] = value;
+    }
+  } catch (error) {
+    console.warn(`  .env 读取失败，已忽略：${error.message}`);
+  }
+}
+
+loadDotEnv();
+
 const DIST = resolve(ROOT, 'dist');
 const PORT = Number(process.env.LIVE_PORT || 8787);
 const HOST = process.env.LIVE_HOST || '127.0.0.1';
@@ -57,13 +75,24 @@ function hashUserId(value) {
   return `id:${createHash('sha256').update(raw).digest('hex').slice(0, 24)}`;
 }
 
-function parseDanmaku(value) {
-  const raw = String(value ?? '')
+const DANMAKU_COMMAND_RE = /^#?\s*烟花\s*[:：,，]?\s*(.*)$/u;
+const CALLBACK_MAX_BYTES = 256 * 1024;
+
+function normalizeDanmakuInput(value) {
+  return String(value ?? '')
     .normalize('NFKC')
     .replace(/\r?\n/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
-  const match = raw.match(/^#?\s*烟花\s*[:：,，]?\s*(.*)$/u);
+}
+
+function matchesDanmaku(value) {
+  return DANMAKU_COMMAND_RE.test(normalizeDanmakuInput(value));
+}
+
+function parseDanmaku(value) {
+  const raw = normalizeDanmakuInput(value);
+  const match = raw.match(DANMAKU_COMMAND_RE);
   if (!match) {
     return { ok: false, reason: '格式不对，请发送「烟花 新年快乐」' };
   }
@@ -236,6 +265,12 @@ function applyControl(body) {
   return { ok: true };
 }
 
+const douyin = createDouyinService({
+  env: process.env,
+  onComment: ({ user, text, userId }) => addMessage(user, text, userId),
+  matchesCommand: matchesDanmaku,
+});
+
 function authorized(req, url) {
   if (!TOKEN) return true;
   const header = req.headers['x-live-token'];
@@ -249,6 +284,34 @@ function respondJson(res, status, data) {
     'cache-control': 'no-store',
   });
   res.end(JSON.stringify(data));
+}
+
+function readRawBody(req, limit) {
+  return new Promise((resolvePromise, reject) => {
+    const chunks = [];
+    let size = 0;
+    let settled = false;
+    req.on('data', (chunk) => {
+      if (settled) return;
+      size += chunk.length;
+      if (size > limit) {
+        settled = true;
+        reject(new Error('body-too-large'));
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      if (settled) return;
+      settled = true;
+      resolvePromise(Buffer.concat(chunks).toString('utf8'));
+    });
+    req.on('error', (error) => {
+      if (settled) return;
+      settled = true;
+      reject(error);
+    });
+  });
 }
 
 function readJson(req) {
@@ -271,6 +334,15 @@ function readJson(req) {
     });
     req.on('error', reject);
   });
+}
+
+function respondDouyinError(res, error) {
+  if (error instanceof DouyinError) {
+    respondJson(res, error.status || 502, { ok: false, reason: error.message });
+    return;
+  }
+  console.error('[douyin] 未预期的错误', error);
+  respondJson(res, 500, { ok: false, reason: '抖音对接发生内部错误' });
 }
 
 const MIME = {
@@ -346,12 +418,67 @@ async function handleApi(req, res, url) {
     res.writeHead(204).end();
     return;
   }
+
+  const pathname = url.pathname;
+
+  if (pathname === DOUYIN_CALLBACK_PATH && req.method === 'POST') {
+    let rawBody;
+    try {
+      rawBody = await readRawBody(req, CALLBACK_MAX_BYTES);
+    } catch {
+      respondJson(res, 400, { ok: false, reason: 'invalid-body' });
+      return;
+    }
+    const result = douyin.handleCallback({ headers: req.headers, rawBody });
+    if (result.body?.accepted > 0) {
+      const { accepted, ignored = 0, duplicates = 0, rejected = 0 } = result.body;
+      console.log(`[douyin] 弹幕入队 ${accepted} 条（忽略 ${ignored}，重复 ${duplicates}，未入队 ${rejected}）`);
+    }
+    respondJson(res, result.status, result.body);
+    return;
+  }
+
   if (!authorized(req, url)) {
     respondJson(res, 401, { ok: false, reason: 'unauthorized' });
     return;
   }
 
-  const pathname = url.pathname;
+  if (pathname === '/api/live/douyin/status' && req.method === 'GET') {
+    respondJson(res, 200, { ok: true, ...douyin.status() });
+    return;
+  }
+
+  if (pathname === '/api/live/douyin/task' && req.method === 'POST') {
+    try {
+      const body = await readJson(req);
+      const action = String(body.action || '');
+      if (action === 'start') {
+        await douyin.startTask(body.roomId);
+      } else if (action === 'stop') {
+        await douyin.stopTask(body.roomId);
+      } else if (action === 'refresh') {
+        await douyin.refreshTask(body.roomId);
+      } else {
+        respondJson(res, 400, { ok: false, reason: '未知操作' });
+        return;
+      }
+      respondJson(res, 200, { ok: true, ...douyin.status() });
+    } catch (error) {
+      respondDouyinError(res, error);
+    }
+    return;
+  }
+
+  if (pathname === '/api/live/douyin/launch' && req.method === 'POST') {
+    try {
+      const body = await readJson(req);
+      const launched = await douyin.launch(body.token);
+      respondJson(res, 200, { ok: true, ...launched, status: douyin.status() });
+    } catch (error) {
+      respondDouyinError(res, error);
+    }
+    return;
+  }
 
   if (pathname === '/api/live/health' && req.method === 'GET') {
     respondJson(res, 200, { ok: true, now: Date.now() });
@@ -460,6 +587,17 @@ server.listen(PORT, HOST, () => {
     console.log(`  已启用访问令牌：请在地址后追加 ?token=...`);
   } else {
     console.log(`  当前仅监听本机；如需局域网接入，设置 LIVE_HOST=0.0.0.0 并配置 LIVE_TOKEN。`);
+  }
+  const douyinStatus = douyin.status();
+  if (douyinStatus.configured) {
+    console.log(`  抖音弹幕  官方凭证已配置，回调路径 ${DOUYIN_CALLBACK_PATH}`);
+    if (douyinStatus.callbackUrl) {
+      console.log(`  回调地址  ${douyinStatus.callbackUrl}`);
+    } else {
+      console.log(`  提示：设置 LIVE_PUBLIC_URL 后可得到完整回调地址。`);
+    }
+  } else {
+    console.log(`  抖音弹幕  未配置（在 .env 中补齐 ${douyinStatus.missing.join('、')} 后重启即可启用官方回调）。`);
   }
   console.log('');
 });

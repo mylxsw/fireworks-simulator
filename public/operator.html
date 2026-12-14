@@ -189,6 +189,39 @@
         letter-spacing: 0.04em;
       }
 
+      .pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        padding: 3px 8px;
+        border: 1px solid var(--line);
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.03);
+        color: var(--muted);
+        font-size: 10px;
+        line-height: 1.4;
+        letter-spacing: 0.04em;
+        white-space: nowrap;
+      }
+
+      .pill.ok {
+        border-color: rgba(112, 224, 168, 0.3);
+        background: rgba(112, 224, 168, 0.07);
+        color: var(--green);
+      }
+
+      .pill.warn {
+        border-color: rgba(255, 179, 92, 0.32);
+        background: rgba(255, 179, 92, 0.07);
+        color: var(--gold-soft);
+      }
+
+      .pill.error {
+        border-color: rgba(255, 128, 117, 0.32);
+        background: rgba(255, 128, 117, 0.07);
+        color: var(--red);
+      }
+
       .hint {
         margin: 0 0 14px;
         color: var(--dim);
@@ -397,6 +430,27 @@
         color: rgba(255, 128, 117, 0.78);
       }
 
+      .controls .accent {
+        border-color: rgba(255, 196, 107, 0.42);
+        background: linear-gradient(180deg, rgba(255, 214, 161, 0.16), rgba(255, 179, 92, 0.07));
+        color: var(--gold-soft);
+      }
+
+      .controls .accent:hover {
+        border-color: rgba(255, 196, 107, 0.62);
+        background: linear-gradient(180deg, rgba(255, 214, 161, 0.22), rgba(255, 179, 92, 0.1));
+        color: var(--gold-soft);
+      }
+
+      .douyin-meta {
+        min-height: 18px;
+        margin: 11px 0 0;
+        color: var(--muted);
+        font-size: 11px;
+        line-height: 1.7;
+        word-break: break-word;
+      }
+
       .settings {
         display: grid;
         gap: 11px;
@@ -553,10 +607,10 @@
 
       <main class="grid">
         <section class="card">
-          <h2>模拟一条弹幕 <small>本地测试</small></h2>
+          <h2>手动发一条弹幕 <small>本地测试 / 补发</small></h2>
           <p class="hint">
-            观众在直播间发送 <code>烟花 新年快乐</code> 即可排队。当前先用本地模拟跑通流程；真实弹幕接入后，由外部服务向
-            <code>POST /api/live/messages</code> 推送 <code>{ user, userId, text }</code>，其中
+            用于本地演示或手动补发。真实直播弹幕由下方「抖音直播弹幕」接入；外部服务也可以调用
+            <code>POST /api/live/messages</code>，参数为 <code>{ user, userId, text }</code>，其中
             <code>userId</code> 用于排队去重。
           </p>
           <form id="sendForm">
@@ -619,6 +673,32 @@
           </div>
         </section>
 
+        <section class="card" id="douyinCard">
+          <h2>抖音直播弹幕 <small><span class="pill" id="douyinPill">检查中</span></small></h2>
+          <p class="hint">
+            通过抖音开放平台「直播小玩法」的直播间评论互动能力接收真实弹幕，观众发送
+            <code>烟花 新年快乐</code> 后自动进入排队。开始前需在开放平台完成应用创建、能力开通与回调配置。
+          </p>
+          <p class="hint" id="douyinConfig"></p>
+          <label class="field">
+            <span>直播间 ID（room_id）</span>
+            <input
+              class="input"
+              id="roomIdInput"
+              inputmode="numeric"
+              autocomplete="off"
+              placeholder="主播开播并挂载玩法后获取"
+            />
+          </label>
+          <div class="controls">
+            <button class="accent" id="douyinStartBtn" type="button">开始接收弹幕</button>
+            <button id="douyinStopBtn" type="button">停止接收</button>
+            <button id="douyinSyncBtn" type="button">同步状态</button>
+          </div>
+          <p class="douyin-meta" id="douyinMeta">正在检查对接状态…</p>
+          <p class="feedback" id="douyinFeedback" role="status"></p>
+        </section>
+
         <section class="card queue-card">
           <h2>排队列表 <small id="queueCount">0 人</small></h2>
           <ol class="queue-list" id="queueList"></ol>
@@ -628,7 +708,7 @@
 
       <footer class="footer">
         <span>发送格式：<code>烟花 + 内容</code>，最多 12 个字符；同一观众同时只能排一单。</span>
-        <span>直播画面供 OBS 浏览器源使用；操作台不要放进直播画面。</span>
+        <span>直播画面供 OBS 浏览器源使用；操作台不要放进直播画面。真实弹幕走抖音开放平台官方回调。</span>
       </footer>
     </div>
 
@@ -662,6 +742,14 @@
         const citySelect = $('citySelect');
         const copyBtn = $('copyBtn');
         const refreshBtn = $('refreshBtn');
+        const roomIdInput = $('roomIdInput');
+        const douyinPill = $('douyinPill');
+        const douyinConfig = $('douyinConfig');
+        const douyinMeta = $('douyinMeta');
+        const douyinFeedback = $('douyinFeedback');
+        const douyinStartBtn = $('douyinStartBtn');
+        const douyinStopBtn = $('douyinStopBtn');
+        const douyinSyncBtn = $('douyinSyncBtn');
 
         let state = {
           paused: false,
@@ -676,6 +764,21 @@
         let connected = false;
         let eventSource = null;
         let feedbackTimer = 0;
+        let douyinState = null;
+        let douyinBusy = false;
+        let douyinFeedbackTimer = 0;
+
+        function rememberRoom(roomId) {
+          try {
+            if (roomId) localStorage.setItem('hanabi-douyin-room', roomId);
+            else localStorage.removeItem('hanabi-douyin-room');
+          } catch {}
+        }
+
+        try {
+          const savedRoom = localStorage.getItem('hanabi-douyin-room') || '';
+          if (/^\d{6,25}$/.test(savedRoom)) roomIdInput.value = savedRoom;
+        } catch {}
 
         if (token) {
           openLive.href = `/live.html?token=${encodeURIComponent(token)}`;
@@ -703,6 +806,163 @@
           connected = value;
           statusDot.classList.toggle('on', value);
           statusText.textContent = value ? '直播服务已连接' : '未连接直播服务';
+        }
+
+        function setDouyinFeedback(message, kind = '') {
+          douyinFeedback.textContent = message || '';
+          douyinFeedback.className = `feedback${kind ? ` ${kind}` : ''}`;
+          clearTimeout(douyinFeedbackTimer);
+          if (message) {
+            douyinFeedbackTimer = setTimeout(() => {
+              douyinFeedback.textContent = '';
+              douyinFeedback.className = 'feedback';
+            }, 5200);
+          }
+        }
+
+        function douyinBadge(task, configured) {
+          if (!configured) return { text: '未配置', kind: 'warn' };
+          if (task.status === 'running') return { text: '正在接收', kind: 'ok' };
+          if (task.status === 'pending') return { text: '任务待启动', kind: 'warn' };
+          if (task.status === 'error') return { text: '异常', kind: 'error' };
+          if (task.status === 'starting') return { text: '启动中', kind: '' };
+          if (task.status === 'stopping') return { text: '停止中', kind: '' };
+          return { text: '已就绪', kind: '' };
+        }
+
+        function renderDouyin() {
+          if (!douyinState) return;
+          const {
+            configured,
+            missing = [],
+            callbackPath = '/api/live/douyin/callback',
+            callbackUrl = '',
+            task = {},
+            metrics = {},
+          } = douyinState;
+          const badge = douyinBadge(task, configured);
+          douyinPill.textContent = badge.text;
+          douyinPill.className = `pill${badge.kind ? ` ${badge.kind}` : ''}`;
+
+          douyinConfig.textContent = '';
+          if (configured) {
+            douyinConfig.append('官方凭证已配置，请在抖音开放平台把互动数据回调地址填为 ');
+            const code = document.createElement('code');
+            code.textContent = callbackUrl || callbackPath;
+            douyinConfig.append(code);
+            if (!callbackUrl) {
+              douyinConfig.append('（设置 LIVE_PUBLIC_URL 后显示完整公网地址）');
+            }
+            douyinConfig.append('。');
+          } else {
+            const file = document.createElement('code');
+            file.textContent = '.env';
+            const keys = document.createElement('code');
+            keys.textContent = missing.join('、') || '抖音凭证';
+            douyinConfig.append('尚未配置官方凭证：请在项目根目录 ', file, ' 中补齐 ', keys, ' 后重启直播服务。');
+          }
+
+          if (!roomIdInput.value && task.roomId) roomIdInput.value = task.roomId;
+          const parts = [];
+          if (task.roomId) parts.push(`直播间 ${task.roomId}`);
+          if (task.status === 'running') {
+            parts.push('评论推送任务运行中');
+            if (task.startedAt) parts.push(`开始于 ${new Date(task.startedAt).toLocaleTimeString()}`);
+          } else if (task.status === 'pending') {
+            parts.push('平台侧任务尚未启动，请点击「开始接收弹幕」');
+          } else if (task.status === 'starting') {
+            parts.push('正在向抖音申请启动评论推送…');
+          } else if (task.status === 'stopping') {
+            parts.push('正在停止评论推送…');
+          } else if (task.status === 'error') {
+            parts.push(`上次错误：${task.lastError || '未知错误'}`);
+          } else if (configured) {
+            parts.push(task.lastCheckedAt ? '当前没有运行中的评论推送任务' : '尚未开始接收弹幕');
+          }
+
+          const stats = [];
+          if (metrics.accepted) stats.push(`已入队 ${metrics.accepted}`);
+          if (metrics.duplicates) stats.push(`重复 ${metrics.duplicates}`);
+          if (metrics.ignored) stats.push(`忽略 ${metrics.ignored}`);
+          if (metrics.rejected) stats.push(`未入队 ${metrics.rejected}`);
+          if (metrics.lastCommentAt) stats.push(`最近评论 ${new Date(metrics.lastCommentAt).toLocaleTimeString()}`);
+          let meta = parts.join(' · ');
+          if (stats.length) meta += `${meta ? ' · ' : ''}${stats.join(' · ')}`;
+          if (metrics.rejected && metrics.lastReason) meta += ` · 最近未入队原因：${metrics.lastReason}`;
+          douyinMeta.textContent = meta || '尚未连接';
+
+          const busy = douyinBusy || task.status === 'starting' || task.status === 'stopping';
+          const hasRoom = /^\d{6,25}$/.test(roomIdInput.value.trim());
+          douyinStartBtn.disabled = busy || !configured || !hasRoom || task.status === 'running';
+          douyinStopBtn.disabled =
+            busy || !configured || !task.roomId || !['running', 'pending', 'error'].includes(task.status);
+          douyinSyncBtn.disabled = busy || !configured || !(hasRoom || task.roomId);
+        }
+
+        async function loadDouyin() {
+          try {
+            const response = await api('/api/live/douyin/status');
+            if (!response.ok) throw new Error(`douyin ${response.status}`);
+            const data = await response.json();
+            if (!data?.ok) throw new Error(data?.reason || '读取失败');
+            douyinState = data;
+            renderDouyin();
+          } catch {
+            if (!douyinState) {
+              douyinPill.textContent = '状态未知';
+              douyinPill.className = 'pill warn';
+              douyinMeta.textContent = '无法读取抖音对接状态，请确认直播服务已启动。';
+            }
+          }
+        }
+
+        async function douyinAction(action) {
+          const roomId = roomIdInput.value.trim();
+          if (action !== 'stop' && !/^\d{6,25}$/.test(roomId)) {
+            setDouyinFeedback('请先填写 6-25 位数字的直播间 ID', 'error');
+            roomIdInput.focus();
+            return;
+          }
+          if (douyinBusy) return;
+          douyinBusy = true;
+          renderDouyin();
+          setDouyinFeedback(
+            action === 'start'
+              ? '正在向抖音开放平台申请启动评论推送…'
+              : action === 'stop'
+                ? '正在停止评论推送…'
+                : '正在同步任务状态…',
+          );
+          try {
+            const payload = { action };
+            if (action !== 'stop' && /^\d{6,25}$/.test(roomId)) payload.roomId = roomId;
+            const response = await api('/api/live/douyin/task', {
+              method: 'POST',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify(payload),
+            });
+            const data = await response.json().catch(() => ({}));
+            if (!response.ok || data.ok === false) {
+              throw new Error(data.reason || `操作失败（HTTP ${response.status}）`);
+            }
+            douyinState = data;
+            if (data.task?.roomId) {
+              roomIdInput.value = data.task.roomId;
+              rememberRoom(data.task.roomId);
+            }
+            if (action === 'start') setDouyinFeedback('评论推送已启动，正在接收抖音直播弹幕。', 'ok');
+            else if (action === 'stop') setDouyinFeedback('评论推送已停止。', 'ok');
+            else if (data.task?.status === 'running') setDouyinFeedback('任务运行中。', 'ok');
+            else if (data.task?.status === 'pending') setDouyinFeedback('任务尚未启动。');
+            else setDouyinFeedback('任务当前不存在（主播可能已关播或取消挂载）。');
+          } catch (error) {
+            console.error(error);
+            setDouyinFeedback(error.message || '操作失败', 'error');
+            void loadDouyin();
+          } finally {
+            douyinBusy = false;
+            renderDouyin();
+          }
         }
 
         function renderCityOptions() {
@@ -905,7 +1165,18 @@
           control('sound', { value: soundToggle.checked }),
         );
         citySelect.addEventListener('change', () => control('city', { city: citySelect.value }));
-        refreshBtn.addEventListener('click', loadState);
+        refreshBtn.addEventListener('click', () => {
+          void loadState();
+          void loadDouyin();
+        });
+        roomIdInput.addEventListener('input', () => {
+          const value = roomIdInput.value.trim();
+          if (/^\d{6,25}$/.test(value)) rememberRoom(value);
+          renderDouyin();
+        });
+        douyinStartBtn.addEventListener('click', () => douyinAction('start'));
+        douyinStopBtn.addEventListener('click', () => douyinAction('stop'));
+        douyinSyncBtn.addEventListener('click', () => douyinAction('refresh'));
 
         copyBtn.addEventListener('click', async () => {
           const url = `${location.origin}/live.html${token ? `?token=${encodeURIComponent(token)}` : ''}`;
@@ -920,8 +1191,12 @@
         setInterval(() => {
           if (!connected) loadState();
         }, 2000);
+        setInterval(() => {
+          if (!document.hidden) void loadDouyin();
+        }, 4000);
 
         void loadState();
+        void loadDouyin();
         connectEvents();
       })();
     </script>

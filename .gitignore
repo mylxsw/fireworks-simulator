@@ -4,3 +4,6 @@ dist/
 *.log
 .vite/
 vibe_images/
+.env
+.env.*
+!.env.example
