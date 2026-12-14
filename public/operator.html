@@ -557,7 +557,7 @@
           <p class="hint">
             观众在直播间发送 <code>烟花 新年快乐</code> 即可排队。当前先用本地模拟跑通流程；真实弹幕接入后，由外部服务向
             <code>POST /api/live/messages</code> 推送 <code>{ user, userId, text }</code>，其中
-            <code>userId</code> 用于去重和冷却。
+            <code>userId</code> 用于排队去重。
           </p>
           <form id="sendForm">
             <label class="field">

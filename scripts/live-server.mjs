@@ -9,7 +9,6 @@ const DIST = resolve(ROOT, 'dist');
 const PORT = Number(process.env.LIVE_PORT || 8787);
 const HOST = process.env.LIVE_HOST || '127.0.0.1';
 const TOKEN = process.env.LIVE_TOKEN || '';
-const COOLDOWN_MS = Number(process.env.LIVE_COOLDOWN_MS || 20_000);
 const MAX_QUEUE = Number(process.env.LIVE_MAX_QUEUE || 30);
 const MAX_TEXT = 12;
 const STALE_SHOW_MS = 20_000;
@@ -36,7 +35,6 @@ const state = {
   playedCount: 0,
 };
 
-const lastAccepted = new Map();
 const sseClients = new Set();
 
 function sanitizeUser(value) {
@@ -138,12 +136,6 @@ function addMessage(userValue, textValue, userIdValue) {
     return { ok: false, reason: '你已经在排队啦，等这发放完再来' };
   }
 
-  const last = lastAccepted.get(userKey) || 0;
-  if (now - last < COOLDOWN_MS) {
-    const wait = Math.ceil((COOLDOWN_MS - (now - last)) / 1000);
-    return { ok: false, reason: `歇一会儿，${wait} 秒后再来` };
-  }
-
   const request = {
     id: randomUUID(),
     user,
@@ -153,7 +145,6 @@ function addMessage(userValue, textValue, userIdValue) {
     index: 0,
   };
   state.queue.push(request);
-  lastAccepted.set(userKey, now);
   broadcastState();
   return { ok: true, request };
 }
