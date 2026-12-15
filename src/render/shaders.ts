@@ -290,164 +290,230 @@ void main() {
 
 export const compositeFrag = /* glsl */ `#version 300 es
 precision highp float;
-uniform sampler2D uBg;
+uniform sampler2D uCity;
 uniform sampler2D uScene;
 uniform sampler2D uBloom;
 uniform vec2 uResolution;
 uniform float uTime;
 uniform float uExposure;
+
+uniform vec3 uCamRight;
+uniform vec3 uCamUp;
+uniform vec3 uCamForward;
+uniform vec3 uEye;
+uniform float uTanHalf;
+uniform float uAspect;
+uniform float uWaterY;
 uniform float uHorizon;
-uniform float uBgAspect;
-uniform float uBgGain;
-uniform float uFlash;
-uniform vec2 uFlashPos;
-uniform vec3 uFlashColor;
+
+uniform float uCityHeight;
+uniform float uCityWidth;
+uniform float uCityTiled;
+uniform vec3 uTownLight;
+uniform vec3 uSkyTop;
+uniform vec3 uSkyHorizon;
+uniform vec3 uHorizonGlow;
 
 in vec2 vUv;
 out vec4 outColor;
 
-vec3 aces(vec3 x) {
-  const float a = 2.51;
-  const float b = 0.03;
-  const float c = 2.43;
-  const float d = 0.59;
-  const float e = 0.14;
-  return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);
+const int WATER_SAMPLES = 10;
+
+float hash12(vec2 p) {
+  vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+  p3 += dot(p3, p3.yzx + 33.33);
+  return fract((p3.x + p3.y) * p3.z);
 }
 
-float hash(vec2 p) {
-  p = fract(p * vec2(123.34, 456.21));
-  p += dot(p, p + 45.32);
-  return fract(p.x * p.y);
+float valueNoise(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  vec2 u = f * f * (3.0 - 2.0 * f);
+  float a = hash12(i);
+  float b = hash12(i + vec2(1.0, 0.0));
+  float c = hash12(i + vec2(0.0, 1.0));
+  float d = hash12(i + vec2(1.0, 1.0));
+  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
 }
 
-vec2 waveGrad(vec2 p, float t) {
-  vec2 o = vec2(0.0);
-  o += vec2(sin(p.x * 1.7 + p.y * 0.6 + t * 1.1),
-            sin(p.y * 2.3 - p.x * 0.5 + t * 0.9)) * 0.5;
-  o += vec2(sin(p.x * 4.1 - p.y * 1.9 - t * 1.7),
-            sin(p.y * 3.7 + p.x * 1.3 + t * 1.4)) * 0.26;
-  o += vec2(sin(p.x * 9.3 + p.y * 5.1 + t * 2.6),
-            sin(p.y * 8.7 - p.x * 4.3 - t * 2.2)) * 0.13;
-  return o;
+vec3 rayDir(vec2 uv) {
+  float x = (2.0 * uv.x - 1.0) * uAspect * uTanHalf;
+  float y = (2.0 * uv.y - 1.0) * uTanHalf;
+  return normalize(uCamRight * x + uCamUp * y + uCamForward);
 }
 
-vec2 coverUv(vec2 uv) {
-  float screenAspect = uResolution.x / uResolution.y;
-  vec2 outUv = uv;
-  if (screenAspect > uBgAspect) {
-    float scale = uBgAspect / screenAspect;
-    outUv.y = (outUv.y - 0.5) * scale + 0.5;
+vec2 projectDir(vec3 d) {
+  float xc = dot(d, uCamRight);
+  float yc = dot(d, uCamUp);
+  float zc = dot(d, uCamForward);
+  if (zc <= 0.001) return vec2(-4.0);
+  vec2 ndc = vec2(xc / (zc * uTanHalf * uAspect), yc / (zc * uTanHalf));
+  return ndc * 0.5 + 0.5;
+}
+
+vec2 cityUv(vec2 q) {
+  float xUnits = (q.x - 0.5) * uAspect;
+  float px = xUnits / max(uCityWidth, 0.0001) + 0.5;
+  float u;
+  if (uCityTiled > 0.5) {
+    u = 1.0 - abs(mod(px + 0.5, 2.0) - 1.0);
   } else {
-    float scale = screenAspect / uBgAspect;
-    outUv.x = (outUv.x - 0.5) * scale + 0.5;
+    u = clamp(px, 0.0, 1.0);
   }
-  return outUv;
+  float v = (q.y - uHorizon) / max(uCityHeight, 0.0001);
+  return vec2(u, v);
+}
+
+vec4 citySample(vec2 q, bool soft) {
+  vec2 cq = cityUv(q);
+  if (cq.y <= 0.0 || cq.y >= 1.0) return vec4(0.0);
+  if (uCityTiled < 0.5 && (q.x < -0.01 || q.x > 1.01)) return vec4(0.0);
+  float lod = soft ? 2.2 : 0.0;
+  vec4 respTex = textureLod(uCity, vec2(cq.x, 0.5 + cq.y * 0.5), lod);
+  vec4 lampTex = textureLod(uCity, vec2(cq.x, cq.y * 0.5), lod);
+  float alpha = respTex.a * smoothstep(0.0, 0.004, cq.y) * (1.0 - smoothstep(0.985, 1.0, cq.y));
+  if (alpha <= 0.002) return vec4(0.0);
+
+  vec3 resp = pow(max(respTex.rgb, 0.0), vec3(2.2));
+  vec3 lamps = pow(max(lampTex.rgb, 0.0), vec3(2.2));
+  float twinkle = 0.88 + 0.12 * sin(uTime * 1.25 + cq.x * 53.0) * sin(uTime * 0.43 + cq.x * 19.0 + 1.6);
+  vec3 ambient = vec3(0.04, 0.05, 0.075);
+  vec3 lit = resp * (ambient + uTownLight);
+  vec3 emit = lamps * vec3(1.05, 1.0, 0.93) * twinkle;
+  vec3 col = lit + emit;
+  float haze = exp(-cq.y * 3.2);
+  col += uHorizonGlow * haze * 0.055;
+  return vec4(col, alpha);
+}
+
+vec3 skyColor(vec2 q, vec3 dir, bool soft) {
+  float elev = max(dir.y, 0.0);
+  vec3 sky = mix(uSkyHorizon, uSkyTop, smoothstep(0.0, 0.55, elev));
+  float glowGain = soft ? 0.42 : 1.0;
+  sky += uHorizonGlow * (exp(-elev * 13.0) * 0.42 + exp(-elev * 3.2) * 0.13) * glowGain;
+
+  if (!soft) {
+    float cloud = valueNoise(vec2(q.x * uAspect * 2.7 + uTime * 0.004, q.y * 5.2));
+    cloud += 0.5 * valueNoise(vec2(q.x * uAspect * 6.1 - uTime * 0.003, q.y * 11.0 + 3.7));
+    float cloudMask = smoothstep(0.52, 0.98, cloud * 0.7) * smoothstep(0.015, 0.16, elev);
+    sky += uHorizonGlow * cloudMask * 0.028;
+  }
+
+  // Sparse twinkling stars, fading into haze near the horizon.
+  vec2 starGrid = q * vec2(370.0, 690.0);
+  vec2 starCell = floor(starGrid);
+  vec2 starLocal = fract(starGrid) - 0.5;
+  float starHash = hash12(starCell);
+  float starMask = step(0.992, starHash)
+    * smoothstep(0.17, 0.0, length(starLocal))
+    * smoothstep(0.03, 0.2, elev)
+    * smoothstep(0.015, 0.12, elev);
+  float starTwinkle = 0.4 + 0.6 * sin(uTime * (0.8 + fract(starHash * 7.3) * 2.1) + starHash * 71.0);
+  vec3 starTint = mix(vec3(0.72, 0.84, 1.0), vec3(1.0, 0.92, 0.8), fract(starHash * 13.7));
+  sky += starTint * starMask * max(0.0, starTwinkle) * (soft ? 0.1 : 0.42);
+
+  vec4 city = citySample(q, soft);
+  vec3 col = mix(sky, city.rgb, city.a);
+
+  if (q.x >= 0.0 && q.x <= 1.0 && q.y >= 0.0 && q.y <= 1.0) {
+    vec3 scene = texture(uScene, q).rgb;
+    vec3 bloom = texture(uBloom, q).rgb;
+    if (soft) {
+      col += scene * 0.42 + bloom * 0.78;
+    } else {
+      col += scene + bloom * 0.5;
+    }
+  }
+  return col;
+}
+
+vec3 waveNormal(vec2 p, float t, float dist) {
+  vec2 g = vec2(0.0);
+  vec2 d1 = normalize(vec2(0.86, 0.24));
+  g += d1 * (0.0175 * cos(dot(d1, p) * 0.62 + t * 0.55));
+  vec2 d2 = normalize(vec2(-0.32, 0.95));
+  g += d2 * (0.0145 * cos(dot(d2, p) * 1.18 + t * 0.86 + 1.7));
+  float fadeMid = exp(-dist * 0.01);
+  vec2 d3 = normalize(vec2(0.68, -0.73));
+  g += d3 * (0.012 * fadeMid * cos(dot(d3, p) * 2.65 + t * 1.32 + 4.1));
+  vec2 d4 = normalize(vec2(-0.78, -0.56));
+  g += d4 * (0.009 * fadeMid * cos(dot(d4, p) * 6.1 + t * 2.05 + 2.3));
+  float fadeFine = exp(-dist * 0.038);
+  vec2 d5 = normalize(vec2(0.2, 0.98));
+  g += d5 * (0.0065 * fadeFine * cos(dot(d5, p) * 12.4 + t * 2.9 + 0.7));
+  vec2 d6 = normalize(vec2(-0.92, 0.4));
+  g += d6 * (0.0045 * fadeFine * cos(dot(d6, p) * 21.0 + t * 3.6 + 3.1));
+  return normalize(vec3(-g.x, 1.0, -g.y));
+}
+
+vec3 shadeWater(vec2 uv, vec3 viewDir, vec2 footprint) {
+  vec3 sum = vec3(0.0);
+  float total = 0.0;
+  for (int i = 0; i < WATER_SAMPLES; i += 1) {
+    float fi = float(i);
+    float h1 = hash12(gl_FragCoord.xy + vec2(fi * 19.19, fi * 7.73));
+    float h2 = hash12(gl_FragCoord.yx + vec2(fi * 5.31, fi * 23.17));
+    vec2 jitter = (vec2(h1, h2) - 0.5) * footprint * 2.1;
+    vec2 suv = uv + jitter;
+    vec3 rd = rayDir(suv);
+    if (rd.y >= -0.0008) continue;
+    float t = (uWaterY - uEye.y) / rd.y;
+    if (t <= 0.0 || t > 3000.0) continue;
+    vec3 p = uEye + rd * t;
+    vec3 n = waveNormal(p.xz, uTime, t);
+    vec3 r = reflect(rd, n);
+    if (r.y <= 0.0004) continue;
+    vec2 q = projectDir(r);
+    if (q.y < uHorizon - 0.003) continue;
+    if (!(q.y <= 1.02)) continue;
+    q.x = clamp(q.x, 0.0, 1.0);
+    q.y = min(q.y, 1.0);
+    float cosv = clamp(dot(-rd, n), 0.0, 1.0);
+    float fresnel = 0.02 + 0.98 * pow(1.0 - cosv, 5.0);
+    vec3 env = skyColor(q, r, true);
+    sum += env * fresnel;
+    total += 1.0;
+  }
+
+  vec3 color;
+  if (total > 0.0) {
+    color = sum / total;
+  } else {
+    vec3 r = reflect(viewDir, vec3(0.0, 1.0, 0.0));
+    color = skyColor(vec2(uv.x, uHorizon + 0.0005), r, true)
+      * (0.02 + 0.98 * pow(1.0 - clamp(-viewDir.y, 0.0, 1.0), 5.0));
+  }
+  float attenuation = 0.3 + 0.7 * exp(viewDir.y / 0.062);
+  color *= attenuation;
+  color += vec3(0.0012, 0.002, 0.0035);
+  return color;
 }
 
 void main() {
   vec2 uv = vUv;
-  float aspect = uResolution.x / uResolution.y;
-  float depthBelow = max(0.0, uHorizon - uv.y);
-  float near = smoothstep(0.0, uHorizon, depthBelow);
-  float shore = 1.0 - smoothstep(uHorizon - 0.003, uHorizon + 0.0015, uv.y);
+  vec2 footprint = vec2(fwidth(uv.x), fwidth(uv.y));
+  vec3 dir = rayDir(uv);
 
-  vec2 waveP = vec2(uv.x * aspect, depthBelow * 3.2);
-  waveP *= mix(7.0, 2.1, near);
-  vec2 wave = waveGrad(waveP, uTime);
-
-  vec2 bgUv = coverUv(uv);
-  float breathe = 1.0 - 0.008 * sin(uTime * 0.19);
-  bgUv = (bgUv - 0.5) * breathe + 0.5;
-
-  // Animate the photo's baked water: long swell plus fine chop.
-  bgUv += wave * (0.001 + 0.0045 * near) * shore;
-  bgUv.x += sin(uv.y * 380.0 + uTime * 1.9 + sin(uv.x * 21.0) * 1.4) * 0.0016 * shore;
-  bgUv.y += sin(uv.x * 53.0 + uTime * 1.1) * 0.0009 * shore;
-
-  vec3 bg = pow(texture(uBg, bgUv).rgb, vec3(2.2));
-  vec3 scene = texture(uScene, uv).rgb;
-  vec3 bloom = texture(uBloom, uv).rgb;
-
-  // Planar mirror about the true waterline: x is unchanged and y folds about
-  // the horizon. Rough water lets facets at every distance pick the burst up,
-  // so the reflection gathers into a long vertical glitter path under each star
-  // instead of a crisp upside-down copy.
-  float mirrorY = clamp(2.0 * uHorizon - uv.y, 0.0, 1.0);
-  float spread = 0.01 + 0.32 * pow(smoothstep(0.0, uHorizon, depthBelow), 1.2);
-  float xDrift = wave.x * (0.006 + 0.014 * near) + wave.y * 0.002 * near;
-  float mirrorX = clamp(uv.x + xDrift, 0.0, 1.0);
-
-  vec3 reflected = vec3(0.0);
-  float reflectedEnergy = 0.0;
-  for (int i = 0; i < 7; i += 1) {
-    float k = float(i) / 6.0;
-    float dy = (k - 0.08) * spread;
-    float w = exp(-k * 2.2) + 0.08;
-    vec2 suv = vec2(mirrorX, clamp(mirrorY + dy, 0.0, 1.0));
-    reflected += texture(uScene, suv).rgb * w;
-    reflected += texture(uBloom, suv).rgb * 0.55 * w;
-    reflectedEnergy += w;
+  float aa = max(footprint.y * 1.5, 0.0004);
+  vec3 color;
+  if (uv.y > uHorizon + aa) {
+    color = skyColor(uv, dir, false);
+  } else if (uv.y < uHorizon - aa) {
+    color = shadeWater(uv, dir, footprint);
+  } else {
+    float k = smoothstep(uHorizon - aa, uHorizon + aa, uv.y);
+    vec3 sky = skyColor(uv, dir, false);
+    vec3 water = shadeWater(uv, dir, footprint);
+    color = mix(water, sky, k);
   }
-  reflected /= reflectedEnergy;
 
-  // Wave crests chop the trail into soft, irregular flecks.
-  float r1 = 0.5 + 0.5 * sin(depthBelow * 250.0 - uTime * 2.1 + wave.x * 9.0);
-  float r2 = 0.5 + 0.5 * sin(depthBelow * 590.0 - uTime * 3.3 + wave.y * 13.0 + sin(uv.x * 37.0) * 2.5);
-  float ripple = 0.55 + 0.3 * r1 + 0.15 * r2;
-
-  // Fresnel: grazing light near the horizon, dimmer toward the viewer.
-  float grazing = pow(clamp(1.0 - depthBelow / uHorizon, 0.0, 1.0), 1.6);
-  float fresnel = mix(0.16, 0.9, grazing);
-  vec3 reflection = reflected * ripple * fresnel * vec3(0.86, 0.94, 1.0) * shore;
-
-  // Mirror the baked skyline glow too, so water and city share one reflection axis.
-  vec2 envUv = vec2(mirrorX, clamp(2.0 * uHorizon - uv.y + wave.y * 0.003, 0.0, 1.0));
-  vec3 envRefl = pow(texture(uBg, coverUv(envUv)).rgb, vec3(2.2));
-  envRefl += pow(texture(uBg, coverUv(envUv + vec2(0.0, 0.008))).rgb, vec3(2.2)) * 0.65;
-  envRefl += pow(texture(uBg, coverUv(envUv + vec2(0.0, 0.016))).rgb, vec3(2.2)) * 0.35;
-  reflection += envRefl * 0.5 * fresnel * shore * vec3(0.5, 0.68, 0.95) * 0.18;
-
-  // Light scattered in the water directly below a bright burst.
-  vec3 glow = texture(uBloom, vec2(mirrorX, clamp(mirrorY + 0.045, 0.0, 1.0))).rgb;
-  reflection += glow * shore * 0.12 * vec3(0.9, 0.78, 0.72);
-
-  // Sparse twinkling stars in the upper sky.
-  vec2 starGrid = uv * vec2(420.0, 740.0);
-  vec2 starCell = floor(starGrid);
-  vec2 starLocal = fract(starGrid) - 0.5;
-  float starHash = hash(starCell);
-  float starMask = step(0.986, starHash)
-    * smoothstep(0.14, 0.0, length(starLocal))
-    * smoothstep(uHorizon + 0.24, uHorizon + 0.34, uv.y)
-    * (1.0 - smoothstep(0.05, 0.35, dot(bg, vec3(0.3, 0.5, 0.2))));
-  float starTwinkle = 0.45 + 0.55 * sin(uTime * (0.8 + fract(starHash * 7.3) * 2.2) + starHash * 71.0);
-  vec3 starTint = mix(vec3(0.7, 0.82, 1.0), vec3(1.0, 0.92, 0.8), fract(starHash * 13.7));
-  vec3 skyStars = starTint * starMask * max(0.0, starTwinkle) * 0.32;
-
-  vec3 color = bg * uBgGain + scene + bloom * 0.46 + reflection + skyStars;
-
-  // Shimmer along the bright ribbons of moonlight and city light on the water.
-  vec2 glintP = vec2(uv.x * aspect, depthBelow * 3.2);
-  glintP *= mix(38.0, 11.0, near);
-  vec2 glintWave = waveGrad(glintP, uTime * 1.7);
-  float shine = pow(max(0.0, glintWave.x * 0.6 + glintWave.y * 0.8), 6.0);
-  float waterLum = dot(bg, vec3(0.3, 0.5, 0.2));
-  color += vec3(0.55, 0.7, 1.0) * shine
-    * smoothstep(0.012, 0.12, waterLum) * shore * 0.24;
-
-  vec2 flashDelta = (uv - uFlashPos) * vec2(uResolution.x / uResolution.y, 1.0);
-  float flashGlow = exp(-dot(flashDelta, flashDelta) * 16.0);
-  color += uFlashColor * flashGlow * uFlash * 0.5;
-  color += uFlashColor * uFlash * 0.004;
-
-  color = aces(color * uExposure);
+  color = 1.0 - exp(-max(color, vec3(0.0)) * uExposure);
   color = pow(max(color, vec3(0.0)), vec3(1.0 / 2.2));
 
-  float vignette = smoothstep(0.98, 0.26, length((uv - 0.5) * vec2(0.92, 1.0)));
-  color *= 0.72 + 0.28 * vignette;
+  float vignette = smoothstep(1.05, 0.28, length((uv - 0.5) * vec2(0.94, 1.0)));
+  color *= 0.8 + 0.2 * vignette;
 
-  float grain = (hash(uv * uResolution + fract(uTime) * 91.7) - 0.5) * 0.018;
+  float grain = (hash12(uv * uResolution + fract(uTime) * 91.7) - 0.5) * 0.014;
   color += grain;
   outColor = vec4(color, 1.0);
 }

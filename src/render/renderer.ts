@@ -4,7 +4,6 @@ import {
   lookAt,
   multiply,
   perspective,
-  projectPoint,
   RenderTarget,
 } from './glutil';
 import {
@@ -19,7 +18,7 @@ import {
   starVert,
   upFrag,
 } from './shaders';
-import { BACKDROP_ASPECT, CAMERA_FOV } from '../firework/types';
+import { CAMERA_FOV } from '../firework/types';
 import { DEFAULT_BACKDROP, type BackdropSpec } from '../backdrops';
 import type { ShowSimulation } from '../firework/simulation';
 
@@ -28,6 +27,14 @@ const MAX_SMOKE = 96;
 const STAR_FLOATS = 12;
 const SMOKE_FLOATS = 10;
 const BLOOM_LEVELS = 5;
+
+// The camera sits low over the water while fireworks burst well above it, so
+// direct burst light and its mirror image both stay inside the portrait frame.
+const CAMERA_EYE_DROP = -2.2;
+const EYE_ABOVE_WATER = 0.3;
+const BASE_EXPOSURE = 1.28;
+const CITY_BAND_HEIGHT = 0.29;
+const LANDSCAPE_CITY_HEIGHT = 0.44;
 
 function loadImage(url: string): Promise<HTMLImageElement | null> {
   return new Promise((resolve) => {
@@ -39,44 +46,39 @@ function loadImage(url: string): Promise<HTMLImageElement | null> {
   });
 }
 
-function makeFallbackBackground(): HTMLCanvasElement {
+function makeFallbackPlate(): HTMLCanvasElement {
+  const halfW = 768;
+  const halfH = 384;
   const canvas = document.createElement('canvas');
-  canvas.width = 720;
-  canvas.height = 1280;
+  canvas.width = halfW;
+  canvas.height = halfH * 2;
   const ctx = canvas.getContext('2d');
   if (!ctx) return canvas;
-  const gradient = ctx.createLinearGradient(0, 0, 0, canvas.height);
-  gradient.addColorStop(0, '#03060f');
-  gradient.addColorStop(0.55, '#071323');
-  gradient.addColorStop(0.62, '#0b2030');
-  gradient.addColorStop(0.63, '#02070c');
-  gradient.addColorStop(1, '#010306');
-  ctx.fillStyle = gradient;
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-  let seed = 1234567;
-  const rand = () => {
-    seed = (seed * 1664525 + 1013904223) >>> 0;
-    return seed / 4294967296;
-  };
-  for (let i = 0; i < 220; i += 1) {
-    const x = rand() * canvas.width;
-    const y = rand() * canvas.height * 0.61;
-    const radius = rand() ** 2 * 1.7 + 0.3;
-    ctx.fillStyle = `rgba(220, 235, 255, ${0.18 + rand() * 0.65})`;
-    ctx.beginPath();
-    ctx.arc(x, y, radius, 0, Math.PI * 2);
-    ctx.fill();
+  const top = ctx.createLinearGradient(0, 0, 0, halfH);
+  top.addColorStop(0, 'rgba(78,92,116,0.95)');
+  top.addColorStop(1, 'rgba(44,52,70,0.98)');
+  ctx.fillStyle = top;
+  ctx.fillRect(0, halfH * 0.62, halfW, halfH * 0.38);
+  ctx.fillStyle = top;
+  for (let x = 40; x < halfW; x += 74) {
+    const h = 90 + ((x * 37) % 180);
+    ctx.fillRect(x, halfH - h, 44, h);
+    const bottom = ctx.createLinearGradient(0, 0, 0, halfH);
+    bottom.addColorStop(0, 'rgba(40,48,64,1)');
+    bottom.addColorStop(1, 'rgba(26,32,44,1)');
+    ctx.fillStyle = bottom;
+    ctx.fillRect(x, halfH + halfH - h, 44, h);
+    for (let wy = halfH + halfH - h + 12; wy < halfH * 2 - 8; wy += 16) {
+      for (let wx = x + 6; wx < x + 38; wx += 11) {
+        if ((wx * 13 + wy * 7) % 5 === 0) {
+          ctx.fillStyle = 'rgba(255,214,150,0.85)';
+          ctx.fillRect(wx, wy, 4, 5);
+        }
+      }
+    }
+    ctx.fillStyle = top;
   }
-  ctx.fillStyle = 'rgba(190, 215, 255, 0.9)';
-  ctx.beginPath();
-  ctx.arc(canvas.width * 0.3, canvas.height * 0.15, 22, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = 'rgba(4, 8, 14, 0.96)';
-  for (let x = 0; x < canvas.width; x += 16) {
-    const h = 16 + rand() * 42;
-    ctx.fillRect(x, canvas.height * 0.62 - h, 15, h + 3);
-  }
+  ctx.clearRect(0, 0, halfW, halfH * 0.5);
   return canvas;
 }
 
@@ -116,6 +118,22 @@ function makeFallbackSmoke(variant: number): HTMLCanvasElement {
   return canvas;
 }
 
+interface CameraState {
+  eye: [number, number, number];
+  right: [number, number, number];
+  up: [number, number, number];
+  forward: [number, number, number];
+  waterY: number;
+  horizon: number;
+}
+
+interface CityLayout {
+  height: number;
+  width: number;
+  tiled: number;
+  wide: number;
+}
+
 export class ShowRenderer {
   private readonly gl: WebGL2RenderingContext;
   private readonly canvas: HTMLCanvasElement;
@@ -140,17 +158,17 @@ export class ShowRenderer {
   private bloomRTs: RenderTarget[] = [];
   private hdr = false;
 
-  private bgTex: WebGLTexture | null = null;
-  private readonly bgTextures = new Map<string, WebGLTexture>();
+  private cityTexPortrait: WebGLTexture | null = null;
+  private cityTexWide: WebGLTexture | null = null;
+  private fallbackCityTex: WebGLTexture | null = null;
+  private readonly cityTextures = new Map<string, WebGLTexture>();
   private backdrop: BackdropSpec = DEFAULT_BACKDROP;
-  private horizonBase = DEFAULT_BACKDROP.horizon;
   private backdropToken = 0;
-  private bgGain = 1.3;
+  private exposureScale = 1.0;
   private smokeTex: WebGLTexture | null = null;
 
   private pixelWidth = 0;
   private pixelHeight = 0;
-  private horizon = DEFAULT_BACKDROP.horizon;
 
   readonly ready: boolean;
 
@@ -297,17 +315,17 @@ export class ShowRenderer {
 
   private async loadAssets(): Promise<void> {
     const gl = this.gl;
-    const [bg, smoke0, smoke1, smoke2, smoke3] = await Promise.all([
-      loadImage(DEFAULT_BACKDROP.asset),
+    this.fallbackCityTex = createTextureFromImage(gl, makeFallbackPlate(), true);
+    const [portraitTex, wideTex, smoke0, smoke1, smoke2, smoke3] = await Promise.all([
+      this.loadPlateTexture(DEFAULT_BACKDROP.plate),
+      this.loadPlateTexture(DEFAULT_BACKDROP.plateWide),
       loadImage('/assets/smoke_0.png'),
       loadImage('/assets/smoke_1.png'),
       loadImage('/assets/smoke_2.png'),
       loadImage('/assets/smoke_3.png'),
     ]);
-
-    const bgTexture = createTextureFromImage(gl, bg ?? makeFallbackBackground());
-    this.bgTextures.set(DEFAULT_BACKDROP.id, bgTexture);
-    this.bgTex = bgTexture;
+    this.cityTexPortrait = portraitTex ?? this.fallbackCityTex;
+    this.cityTexWide = wideTex ?? this.fallbackCityTex;
 
     const smokeImages: TexImageSource[] = [
       smoke0 ?? makeFallbackSmoke(0),
@@ -355,25 +373,31 @@ export class ShowRenderer {
   }
 
   setBackdropGain(value: number): void {
-    this.bgGain = value;
+    this.exposureScale = value;
+  }
+
+  private async loadPlateTexture(path: string): Promise<WebGLTexture | null> {
+    const cached = this.cityTextures.get(path);
+    if (cached) return cached;
+    const image = await loadImage(path);
+    if (!image) return this.fallbackCityTex;
+    const texture = createTextureFromImage(this.gl, image, true);
+    this.cityTextures.set(path, texture);
+    return texture;
   }
 
   async setBackdrop(spec: BackdropSpec): Promise<boolean> {
     const token = ++this.backdropToken;
     if (spec.id === this.backdrop.id) return true;
-    let texture = this.bgTextures.get(spec.id);
-    if (!texture) {
-      const image = await loadImage(spec.asset);
-      if (token !== this.backdropToken) return false;
-      if (!image) return false;
-      texture = createTextureFromImage(this.gl, image);
-      this.bgTextures.set(spec.id, texture);
-    }
+    const [portrait, wide] = await Promise.all([
+      this.loadPlateTexture(spec.plate),
+      this.loadPlateTexture(spec.plateWide),
+    ]);
     if (token !== this.backdropToken) return false;
+    if (!portrait || !wide) return false;
     this.backdrop = spec;
-    this.horizonBase = spec.horizon;
-    this.bgTex = texture;
-    this.horizon = this.computeHorizon(this.pixelWidth, this.pixelHeight);
+    this.cityTexPortrait = portrait;
+    this.cityTexWide = wide;
     return true;
   }
 
@@ -416,6 +440,61 @@ export class ShowRenderer {
     this.bloomRTs = [];
   }
 
+  private cityLayout(aspect: number): CityLayout {
+    if (aspect <= 0.9) {
+      const height = CITY_BAND_HEIGHT;
+      const width = Math.max(height * this.backdrop.plateAspect, aspect);
+      return { height, width, tiled: 0, wide: 0 };
+    }
+    const height = LANDSCAPE_CITY_HEIGHT;
+    const width = height * this.backdrop.plateWideAspect;
+    return { height, width, tiled: width < aspect ? 1 : 0, wide: 1 };
+  }
+
+  private cameraState(sim: ShowSimulation): { camera: CameraState; aspect: number } {
+    const rect = this.canvas;
+    const width = Math.max(1, rect.width);
+    const height = Math.max(1, rect.height);
+    const aspect = width / height;
+    const horizon = this.backdrop.horizon;
+    const tanHalf = Math.tan((CAMERA_FOV * Math.PI) / 360);
+    const tanPitch = (0.5 - horizon) * 2 * tanHalf;
+    const baseEyeY = sim.cameraY + CAMERA_EYE_DROP;
+    const eye: [number, number, number] = [sim.shakeX, baseEyeY + sim.shakeY, sim.cameraZ];
+    const target: [number, number, number] = [
+      sim.shakeX * 0.35,
+      baseEyeY + tanPitch * sim.cameraZ,
+      0,
+    ];
+    let fx = target[0] - eye[0];
+    let fy = target[1] - eye[1];
+    let fz = target[2] - eye[2];
+    const fl = Math.hypot(fx, fy, fz) || 1;
+    fx /= fl;
+    fy /= fl;
+    fz /= fl;
+    let rx = -fz;
+    let ry = 0;
+    let rz = fx;
+    const rl = Math.hypot(rx, ry, rz) || 1;
+    rx /= rl;
+    rz /= rl;
+    const ux = ry * fz - rz * fy;
+    const uy = rz * fx - rx * fz;
+    const uz = rx * fy - ry * fx;
+    return {
+      aspect,
+      camera: {
+        eye,
+        right: [rx, ry, rz],
+        up: [ux, uy, uz],
+        forward: [fx, fy, fz],
+        waterY: baseEyeY - EYE_ABOVE_WATER,
+        horizon,
+      },
+    };
+  }
+
   render(sim: ShowSimulation): void {
     this.currentSim = sim;
     this.resize();
@@ -423,22 +502,18 @@ export class ShowRenderer {
     const sceneRT = this.sceneRT;
     if (!sceneRT) return;
 
-    const aspect = sceneRT.width / sceneRT.height;
+    const { aspect, camera } = this.cameraState(sim);
     const projection = perspective(CAMERA_FOV, aspect, 0.1, 200);
-    const eyeX = sim.shakeX;
-    const eyeY = sim.cameraY + sim.shakeY;
-    const eyeZ = sim.cameraZ;
-    const view = lookAt(eyeX, eyeY, eyeZ, sim.shakeX * 0.35, sim.cameraY, 0);
+    const view = lookAt(
+      camera.eye[0],
+      camera.eye[1],
+      camera.eye[2],
+      camera.eye[0] + camera.forward[0],
+      camera.eye[1] + camera.forward[1],
+      camera.eye[2] + camera.forward[2],
+    );
     const viewProj = multiply(projection, view);
     const focal = sceneRT.height / (2 * Math.tan((CAMERA_FOV * Math.PI) / 360));
-
-    const flashClip = projectPoint(viewProj.m, sim.flashX, sim.flashY, 0);
-    const flashW = Math.max(0.001, flashClip.w);
-    const flashUv: [number, number] = [
-      (flashClip.x / flashW) * 0.5 + 0.5,
-      (flashClip.y / flashW) * 0.5 + 0.5,
-    ];
-    this.horizon = this.computeHorizon(sceneRT.width, sceneRT.height);
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, sceneRT.framebuffer);
     gl.viewport(0, 0, sceneRT.width, sceneRT.height);
@@ -453,7 +528,7 @@ export class ShowRenderer {
     this.renderStars(viewProj.m, sceneRT.width, sceneRT.height, focal, sim.time);
 
     this.renderBloom();
-    this.renderComposite(flashUv, sim);
+    this.renderComposite(sim, camera, aspect);
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.bindTexture(gl.TEXTURE_2D, null);
@@ -593,13 +668,43 @@ export class ShowRenderer {
     return count;
   }
 
+  private computeTownLight(sim: ShowSimulation): [number, number, number] {
+    let r = 0;
+    let g = 0;
+    let b = 0;
+    let sum = 0;
+    const add = (intensity: number, rgb: [number, number, number], weight: number): void => {
+      if (intensity <= 0.02) return;
+      const w = intensity * weight;
+      r += rgb[0] * w;
+      g += rgb[1] * w;
+      b += rgb[2] * w;
+      sum += w;
+    };
+    if (sim.shell) add(sim.shell.intensity, sim.shell.rgb, 10);
+    for (const star of sim.stars) {
+      if (star.active) add(star.intensity, star.rgb, 1);
+    }
+    for (const spark of sim.sparks) {
+      if (spark.active) add(spark.intensity, spark.rgb, 0.45);
+    }
+    if (sum <= 0.0001) return [0, 0, 0];
+    const white = 0.42;
+    const energy = Math.min(sum / 1100, 1.6) * 0.26;
+    return [
+      (r / sum) * (1 - white) * energy + white * energy,
+      (g / sum) * (1 - white) * energy + white * energy,
+      (b / sum) * (1 - white) * energy + white * energy,
+    ];
+  }
+
   private buildSmokeData(): number {
     const sim = this.currentSim;
     if (!sim) return 0;
     const data = this.smokeData;
     let count = 0;
-    const cool: [number, number, number] = [0.1, 0.16, 0.27];
-    const warm: [number, number, number] = [0.75, 0.4, 0.2];
+    const cool: [number, number, number] = [0.085, 0.1, 0.125];
+    const warm: [number, number, number] = [0.5, 0.33, 0.2];
     for (const puff of sim.smoke) {
       if (!puff.active || puff.opacity <= 0.001 || count >= MAX_SMOKE) continue;
       const base = count * SMOKE_FLOATS;
@@ -663,59 +768,77 @@ export class ShowRenderer {
     gl.disable(gl.BLEND);
   }
 
-  private renderComposite(flashUv: [number, number], sim: ShowSimulation): void {
+  private renderComposite(sim: ShowSimulation, camera: CameraState, aspect: number): void {
     const gl = this.gl;
     const sceneRT = this.sceneRT;
     const bloom = this.bloomRTs[0];
-    if (!sceneRT || !bloom || !this.bgTex) return;
+    const layout = this.cityLayout(aspect);
+    const city = (layout.wide ? this.cityTexWide : this.cityTexPortrait) ?? this.fallbackCityTex;
+    if (!sceneRT || !bloom || !city) return;
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.viewport(0, 0, this.canvas.width, this.canvas.height);
     gl.disable(gl.BLEND);
     gl.useProgram(this.progComposite);
+    const program = this.progComposite;
+    const set1f = (name: string, value: number): void => {
+      gl.uniform1f(gl.getUniformLocation(program, name), value);
+    };
+    const set2f = (name: string, x: number, y: number): void => {
+      gl.uniform2f(gl.getUniformLocation(program, name), x, y);
+    };
+    const set3f = (name: string, x: number, y: number, z: number): void => {
+      gl.uniform3f(gl.getUniformLocation(program, name), x, y, z);
+    };
 
     gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, this.bgTex);
-    gl.uniform1i(gl.getUniformLocation(this.progComposite, 'uBg'), 0);
+    gl.bindTexture(gl.TEXTURE_2D, city);
+    gl.uniform1i(gl.getUniformLocation(program, 'uCity'), 0);
     gl.activeTexture(gl.TEXTURE1);
     gl.bindTexture(gl.TEXTURE_2D, sceneRT.texture);
-    gl.uniform1i(gl.getUniformLocation(this.progComposite, 'uScene'), 1);
+    gl.uniform1i(gl.getUniformLocation(program, 'uScene'), 1);
     gl.activeTexture(gl.TEXTURE2);
     gl.bindTexture(gl.TEXTURE_2D, bloom.texture);
-    gl.uniform1i(gl.getUniformLocation(this.progComposite, 'uBloom'), 2);
+    gl.uniform1i(gl.getUniformLocation(program, 'uBloom'), 2);
 
-    gl.uniform2f(
-      gl.getUniformLocation(this.progComposite, 'uResolution'),
-      this.canvas.width,
-      this.canvas.height,
-    );
-    gl.uniform1f(gl.getUniformLocation(this.progComposite, 'uTime'), sim.time);
-    gl.uniform1f(gl.getUniformLocation(this.progComposite, 'uExposure'), 0.9);
-    gl.uniform1f(gl.getUniformLocation(this.progComposite, 'uHorizon'), this.horizon);
-    gl.uniform1f(gl.getUniformLocation(this.progComposite, 'uBgAspect'), BACKDROP_ASPECT);
-    gl.uniform1f(gl.getUniformLocation(this.progComposite, 'uBgGain'), this.bgGain);
-    gl.uniform1f(gl.getUniformLocation(this.progComposite, 'uFlash'), Math.min(2.2, sim.flash));
-    gl.uniform2f(gl.getUniformLocation(this.progComposite, 'uFlashPos'), flashUv[0], flashUv[1]);
-    gl.uniform3f(gl.getUniformLocation(this.progComposite, 'uFlashColor'), 1.0, 0.72, 0.42);
+    set2f('uResolution', this.canvas.width, this.canvas.height);
+    set1f('uTime', sim.time);
+    set1f('uExposure', BASE_EXPOSURE * this.exposureScale);
+
+    set3f('uCamRight', camera.right[0], camera.right[1], camera.right[2]);
+    set3f('uCamUp', camera.up[0], camera.up[1], camera.up[2]);
+    set3f('uCamForward', camera.forward[0], camera.forward[1], camera.forward[2]);
+    set3f('uEye', camera.eye[0], camera.eye[1], camera.eye[2]);
+    set1f('uTanHalf', Math.tan((CAMERA_FOV * Math.PI) / 360));
+    set1f('uAspect', aspect);
+    set1f('uWaterY', camera.waterY);
+    set1f('uHorizon', camera.horizon);
+
+    set1f('uCityHeight', layout.height);
+    set1f('uCityWidth', layout.width);
+    set1f('uCityTiled', layout.tiled);
+
+    const light = this.computeTownLight(sim);
+    set3f('uTownLight', light[0], light[1], light[2]);
+    const spec = this.backdrop;
+    set3f('uSkyTop', spec.skyTop[0], spec.skyTop[1], spec.skyTop[2]);
+    set3f('uSkyHorizon', spec.skyHorizon[0], spec.skyHorizon[1], spec.skyHorizon[2]);
+    set3f('uHorizonGlow', spec.horizonGlow[0], spec.horizonGlow[1], spec.horizonGlow[2]);
+
     gl.bindVertexArray(this.vaoFull);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     gl.activeTexture(gl.TEXTURE0);
   }
 
-  private computeHorizon(width: number, height: number): number {
-    const aspect = width / height;
-    if (aspect > BACKDROP_ASPECT) {
-      return 0.5 - (0.5 - this.horizonBase) * (aspect / BACKDROP_ASPECT);
-    }
-    return this.horizonBase;
-  }
-
   dispose(): void {
     this.disposeTargets();
-    for (const texture of this.bgTextures.values()) {
+    if (this.fallbackCityTex) this.gl.deleteTexture(this.fallbackCityTex);
+    this.fallbackCityTex = null;
+    for (const texture of this.cityTextures.values()) {
       this.gl.deleteTexture(texture);
     }
-    this.bgTextures.clear();
-    this.bgTex = null;
+    this.cityTextures.clear();
+    this.cityTexPortrait = null;
+    this.cityTexWide = null;
     if (this.smokeTex) this.gl.deleteTexture(this.smokeTex);
   }
 }
