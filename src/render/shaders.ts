@@ -366,6 +366,13 @@ vec3 bankLight(vec2 q) {
   return light;
 }
 
+// Bright windows and decorative lighting already dominate the exposure.
+// Only unlit surfaces can pick up a faint tint from the distant burst.
+float facadeBounce(vec3 lamps) {
+  float peak = max(lamps.r, max(lamps.g, lamps.b));
+  return 0.055 * (1.0 - smoothstep(0.035, 0.24, peak));
+}
+
 vec4 citySample(vec2 q, vec3 sky) {
   vec2 cq = cityUv(q);
   if (cq.y <= 0.0 || cq.y >= 1.0) return vec4(0.0);
@@ -398,10 +405,11 @@ vec4 citySample(vec2 q, vec3 sky) {
   // Keep the local contrast of the architecture without baking the orange
   // colour of street lighting into the reflected light.
   vec3 albedo = mix(response, vec3(material * material), 0.84);
-  float relief = 0.52 + 0.48 * detail + 0.48 * cq.y;
+  float bounce = uBeach ? 0.36 : facadeBounce(max(windows, mist * 0.65));
+  float relief = 0.52 + 0.48 * cq.y + (uBeach ? 0.48 * detail : 0.0);
   float haze = uBeach ? 0.025 : 0.085 + 0.17 * cq.y + 0.23 * edge;
-  vec3 facade = response * ambient + albedo * burst * relief * (uBeach ? 0.36 : 0.48);
-  vec3 air = sky + burst * (uBeach ? 0.02 : 0.055);
+  vec3 facade = response * ambient + albedo * burst * relief * bounce;
+  vec3 air = sky + burst * (uBeach ? 0.02 : 0.0);
   if (!uBeach) facade *= 0.58 + 0.42 * smoothstep(0.12, 0.34, length(windows));
   return vec4(mix(facade, air, haze) + emit, alpha);
 }
@@ -439,19 +447,20 @@ vec3 skyColor(vec2 q, vec3 dir) {
   sky += starTint * starMask * max(0.0, starTwinkle) * 0.016;
 
   vec4 city = citySample(q, sky);
+  float skyVisibility = uBeach ? 1.0 : 1.0 - city.a;
   vec3 col = mix(sky, city.rgb, city.a);
 
   if (!uIdle) {
     for (int i = 0; i < 6; ++i) {
       vec2 diff = (q - uLightPos[i]) * vec2(uAspect, 1.0);
       float r2 = dot(diff, diff);
-      col += uLightRGB[i] * ((0.002 + 0.018 * cloudMask) * exp(-r2 * 16.0) + 0.005 * exp(-r2 * 165.0));
-      if (i == 5) col += uLightRGB[i] * 0.32 * exp(-r2 * 1300.0);
+      col += skyVisibility * uLightRGB[i] * ((0.002 + 0.018 * cloudMask) * exp(-r2 * 16.0) + 0.005 * exp(-r2 * 165.0));
+      if (i == 5) col += skyVisibility * uLightRGB[i] * 0.32 * exp(-r2 * 1300.0);
     }
   }
   if (!uIdle) {
-    // The distant bank occludes falling embers. Only scattered light crosses it.
-    col += texture(uScene, q).rgb * (1.0 - city.a) + texture(uBloom, q).rgb * 0.18;
+    // Keep sky glow behind the skyline, including the bloom from falling sparks.
+    col += texture(uScene, q).rgb * (1.0 - city.a) + texture(uBloom, q).rgb * 0.18 * skyVisibility;
   }
   return col;
 }
@@ -530,6 +539,8 @@ vec3 shadeWater(vec2 uv, vec3 ray) {
   if (!uIdle) {
     vec4 wall = textureLod(uCity, mirror + vec2(0, 0.5), 2.5);
     float reflectance = dot(wall.rgb, vec3(0.26, 0.58, 0.16));
+    // Attenuate the reflected facade only. Direct glints on water stay bright.
+    if (!uBeach) reflectance *= facadeBounce(reflectedCity) / 0.48;
     water += bankLight(vec2(shoreX, uHorizon + h * uCityHeight))
       * wall.a * reflectance * (0.018 + glint * 0.07) * exp(-depth * 2.7);
     if (q.y > uHorizon && q.y < 1.0 && q.x > 0.0 && q.x < 1.0) {
