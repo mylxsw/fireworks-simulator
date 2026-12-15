@@ -772,7 +772,26 @@ server.listen(PORT, HOST, () => {
   console.log('');
 });
 
-process.on('SIGINT', () => {
+let shuttingDown = false;
+function shutdown() {
+  if (shuttingDown) {
+    process.exit(0);
+    return;
+  }
+  shuttingDown = true;
   console.log('\n  正在关闭直播服务…');
+  for (const client of sseClients) {
+    try {
+      client.end();
+    } catch {
+      // ignore already-closed streams
+    }
+  }
+  sseClients.clear();
   server.close(() => process.exit(0));
-});
+  server.closeAllConnections?.();
+  setTimeout(() => process.exit(0), 1500);
+}
+
+process.on('SIGINT', shutdown);
+process.on('SIGTERM', shutdown);
