@@ -404,7 +404,7 @@ export function createDouyinService({
     }
   }
 
-  function handleCallback({ headers = {}, rawBody = '' } = {}) {
+  async function handleCallback({ headers = {}, rawBody = '' } = {}) {
     if (!config.pushSecret) {
       return { status: 503, body: { ok: false, reason: 'push-secret-not-configured' } };
     }
@@ -437,6 +437,7 @@ export function createDouyinService({
     }
 
     const result = { ...empty };
+    const pending = [];
     for (const item of items) {
       if (!item || typeof item !== 'object') {
         result.ignored += 1;
@@ -457,10 +458,29 @@ export function createDouyinService({
       const openId = typeof item.sec_openid === 'string' ? item.sec_openid.trim() : '';
       metrics.lastCommentAt = receivedAt;
 
-      if (!text || !matchesCommand(text)) {
+      if (!text) {
         result.ignored += 1;
         continue;
       }
+      pending.push({ text, nickname, openId });
+    }
+
+    const matches = await Promise.all(
+      pending.map(async (item) => {
+        try {
+          return Boolean(await matchesCommand(item.text));
+        } catch {
+          return false;
+        }
+      }),
+    );
+
+    for (let index = 0; index < pending.length; index += 1) {
+      if (!matches[index]) {
+        result.ignored += 1;
+        continue;
+      }
+      const { text, nickname, openId } = pending[index];
       if (!openId) {
         result.rejected += 1;
         metrics.lastReason = '弹幕缺少观众标识，无法去重';
@@ -469,7 +489,7 @@ export function createDouyinService({
 
       let outcome;
       try {
-        outcome = onComment({ user: nickname, text, userId: `douyin:${openId}` });
+        outcome = await onComment({ user: nickname, text, userId: `douyin:${openId}` });
       } catch (error) {
         console.error('[douyin] 弹幕入队异常', error);
         outcome = { ok: false, reason: '弹幕入队失败' };

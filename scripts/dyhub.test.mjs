@@ -123,7 +123,7 @@ test('unconfigured service reports missing settings without exposing secrets', a
     () => service.startTask(ROOM_ID),
     (error) => error instanceof DyhubError && error.status === 400 && /DYHUB_WEBHOOK_SECRET/.test(error.message),
   );
-  const callback = service.handleCallback({ headers: { 'x-dyhub-signature': 'sha256=x' }, rawBody: '{}' });
+  const callback = await service.handleCallback({ headers: { 'x-dyhub-signature': 'sha256=x' }, rawBody: '{}' });
   assert.equal(callback.status, 503);
   assert.equal(callback.body.reason, 'webhook-secret-not-configured');
 });
@@ -217,7 +217,7 @@ test('task errors from dyhub and network failures are mapped clearly', async () 
   );
 });
 
-test('signed chat callbacks filter, deduplicate and report counts', () => {
+test('signed chat callbacks filter, deduplicate and report counts', async () => {
   const { service, comments, outcomes } = createHarness();
   outcomes.push({ ok: true }, { ok: false, reason: '排队的人有点多，稍后再来' });
 
@@ -230,23 +230,23 @@ test('signed chat callbacks filter, deduplicate and report counts', () => {
   };
 
   const first = event({ id: 'e1', user: { id: 'u1', nickname: '小明' }, data: { content: '烟花 新年快乐' } });
-  assert.deepEqual(send(first).body, { ok: true, accepted: 1, duplicates: 0, ignored: 0, rejected: 0 });
+  assert.deepEqual((await send(first)).body, { ok: true, accepted: 1, duplicates: 0, ignored: 0, rejected: 0 });
   assert.deepEqual(
-    send(event({ id: 'e2', user: { id: 'u2', nickname: '路人' }, data: { content: '大家好' } })).body,
+    (await send(event({ id: 'e2', user: { id: 'u2', nickname: '路人' }, data: { content: '大家好' } }))).body,
     { ok: true, accepted: 0, duplicates: 0, ignored: 1, rejected: 0 },
   );
-  assert.deepEqual(send(first).body, { ok: true, accepted: 0, duplicates: 1, ignored: 0, rejected: 0 });
+  assert.deepEqual((await send(first)).body, { ok: true, accepted: 0, duplicates: 1, ignored: 0, rejected: 0 });
   assert.deepEqual(
-    send(event({ id: 'e3', user: { nickname: '匿名' }, data: { content: '烟花 平安喜乐' } })).body,
+    (await send(event({ id: 'e3', user: { nickname: '匿名' }, data: { content: '烟花 平安喜乐' } }))).body,
     { ok: true, accepted: 0, duplicates: 0, ignored: 0, rejected: 1 },
   );
   assert.equal(service.status().metrics.lastReason, '弹幕缺少观众标识，无法去重');
   assert.deepEqual(
-    send(event({ id: 'e4', user: { id: 'u3', nickname: '小红' }, data: { content: '烟花 心想事成' } })).body,
+    (await send(event({ id: 'e4', user: { id: 'u3', nickname: '小红' }, data: { content: '烟花 心想事成' } }))).body,
     { ok: true, accepted: 0, duplicates: 0, ignored: 0, rejected: 1 },
   );
   assert.deepEqual(
-    send({ ...event({ id: 'g1', type: 'gift' }), data: { giftName: '小心心' } }).body,
+    (await send({ ...event({ id: 'g1', type: 'gift' }), data: { giftName: '小心心' } })).body,
     { ok: true, accepted: 0, duplicates: 0, ignored: 1, rejected: 0 },
   );
 
@@ -264,7 +264,7 @@ test('signed chat callbacks filter, deduplicate and report counts', () => {
   assert.equal(status.metrics.lastReason, '排队的人有点多，稍后再来');
 });
 
-test('chat callbacks translate Douyin emoji placeholders and rich parts', () => {
+test('chat callbacks translate Douyin emoji placeholders and rich parts', async () => {
   const { service, comments } = createHarness();
 
   const send = (payload) => {
@@ -303,7 +303,7 @@ test('chat callbacks translate Douyin emoji placeholders and rich parts', () => 
   ];
 
   for (const payload of cases) {
-    assert.deepEqual(send(payload).body, {
+    assert.deepEqual((await send(payload)).body, {
       ok: true,
       accepted: 1,
       duplicates: 0,
@@ -313,7 +313,7 @@ test('chat callbacks translate Douyin emoji placeholders and rich parts', () => 
   }
 
   assert.deepEqual(
-    send(event({ id: 'emoji-6', data: { content: '', parts: [], sticker: true } })).body,
+    (await send(event({ id: 'emoji-6', data: { content: '', parts: [], sticker: true } }))).body,
     { ok: true, accepted: 0, duplicates: 0, ignored: 1, rejected: 0 },
   );
 
@@ -336,18 +336,24 @@ test('callbacks reject bad signatures/json and ignore stale rooms', async () => 
   await service.startTask(ROOM_ID);
 
   const body = JSON.stringify(event());
-  assert.equal(service.handleCallback({ headers: {}, rawBody: body }).status, 401);
+  assert.equal((await service.handleCallback({ headers: {}, rawBody: body })).status, 401);
   assert.equal(
-    service.handleCallback({ headers: { 'x-dyhub-signature': signatureFor(body, 'wrong') }, rawBody: body }).status,
+    (
+      await service.handleCallback({
+        headers: { 'x-dyhub-signature': signatureFor(body, 'wrong') },
+        rawBody: body,
+      })
+    ).status,
     401,
   );
   const badJson = 'not-json';
   assert.equal(
-    service.handleCallback({ headers: { 'x-dyhub-signature': signatureFor(badJson) }, rawBody: badJson }).status,
+    (await service.handleCallback({ headers: { 'x-dyhub-signature': signatureFor(badJson) }, rawBody: badJson }))
+      .status,
     400,
   );
   const arrayBody = JSON.stringify([event()]);
-  const arrayResult = service.handleCallback({
+  const arrayResult = await service.handleCallback({
     headers: { 'x-dyhub-signature': signatureFor(arrayBody) },
     rawBody: arrayBody,
   });
@@ -362,17 +368,17 @@ test('callbacks reject bad signatures/json and ignore stale rooms', async () => 
     });
   };
 
-  const stale = send(event({ id: 'stale-1', roomId: '7000000000000000001' }));
+  const stale = await send(event({ id: 'stale-1', roomId: '7000000000000000001' }));
   assert.deepEqual(stale.body, { ok: true, accepted: 0, duplicates: 0, ignored: 1, rejected: 0, staleRoom: true });
 
-  const roomStatus = send({
+  const roomStatus = await send({
     ...event({ id: 'room-1', type: 'roomStatus' }),
     data: { status: 'closed' },
   });
   assert.equal(roomStatus.body.roomStatus, 'closed');
   assert.equal(service.status().task.roomStatus, 'closed');
 
-  const matched = send(event({ id: 'ok-1' }));
+  const matched = await send(event({ id: 'ok-1' }));
   assert.deepEqual(matched.body, { ok: true, accepted: 1, duplicates: 0, ignored: 0, rejected: 0 });
   assert.equal(comments.length, 1);
 });
@@ -455,6 +461,8 @@ test('live server switches modes and ingests signed dyhub webhooks end to end', 
       LIVE_BLOCKLIST: '',
       LIVE_PUBLIC_URL: publicUrl,
       LIVE_DANMAKU_MODE: 'dyhub',
+      TYPESAFE_API_KEY: '',
+      TYPESAFE_API_URL: '',
       DOUYIN_APP_ID: '',
       DOUYIN_APP_SECRET: '',
       DOUYIN_PUSH_SECRET: '',

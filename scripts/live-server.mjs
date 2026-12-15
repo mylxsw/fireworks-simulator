@@ -7,6 +7,7 @@ import { parseEnv } from 'node:util';
 import { DOUYIN_CALLBACK_PATH, DouyinError, createDouyinService } from './douyin.mjs';
 import { DYHUB_CALLBACK_PATH, DyhubError, createDyhubService } from './dyhub.mjs';
 import { replaceDouyinEmojiPlaceholders, truncateGraphemes } from './emoji.mjs';
+import { createFireworkIntentClassifier, extractFireworkContent } from './firework-intent.mjs';
 
 const ROOT = resolve(import.meta.dirname, '..');
 
@@ -37,6 +38,8 @@ const BLOCKLIST = (process.env.LIVE_BLOCKLIST || '')
   .split(',')
   .map((word) => word.trim())
   .filter(Boolean);
+
+const fireworkIntent = createFireworkIntentClassifier({ env: process.env });
 
 const CITIES = [
   { id: 'harbor', name: '夜海' },
@@ -88,28 +91,40 @@ function normalizeDanmakuInput(value) {
   return replaceDouyinEmojiPlaceholders(normalized);
 }
 
-function matchesDanmaku(value) {
-  return DANMAKU_COMMAND_RE.test(normalizeDanmakuInput(value));
+async function matchesDanmaku(value) {
+  const raw = normalizeDanmakuInput(value);
+  if (!raw) return false;
+  if (DANMAKU_COMMAND_RE.test(raw)) return true;
+  if (!fireworkIntent.status().configured) return false;
+  const decision = await fireworkIntent.classify(raw);
+  return Boolean(decision.ok && decision.accepted);
 }
 
-function parseDanmaku(value) {
+const DANMAKU_CONTENT_CLEAN_RE =
+  /[^\p{Script=Han}\p{Script=Latin}\p{Nd}\p{Extended_Pictographic}\p{Emoji_Component}\p{Emoji_Modifier}\s，。！？、：；,.!?:;'"“”‘’（）()【】\[\]《》<>·—…\-~]/gu;
+const DANMAKU_EDGE_PUNCTUATION_RE =
+  /^[\s，。！？、：；,.!?:;'"“”‘’（）()【】\[\]《》<>·—…\-~]+|[\s，。！？、：；,.!?:;'"“”‘’（）()【】\[\]《》<>·—…\-~]+$/gu;
+
+function parseDanmaku(value, { loose = false } = {}) {
   const raw = normalizeDanmakuInput(value);
   const match = raw.match(DANMAKU_COMMAND_RE);
-  if (!match) {
+  if (!match && !loose) {
     return { ok: false, reason: '格式不对，请发送「烟花 新年快乐」' };
   }
 
-  let content = match[1]
+  let content = (match ? match[1] : extractFireworkContent(raw))
     .replace(/[\u0000-\u001f\u007f]/g, '')
-    .replace(
-      /[^\p{Script=Han}\p{Script=Latin}\p{Nd}\p{Extended_Pictographic}\p{Emoji_Component}\p{Emoji_Modifier}\s，。！？、：；,.!?:;'"“”‘’（）()【】\[\]《》<>·—…\-~]/gu,
-      '',
-    )
+    .replace(DANMAKU_CONTENT_CLEAN_RE, '')
     .replace(/\s+/g, ' ')
     .trim();
 
+  if (loose && !match) {
+    content = content.replace(DANMAKU_EDGE_PUNCTUATION_RE, '').trim();
+  }
+
   if (!content) {
-    return { ok: false, reason: '在“烟花”后面写上想放的内容' };
+    if (match) return { ok: false, reason: '在“烟花”后面写上想放的内容' };
+    content = '烟花';
   }
   if (BLOCKLIST.some((word) => content.includes(word))) {
     return { ok: false, reason: '这句话不适合在直播间放' };
@@ -153,8 +168,8 @@ function broadcastState() {
   broadcast(statePayload());
 }
 
-function addMessage(userValue, textValue, userIdValue) {
-  const parsed = parseDanmaku(textValue);
+function addMessage(userValue, textValue, userIdValue, options) {
+  const parsed = parseDanmaku(textValue, options);
   if (!parsed.ok) return parsed;
 
   const user = sanitizeUser(userValue);
@@ -272,13 +287,13 @@ function applyControl(body) {
 
 const douyin = createDouyinService({
   env: process.env,
-  onComment: ({ user, text, userId }) => addMessage(user, text, userId),
+  onComment: ({ user, text, userId }) => addMessage(user, text, userId, { loose: true }),
   matchesCommand: matchesDanmaku,
 });
 
 const dyhub = createDyhubService({
   env: process.env,
-  onComment: ({ user, text, userId }) => addMessage(user, text, userId),
+  onComment: ({ user, text, userId }) => addMessage(user, text, userId, { loose: true }),
   matchesCommand: matchesDanmaku,
 });
 
@@ -296,6 +311,7 @@ function danmakuStatus() {
     mode: danmakuMode,
     official: douyin.status(),
     dyhub: dyhub.status(),
+    intent: fireworkIntent.status(),
   };
 }
 
@@ -461,7 +477,7 @@ async function handleApi(req, res, url) {
       respondJson(res, 200, { ok: true, accepted: 0, duplicates: 0, ignored: 0, rejected: 0, inactiveMode: true });
       return;
     }
-    const result = douyin.handleCallback({ headers: req.headers, rawBody });
+    const result = await douyin.handleCallback({ headers: req.headers, rawBody });
     if (result.body?.accepted > 0) {
       const { accepted, ignored = 0, duplicates = 0, rejected = 0 } = result.body;
       console.log(`[douyin] 弹幕入队 ${accepted} 条（忽略 ${ignored}，重复 ${duplicates}，未入队 ${rejected}）`);
@@ -482,7 +498,7 @@ async function handleApi(req, res, url) {
       respondJson(res, 200, { ok: true, accepted: 0, duplicates: 0, ignored: 0, rejected: 0, inactiveMode: true });
       return;
     }
-    const result = dyhub.handleCallback({ headers: req.headers, rawBody });
+    const result = await dyhub.handleCallback({ headers: req.headers, rawBody });
     if (result.body?.accepted > 0) {
       const { accepted, ignored = 0, duplicates = 0, rejected = 0 } = result.body;
       console.log(`[dyhub] 弹幕入队 ${accepted} 条（忽略 ${ignored}，重复 ${duplicates}，未入队 ${rejected}）`);
@@ -742,6 +758,16 @@ server.listen(PORT, HOST, () => {
     console.log(`  DyHub 回调  ${dyhubStatus.callbackUrl}`);
   } else {
     console.log(`  DyHub     未配置（在 .env 中补齐 ${dyhubStatus.missing.join('、')} 后重启即可启用快速验证模式）。`);
+  }
+  const intentStatus = fireworkIntent.status();
+  if (intentStatus.configured) {
+    console.log(
+      `  Jev 意图  已配置（模型 ${intentStatus.model}，阈值 ${intentStatus.threshold}，接口 ${intentStatus.apiUrl}），支持自然语言烟花请求。`,
+    );
+  } else {
+    console.log(
+      `  Jev 意图  未配置（在 .env 中补齐 ${intentStatus.missing.join('、')} 后重启即可识别自然语言烟花请求；当前仅识别「烟花 内容」格式）。`,
+    );
   }
   console.log('');
 });

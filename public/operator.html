@@ -685,9 +685,10 @@
         <section class="card" id="douyinCard">
           <h2>直播弹幕接入 <small><span class="pill" id="douyinPill">检查中</span></small></h2>
           <p class="hint">
-            支持两种接入方式：抖音开放平台「直播小玩法」官方回调，或 DyHub 中台 Webhook（本地快速预演）。观众发送
-            <code>烟花 新年快乐</code> 后自动进入排队，也支持 Emoji 与抖音表情（如
-            <code>烟花 🫰</code> / <code>烟花 [比心]</code>）；在下方选择适合当前阶段的弹幕来源。
+            支持抖音开放平台「直播小玩法」官方回调，或 DyHub 中台 Webhook（本地快速预演）。观众发送
+            <code>烟花 新年快乐</code> 会直接进入排队；配置 TypeSafe Jev 后，观众也可以直接评论
+            <code>帮我放个新年快乐</code>，模型判断为烟花请求才入队，普通聊天自动跳过。也支持 Emoji 与抖音表情（如
+            <code>烟花 🫰</code> / <code>烟花 [比心]</code>）。
           </p>
           <label class="field">
             <span>
@@ -700,6 +701,7 @@
             </select>
           </label>
           <p class="hint" id="douyinConfig"></p>
+          <p class="hint" id="intentConfig"></p>
           <label class="field">
             <span>直播间 ID（room_id / 房间号）</span>
             <input
@@ -727,7 +729,7 @@
       </main>
 
       <footer class="footer">
-        <span>发送格式：<code>烟花 + 内容</code>，最多 12 个字符；同一观众同时只能排一单。</span>
+        <span>发送格式：<code>烟花 + 内容</code>；启用 Jev 意图识别后可直接评论自然语言请求。最多 12 个字符，同一观众同时只能排一单。</span>
         <span>直播画面供 OBS 浏览器源使用；操作台不要放进直播画面。真实弹幕支持官方回调或 DyHub 中台，可在操作台切换。</span>
       </footer>
     </div>
@@ -766,6 +768,7 @@
         const danmakuModeSelect = $('danmakuModeSelect');
         const douyinPill = $('douyinPill');
         const douyinConfig = $('douyinConfig');
+        const intentConfig = $('intentConfig');
         const douyinMeta = $('douyinMeta');
         const douyinFeedback = $('douyinFeedback');
         const douyinStartBtn = $('douyinStartBtn');
@@ -920,6 +923,40 @@
             const keys = document.createElement('code');
             keys.textContent = missing.join('、') || 'DYHUB_WEBHOOK_SECRET';
             douyinConfig.append('尚未配置 DyHub 接入：请在项目根目录 ', file, ' 中补齐 ', keys, ' 后重启直播服务。');
+          }
+
+          const intent = danmakuState.intent || {};
+          intentConfig.textContent = '';
+          if (intent.configured) {
+            intentConfig.append('Jev 意图识别已启用（模型 ');
+            const model = document.createElement('code');
+            model.textContent = intent.model || 'jev-latest';
+            intentConfig.append(model, `，阈值 ${intent.threshold ?? 0.5}`);
+            if (intent.apiUrl) {
+              intentConfig.append('，接口 ');
+              const endpoint = document.createElement('code');
+              endpoint.textContent = intent.apiUrl;
+              intentConfig.append(endpoint);
+            }
+            const intentMetrics = intent.metrics || {};
+            const details = [];
+            if (intentMetrics.checked) details.push(`已判断 ${intentMetrics.checked} 条`);
+            if (intentMetrics.accepted) details.push(`命中 ${intentMetrics.accepted} 条`);
+            if (intentMetrics.rejected) details.push(`跳过 ${intentMetrics.rejected} 条`);
+            if (intentMetrics.errors) details.push(`异常 ${intentMetrics.errors} 条`);
+            intentConfig.append(`${details.length ? `；${details.join('，')}` : ''}）。普通评论会先判断是否为烟花请求，命中后自动入队。`);
+          } else {
+            const file = document.createElement('code');
+            file.textContent = '.env';
+            const keys = document.createElement('code');
+            keys.textContent = (intent.missing || []).join('、') || 'TYPESAFE_API_KEY';
+            intentConfig.append(
+              'Jev 意图识别未配置（在项目根目录 ',
+              file,
+              ' 中补齐 ',
+              keys,
+              ' 后重启）；当前仅接受「烟花 内容」格式。',
+            );
           }
 
           if (!roomIdInput.value && task.roomId) roomIdInput.value = task.roomId;

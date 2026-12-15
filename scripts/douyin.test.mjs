@@ -161,7 +161,7 @@ test('unconfigured service reports missing env without exposing values', async (
     () => service.startTask('123456'),
     (error) => error instanceof DouyinError && error.status === 400 && error.message.includes('DOUYIN_APP_ID'),
   );
-  assert.equal(service.handleCallback({ headers: {}, rawBody: '' }).status, 503);
+  assert.equal((await service.handleCallback({ headers: {}, rawBody: '' })).status, 503);
 });
 
 test('task APIs reuse the access token and map remote task status', async () => {
@@ -332,7 +332,7 @@ test('launch resolves a 19-digit room_id without precision loss and starts the t
   assert.equal(calls.filter((call) => call.url.endsWith('/api/webcastmate/info')).length, 1);
 });
 
-test('signed comment callback filters, deduplicates and reports counts', () => {
+test('signed comment callback filters, deduplicates and reports counts', async () => {
   const { service, comments, outcomes } = createHarness();
   outcomes.push({ ok: true }, { ok: false, reason: '你已经在排队啦，等这发放完再来' });
   const payload = [
@@ -343,7 +343,7 @@ test('signed comment callback filters, deduplicates and reports counts', () => {
     { msg_id: 'm3', sec_openid: 'open-1', content: '烟花 平安喜乐', nickname: '小明', timestamp: NOW },
   ];
   const rawBody = JSON.stringify(payload);
-  const result = service.handleCallback({ headers: signedHeaders(rawBody), rawBody });
+  const result = await service.handleCallback({ headers: signedHeaders(rawBody), rawBody });
 
   assert.equal(result.status, 200);
   assert.deepEqual(result.body, { ok: true, accepted: 1, duplicates: 1, ignored: 1, rejected: 2 });
@@ -361,19 +361,34 @@ test('signed comment callback filters, deduplicates and reports counts', () => {
   assert.equal(status.metrics.lastReason, '你已经在排队啦，等这发放完再来');
 });
 
-test('callback rejects bad signatures and bad json, and ignores other message types', () => {
+test('callback awaits async command matchers for batched natural-language comments', async () => {
+  const { service, comments } = createHarness({
+    matchesCommand: async (text) => text === '帮我放个新年快乐',
+  });
+  const rawBody = JSON.stringify([
+    { msg_id: 'async-1', sec_openid: 'open-a', content: '帮我放个新年快乐', nickname: '小明', timestamp: NOW },
+    { msg_id: 'async-2', sec_openid: 'open-b', content: '大家晚上好', nickname: '小红', timestamp: NOW },
+  ]);
+  const result = await service.handleCallback({ headers: signedHeaders(rawBody), rawBody });
+  assert.equal(result.status, 200);
+  assert.deepEqual(result.body, { ok: true, accepted: 1, duplicates: 0, ignored: 1, rejected: 0 });
+  assert.equal(comments.length, 1);
+  assert.equal(comments[0].text, '帮我放个新年快乐');
+});
+
+test('callback rejects bad signatures and bad json, and ignores other message types', async () => {
   const payload = [{ msg_id: 'm1', sec_openid: 'open-1', content: '烟花 新年快乐', nickname: '小明' }];
   const rawBody = JSON.stringify(payload);
   const { service, comments } = createHarness();
   const headers = signedHeaders(rawBody);
 
-  assert.equal(service.handleCallback({ headers, rawBody: `${rawBody} ` }).status, 401);
-  assert.equal(service.handleCallback({ headers: { ...headers, 'x-signature': '' }, rawBody }).status, 401);
+  assert.equal((await service.handleCallback({ headers, rawBody: `${rawBody} ` })).status, 401);
+  assert.equal((await service.handleCallback({ headers: { ...headers, 'x-signature': '' }, rawBody })).status, 401);
 
   const badJson = '{not-json';
-  assert.equal(service.handleCallback({ headers: signedHeaders(badJson), rawBody: badJson }).status, 400);
+  assert.equal((await service.handleCallback({ headers: signedHeaders(badJson), rawBody: badJson })).status, 400);
 
-  const giftResult = service.handleCallback({ headers: signedHeaders(rawBody, { msgType: 'live_gift' }), rawBody });
+  const giftResult = await service.handleCallback({ headers: signedHeaders(rawBody, { msgType: 'live_gift' }), rawBody });
   assert.equal(giftResult.status, 200);
   assert.equal(giftResult.body.ignored, 1);
   assert.equal(comments.length, 0);
@@ -396,14 +411,17 @@ test('callback ignores stale room ids while a task is running', async () => {
   const rawBody = JSON.stringify([
     { msg_id: 'm1', sec_openid: 'open-1', content: '烟花 新年快乐', nickname: '小明' },
   ]);
-  const stale = service.handleCallback({ headers: signedHeaders(rawBody, { room: '1234567890123456789' }), rawBody });
+  const stale = await service.handleCallback({
+    headers: signedHeaders(rawBody, { room: '1234567890123456789' }),
+    rawBody,
+  });
   assert.equal(stale.status, 200);
   assert.equal(stale.body.staleRoom, true);
   assert.equal(stale.body.ignored, 1);
   assert.equal(comments.length, 0);
   assert.equal(service.status().metrics.ignored, 1);
 
-  const fresh = service.handleCallback({ headers: signedHeaders(rawBody), rawBody });
+  const fresh = await service.handleCallback({ headers: signedHeaders(rawBody), rawBody });
   assert.equal(fresh.body.accepted, 1);
   assert.equal(comments.length, 1);
 });
@@ -424,6 +442,8 @@ test('live server ingests signed Douyin callbacks end to end with a mock upstrea
       LIVE_BLOCKLIST: '',
       LIVE_PUBLIC_URL: publicUrl,
       LIVE_DANMAKU_MODE: 'official',
+      TYPESAFE_API_KEY: '',
+      TYPESAFE_API_URL: '',
       DOUYIN_APP_ID: 'tt-e2e-app',
       DOUYIN_APP_SECRET: 'e2e-app-secret',
       DOUYIN_PUSH_SECRET: BASE_ENV.DOUYIN_PUSH_SECRET,

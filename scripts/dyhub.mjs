@@ -348,7 +348,7 @@ export function createDyhubService({
     }
   }
 
-  function handleCallback({ headers = {}, rawBody = '' } = {}) {
+  async function handleCallback({ headers = {}, rawBody = '' } = {}) {
     if (!config.webhookSecret) {
       return { status: 503, body: { ok: false, reason: 'webhook-secret-not-configured' } };
     }
@@ -420,7 +420,16 @@ export function createDyhubService({
     const userIdRaw = String(user.id ?? user.secUid ?? '').trim();
     metrics.lastCommentAt = receivedAt;
 
-    if (!text || !matchesCommand(text)) {
+    let matched = false;
+    if (text) {
+      try {
+        matched = Boolean(await matchesCommand(text));
+      } catch {
+        matched = false;
+      }
+    }
+
+    if (!matched) {
       result.ignored += 1;
     } else if (!userIdRaw) {
       result.rejected += 1;
@@ -428,7 +437,7 @@ export function createDyhubService({
     } else {
       let outcome;
       try {
-        outcome = onComment({ user: nickname, text, userId: `dyhub:${userIdRaw}` });
+        outcome = await onComment({ user: nickname, text, userId: `dyhub:${userIdRaw}` });
       } catch (error) {
         console.error('[dyhub] 弹幕入队异常', error);
         outcome = { ok: false, reason: '弹幕入队失败' };

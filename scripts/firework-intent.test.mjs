@@ -1,0 +1,444 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { createHmac } from 'node:crypto';
+import { once } from 'node:events';
+import { createServer } from 'node:http';
+import { resolve } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import {
+  DEFAULT_TYPESAFE_API_URL,
+  DEFAULT_TYPESAFE_MODEL,
+  DEFAULT_TYPESAFE_THRESHOLD,
+  DEFAULT_TYPESAFE_TIMEOUT_MS,
+  createFireworkIntentClassifier,
+  extractFireworkContent,
+  loadTypeSafeConfig,
+} from './firework-intent.mjs';
+
+const ROOT = resolve(import.meta.dirname, '..');
+const ROOM_ID = '7214015683695250235';
+const SECRET_KEY = 'typesafe-super-secret-key';
+
+function jsonResponse(data, status = 200) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: { 'content-type': 'application/json' },
+  });
+}
+
+function noulResponse(probability, model = DEFAULT_TYPESAFE_MODEL) {
+  return jsonResponse({
+    model,
+    answers: { firework_request: { type: 'noul', noul: probability } },
+    usage: { input_tokens: 80, output_tokens: 8 },
+  });
+}
+
+function signatureFor(body, secret) {
+  return `sha256=${createHmac('sha256', secret).update(body, 'utf8').digest('hex')}`;
+}
+
+function event(overrides = {}) {
+  return {
+    id: 'evt-1',
+    roomId: ROOM_ID,
+    platform: 'douyin',
+    type: 'chat',
+    ts: 1_770_000_000_000,
+    receivedAt: 1_770_000_000_000,
+    user: { id: 'u-1', nickname: '观众' },
+    data: { content: '帮我放个新年快乐' },
+    ...overrides,
+  };
+}
+
+async function freePort() {
+  const probe = createServer();
+  probe.listen(0, '127.0.0.1');
+  await once(probe, 'listening');
+  const { port } = probe.address();
+  await new Promise((resolveClose) => probe.close(resolveClose));
+  return port;
+}
+
+test('loadTypeSafeConfig applies defaults and normalizes configurable endpoints', () => {
+  const defaults = loadTypeSafeConfig({ TYPESAFE_API_KEY: ' key ' });
+  assert.equal(defaults.configured, true);
+  assert.deepEqual(defaults.missing, []);
+  assert.equal(defaults.endpoint, `${DEFAULT_TYPESAFE_API_URL}/v1/systemone`);
+  assert.equal(defaults.apiUrl, DEFAULT_TYPESAFE_API_URL);
+  assert.equal(defaults.model, DEFAULT_TYPESAFE_MODEL);
+  assert.equal(defaults.threshold, DEFAULT_TYPESAFE_THRESHOLD);
+  assert.equal(defaults.timeoutMs, DEFAULT_TYPESAFE_TIMEOUT_MS);
+
+  const custom = loadTypeSafeConfig({
+    TYPESAFE_API_KEY: SECRET_KEY,
+    TYPESAFE_API_URL: 'https://gateway.example.com/ai/',
+    TYPESAFE_MODEL: 'jev-1.14.0',
+    TYPESAFE_THRESHOLD: '0.75',
+    TYPESAFE_TIMEOUT_MS: '2500',
+  });
+  assert.equal(custom.configured, true);
+  assert.equal(custom.endpoint, 'https://gateway.example.com/ai/v1/systemone');
+  assert.equal(custom.apiUrl, 'https://gateway.example.com/ai');
+  assert.equal(custom.model, 'jev-1.14.0');
+  assert.equal(custom.threshold, 0.75);
+  assert.equal(custom.timeoutMs, 2500);
+
+  const fullEndpoint = loadTypeSafeConfig({
+    TYPESAFE_API_KEY: SECRET_KEY,
+    TYPESAFE_API_URL: 'https://api.typesafe.ai/v1/systemone/',
+  });
+  assert.equal(fullEndpoint.endpoint, 'https://api.typesafe.ai/v1/systemone');
+  assert.equal(fullEndpoint.apiUrl, 'https://api.typesafe.ai');
+
+  const missingKey = loadTypeSafeConfig({});
+  assert.equal(missingKey.configured, false);
+  assert.deepEqual(missingKey.missing, ['TYPESAFE_API_KEY']);
+  assert.equal(missingKey.endpoint, `${DEFAULT_TYPESAFE_API_URL}/v1/systemone`);
+
+  const invalidUrl = loadTypeSafeConfig({ TYPESAFE_API_KEY: SECRET_KEY, TYPESAFE_API_URL: 'file:///tmp/jev' });
+  assert.equal(invalidUrl.configured, false);
+  assert.deepEqual(invalidUrl.missing, ['TYPESAFE_API_URL']);
+
+  const invalidNumbers = loadTypeSafeConfig({
+    TYPESAFE_API_KEY: SECRET_KEY,
+    TYPESAFE_THRESHOLD: '2',
+    TYPESAFE_TIMEOUT_MS: '10',
+  });
+  assert.equal(invalidNumbers.threshold, DEFAULT_TYPESAFE_THRESHOLD);
+  assert.equal(invalidNumbers.timeoutMs, DEFAULT_TYPESAFE_TIMEOUT_MS);
+});
+
+test('extractFireworkContent strips request phrasing and keeps emoji targets', () => {
+  const cases = [
+    ['帮我放个新年快乐', '新年快乐'],
+    ['来一发比心', '比心'],
+    ['给小明放个生日烟花', '生日'],
+    ['把新年快乐放出来', '新年快乐'],
+    ['放个生日蛋糕烟花吧', '生日蛋糕'],
+    ['帮我放个🫰', '🫰'],
+    ['放个烟花', ''],
+    ['来个烟花！', ''],
+  ];
+  for (const [input, expected] of cases) {
+    assert.equal(extractFireworkContent(input), expected, input);
+  }
+});
+
+test('classifier calls TypeSafe systemone with a noul question and applies the threshold', async () => {
+  const calls = [];
+  const probabilities = new Map([
+    ['帮我放个新年快乐', 0.92],
+    ['大家晚上好', 0.08],
+    ['放个生日烟花', 0.65],
+  ]);
+  const fetchImpl = async (url, init = {}) => {
+    const body = JSON.parse(init.body);
+    calls.push({ url, init, body });
+    return noulResponse(probabilities.get(body.state), 'jev-1.14.0');
+  };
+
+  const classifier = createFireworkIntentClassifier({
+    env: {
+      TYPESAFE_API_KEY: SECRET_KEY,
+      TYPESAFE_API_URL: 'https://typesafe.example.test/base',
+      TYPESAFE_MODEL: 'jev-1.14.0',
+      TYPESAFE_THRESHOLD: '0.7',
+    },
+    fetchImpl,
+    now: () => 1234,
+  });
+
+  assert.deepEqual(await classifier.classify('帮我放个新年快乐'), {
+    ok: true,
+    accepted: true,
+    probability: 0.92,
+    model: 'jev-1.14.0',
+  });
+  assert.equal((await classifier.classify('大家晚上好')).accepted, false);
+  assert.equal((await classifier.classify('放个生日烟花')).accepted, false);
+
+  assert.equal(calls.length, 3);
+  const firstCall = calls[0];
+  assert.equal(firstCall.url, 'https://typesafe.example.test/base/v1/systemone');
+  assert.equal(firstCall.init.method, 'POST');
+  assert.equal(firstCall.init.headers.authorization, `Bearer ${SECRET_KEY}`);
+  assert.equal(firstCall.init.headers['content-type'], 'application/json');
+  assert.equal(firstCall.body.model, 'jev-1.14.0');
+  assert.equal(firstCall.body.state, '帮我放个新年快乐');
+  assert.equal(firstCall.body.questions.firework_request.type, 'noul');
+  assert.match(firstCall.body.questions.firework_request.instructions, /烟花/);
+  assert.match(firstCall.body.questions.firework_request.criteria.true, /烟花/);
+  assert.match(firstCall.body.questions.firework_request.criteria.false, /无关/);
+  assert.ok(firstCall.init.signal instanceof AbortSignal);
+
+  const status = classifier.status();
+  assert.equal(status.configured, true);
+  assert.equal(status.provider, 'typesafe');
+  assert.equal(status.apiUrl, 'https://typesafe.example.test/base');
+  assert.equal(status.model, 'jev-1.14.0');
+  assert.equal(status.threshold, 0.7);
+  assert.equal(status.metrics.checked, 3);
+  assert.equal(status.metrics.accepted, 1);
+  assert.equal(status.metrics.rejected, 2);
+  assert.equal(status.metrics.errors, 0);
+  assert.equal(status.metrics.lastCheckedAt, 1234);
+  assert.equal(status.metrics.lastProbability, 0.65);
+  assert.equal(status.metrics.lastDecision, 'rejected');
+  assert.equal(JSON.stringify(status).includes(SECRET_KEY), false);
+});
+
+test('classifier fails closed for API errors and never exposes the API key', async () => {
+  const responses = [
+    () => jsonResponse({ error: 'rate limited' }, 429),
+    () => jsonResponse({ error: 'bad key' }, 401),
+    () => new Response('not-json', { status: 200, headers: { 'content-type': 'application/json' } }),
+    () => jsonResponse({ answers: { firework_request: { type: 'noul', noul: 1.5 } } }),
+    () => {
+      const error = new Error('socket hang up');
+      error.name = 'TimeoutError';
+      throw error;
+    },
+  ];
+  let index = 0;
+  let calls = 0;
+  const classifier = createFireworkIntentClassifier({
+    env: { TYPESAFE_API_KEY: SECRET_KEY },
+    fetchImpl: async () => {
+      calls += 1;
+      return responses[index++]();
+    },
+  });
+
+  const results = [];
+  for (let i = 0; i < responses.length; i += 1) {
+    results.push(await classifier.classify('帮我放个烟花'));
+  }
+  assert.equal(calls, 5);
+  for (const result of results) {
+    assert.equal(result.ok, false);
+    assert.equal(result.accepted, false);
+    assert.equal(typeof result.error, 'string');
+    assert.ok(result.error.length > 0);
+  }
+  assert.match(results[0].error, /429/);
+  assert.match(results[1].error, /TYPESAFE_API_KEY/);
+  assert.match(results[4].error, /超时/);
+
+  const status = classifier.status();
+  assert.equal(status.metrics.checked, 5);
+  assert.equal(status.metrics.accepted, 0);
+  assert.equal(status.metrics.rejected, 0);
+  assert.equal(status.metrics.errors, 5);
+  assert.equal(status.metrics.lastDecision, 'error');
+  assert.equal(JSON.stringify(status).includes(SECRET_KEY), false);
+
+  let unconfiguredCalls = 0;
+  const unconfigured = createFireworkIntentClassifier({
+    env: {},
+    fetchImpl: async () => {
+      unconfiguredCalls += 1;
+      return jsonResponse({});
+    },
+  });
+  const skipped = await unconfigured.classify('帮我放个烟花');
+  assert.equal(skipped.ok, false);
+  assert.equal(skipped.skipped, true);
+  assert.equal(unconfiguredCalls, 0);
+  assert.equal(unconfigured.status().configured, false);
+});
+
+async function startMockTypeSafe() {
+  const requests = [];
+  const server = createServer((req, res) => {
+    const chunks = [];
+    req.on('data', (chunk) => chunks.push(chunk));
+    req.on('end', () => {
+      const raw = Buffer.concat(chunks).toString('utf8');
+      let body = null;
+      try {
+        body = raw ? JSON.parse(raw) : null;
+      } catch {}
+      requests.push({ method: req.method, url: req.url, headers: req.headers, body });
+      const send = (status, data) => {
+        res.writeHead(status, { 'content-type': 'application/json' });
+        res.end(JSON.stringify(data));
+      };
+      const state = body?.state || '';
+      if (state === '帮我放个坏掉的') {
+        send(500, { error: 'upstream unavailable' });
+        return;
+      }
+      const probabilities = {
+        '帮我放个新年快乐': 0.96,
+        '大家晚上好': 0.04,
+        '帮我放个🫰': 0.91,
+      };
+      const probability = probabilities[state];
+      if (probability === undefined) {
+        send(200, { model: 'jev-test', answers: { firework_request: { type: 'noul', noul: 0 } } });
+        return;
+      }
+      send(200, { model: 'jev-test', answers: { firework_request: { type: 'noul', noul: probability } } });
+    });
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const { port } = server.address();
+  return { server, base: `http://127.0.0.1:${port}`, requests };
+}
+
+test('live server classifies arbitrary danmaku with Jev and keeps legacy commands as a shortcut', async (t) => {
+  const typeSafe = await startMockTypeSafe();
+  const livePort = await freePort();
+  const pushSecret = 'intent-e2e-secret';
+  const child = spawn(process.execPath, ['scripts/live-server.mjs'], {
+    cwd: ROOT,
+    env: {
+      ...process.env,
+      LIVE_PORT: String(livePort),
+      LIVE_HOST: '127.0.0.1',
+      LIVE_TOKEN: '',
+      LIVE_MAX_QUEUE: '30',
+      LIVE_BLOCKLIST: '',
+      LIVE_PUBLIC_URL: 'https://live.example.test',
+      LIVE_DANMAKU_MODE: 'dyhub',
+      TYPESAFE_API_URL: typeSafe.base,
+      TYPESAFE_API_KEY: SECRET_KEY,
+      TYPESAFE_MODEL: 'jev-test',
+      TYPESAFE_THRESHOLD: '0.5',
+      DOUYIN_APP_ID: '',
+      DOUYIN_APP_SECRET: '',
+      DOUYIN_PUSH_SECRET: '',
+      DYHUB_URL: '',
+      DYHUB_WEBHOOK_SECRET: pushSecret,
+      DYHUB_CALLBACK_URL: '',
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let output = '';
+  child.stdout.on('data', (chunk) => {
+    output += chunk.toString();
+  });
+  child.stderr.on('data', (chunk) => {
+    output += chunk.toString();
+  });
+  t.after(async () => {
+    if (child.exitCode === null) {
+      const exited = once(child, 'exit');
+      child.kill('SIGTERM');
+      await exited;
+    }
+    await new Promise((resolveClose) => {
+      typeSafe.server.close(() => resolveClose());
+      typeSafe.server.closeAllConnections?.();
+    });
+  });
+
+  const base = `http://127.0.0.1:${livePort}`;
+  let healthy = false;
+  for (let attempt = 0; attempt < 80; attempt += 1) {
+    try {
+      const response = await fetch(`${base}/api/live/health`);
+      if (response.ok) {
+        healthy = true;
+        break;
+      }
+    } catch {}
+    await delay(50);
+  }
+  assert.equal(healthy, true, `live server did not start:\n${output}`);
+
+  const statusResponse = await fetch(`${base}/api/live/danmaku/status`);
+  const initial = await statusResponse.json();
+  assert.equal(initial.ok, true);
+  assert.equal(initial.mode, 'dyhub');
+  assert.equal(initial.intent.configured, true);
+  assert.deepEqual(initial.intent.missing, []);
+  assert.equal(initial.intent.provider, 'typesafe');
+  assert.equal(initial.intent.model, 'jev-test');
+  assert.equal(initial.intent.threshold, 0.5);
+  assert.equal(initial.intent.apiUrl, typeSafe.base);
+  assert.equal(JSON.stringify(initial).includes(SECRET_KEY), false);
+  assert.match(output, /Jev 意图\s+已配置/);
+  assert.equal(output.includes(SECRET_KEY), false);
+
+  const sendEvent = async (payload) => {
+    const rawBody = JSON.stringify(payload);
+    const response = await fetch(`${base}/api/live/dyhub/callback`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-dyhub-signature': signatureFor(rawBody, pushSecret),
+      },
+      body: rawBody,
+    });
+    return { status: response.status, body: await response.json() };
+  };
+
+  const natural = event({
+    id: 'intent-1',
+    user: { id: 'u-natural', nickname: '自然语言观众' },
+    data: { content: '帮我放个新年快乐' },
+  });
+  const naturalResult = await sendEvent(natural);
+  assert.equal(naturalResult.status, 200);
+  assert.deepEqual(naturalResult.body, { ok: true, accepted: 1, duplicates: 0, ignored: 0, rejected: 0 });
+  assert.equal(typeSafe.requests.length, 1);
+  assert.equal(typeSafe.requests[0].url, '/v1/systemone');
+  assert.equal(typeSafe.requests[0].headers.authorization, `Bearer ${SECRET_KEY}`);
+  assert.equal(typeSafe.requests[0].body.model, 'jev-test');
+  assert.equal(typeSafe.requests[0].body.state, '帮我放个新年快乐');
+  assert.equal(typeSafe.requests[0].body.questions.firework_request.type, 'noul');
+
+  const chatResult = await sendEvent(
+    event({ id: 'intent-2', user: { id: 'u-chat', nickname: '闲聊观众' }, data: { content: '大家晚上好' } }),
+  );
+  assert.deepEqual(chatResult.body, { ok: true, accepted: 0, duplicates: 0, ignored: 1, rejected: 0 });
+  assert.equal(typeSafe.requests.length, 2);
+
+  const legacyResult = await sendEvent(
+    event({ id: 'intent-3', user: { id: 'u-legacy', nickname: '老格式观众' }, data: { content: '烟花 平安喜乐' } }),
+  );
+  assert.deepEqual(legacyResult.body, { ok: true, accepted: 1, duplicates: 0, ignored: 0, rejected: 0 });
+  assert.equal(typeSafe.requests.length, 2, 'legacy command should bypass TypeSafe');
+
+  const emojiResult = await sendEvent(
+    event({ id: 'intent-4', user: { id: 'u-emoji', nickname: '比心观众' }, data: { content: '帮我放个[比心]' } }),
+  );
+  assert.deepEqual(emojiResult.body, { ok: true, accepted: 1, duplicates: 0, ignored: 0, rejected: 0 });
+  assert.equal(typeSafe.requests.length, 3);
+  assert.equal(typeSafe.requests[2].body.state, '帮我放个🫰');
+
+  const duplicateResult = await sendEvent(natural);
+  assert.deepEqual(duplicateResult.body, { ok: true, accepted: 0, duplicates: 1, ignored: 0, rejected: 0 });
+  assert.equal(typeSafe.requests.length, 3, 'duplicate events should not call TypeSafe');
+
+  const errorResult = await sendEvent(
+    event({ id: 'intent-5', user: { id: 'u-error', nickname: '异常观众' }, data: { content: '帮我放个坏掉的' } }),
+  );
+  assert.deepEqual(errorResult.body, { ok: true, accepted: 0, duplicates: 0, ignored: 1, rejected: 0 });
+  assert.equal(typeSafe.requests.length, 4);
+
+  const liveState = await (await fetch(`${base}/api/live/state`)).json();
+  assert.deepEqual(
+    liveState.queue.map((item) => [item.user, item.text]),
+    [
+      ['自然语言观众', '新年快乐'],
+      ['老格式观众', '平安喜乐'],
+      ['比心观众', '🫰'],
+    ],
+  );
+
+  const after = await (await fetch(`${base}/api/live/danmaku/status`)).json();
+  assert.equal(after.intent.metrics.checked, 4);
+  assert.equal(after.intent.metrics.accepted, 2);
+  assert.equal(after.intent.metrics.rejected, 1);
+  assert.equal(after.intent.metrics.errors, 1);
+  assert.match(after.intent.metrics.lastError, /HTTP 500/);
+  assert.equal(JSON.stringify(after).includes(SECRET_KEY), false);
+  assert.equal(output.includes(SECRET_KEY), false);
+  assert.equal(output.includes(pushSecret), false);
+});
