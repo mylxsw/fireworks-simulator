@@ -510,7 +510,7 @@ function sampleDots(text: string, font: TextFont, layout: TextLayout): StrokePoi
   const data = ctx.getImageData(0, 0, TEXT_W, TEXT_H).data;
 
   let last: StrokePoint[] = [];
-  for (const step of [9, 10, 11, 12, 13, 15, 17, 19, 21]) {
+  for (const step of [5, 6, 7, 8, 9, 10, 11, 12, 13, 15, 17, 19, 21]) {
     const points: StrokePoint[] = [];
     const half = step / 2;
     for (let y = half; y < TEXT_H; y += step) {
@@ -536,7 +536,7 @@ function sampleDots(text: string, font: TextFont, layout: TextLayout): StrokePoi
       }
     }
     last = points;
-    if (points.length <= 900) return points;
+    if (points.length <= 1400) return points;
   }
   return last;
 }

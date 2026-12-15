@@ -689,12 +689,12 @@ export class ShowRenderer {
       if (spark.active) add(spark.intensity, spark.rgb, 0.45);
     }
     if (sum <= 0.0001) return [0, 0, 0];
-    const white = 0.42;
-    const energy = Math.min(sum / 1100, 1.6) * 0.26;
+    const white = 0.34;
+    const energy = Math.min(sum / 1100, 1.4) * 0.22;
     return [
-      (r / sum) * (1 - white) * energy + white * energy,
-      (g / sum) * (1 - white) * energy + white * energy,
-      (b / sum) * (1 - white) * energy + white * energy,
+      (r / sum) * (1 - white) * energy * 1.0 + white * energy * 1.0,
+      (g / sum) * (1 - white) * energy * 0.9 + white * energy * 0.88,
+      (b / sum) * (1 - white) * energy * 0.76 + white * energy * 0.72,
     ];
   }
 

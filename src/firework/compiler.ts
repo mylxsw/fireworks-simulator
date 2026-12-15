@@ -179,11 +179,13 @@ export function compileFirework(strokes: Stroke[], seed = (Math.random() * 0xfff
     throw new Error('empty-painting');
   }
 
+  const DOTS_TARGET = 1500;
   const weights = usable.map(strokeWeight);
   const totalWeight = weights.reduce((sum, weight) => sum + weight, 0);
   let counts = usable.map((stroke, index) => {
     const minimum = stroke.mode === 'dots' ? 14 : 4;
-    return Math.max(minimum, Math.round((TARGET_STARS * weights[index]) / Math.max(totalWeight, 1e-5)));
+    const target = stroke.mode === 'dots' ? DOTS_TARGET : TARGET_STARS;
+    return Math.max(minimum, Math.round((target * weights[index]) / Math.max(totalWeight, 1e-5)));
   });
 
   let total = counts.reduce((sum, count) => sum + count, 0);
@@ -232,13 +234,13 @@ export function compileFirework(strokes: Stroke[], seed = (Math.random() * 0xfff
         budget += perDot;
         while (budget >= 1) {
           budget -= 1;
-          const jitter = 0.0035 + point.w * 0.24;
+          const jitter = 0.0026 + point.w * 0.18;
           const tx = (point.x + (rng() - 0.5) * jitter * 2) * WORLD_SCALE_X;
           const ty =
             (point.y + (rng() - 0.5) * jitter * 2) * WORLD_SCALE_Y + TARGET_Y_OFFSET;
           const velocity = solveInitialVelocity(tx, ty);
-          const hero = rng() < 0.055;
-          const sizeScale = hero ? 1.75 : 0.58 + rng() * 0.46;
+          const hero = rng() < 0.065;
+          const sizeScale = hero ? 1.9 : 0.66 + rng() * 0.5;
           stars.push({
             x: tx,
             y: ty,
@@ -249,7 +251,7 @@ export function compileFirework(strokes: Stroke[], seed = (Math.random() * 0xfff
             rgb: color.rgb,
             size: kind.size * kindSizeFactor(stroke.kind) * sizeScale * style.size,
             life: kind.life * (0.86 + rng() * 0.2),
-            intensity: kind.intensity * (hero ? 1.55 : 0.82 + rng() * 0.34) * style.intensity,
+            intensity: kind.intensity * (hero ? 1.7 : 0.9 + rng() * 0.36) * style.intensity,
             trail: kind.trail * (0.8 + rng() * 0.35) * style.trail,
             delay: style.delay,
             seed: rng(),
