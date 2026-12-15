@@ -5,6 +5,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { extname, resolve, sep } from 'node:path';
 import { parseEnv } from 'node:util';
 import { DOUYIN_CALLBACK_PATH, DouyinError, createDouyinService } from './douyin.mjs';
+import { DYHUB_CALLBACK_PATH, DyhubError, createDyhubService } from './dyhub.mjs';
 
 const ROOT = resolve(import.meta.dirname, '..');
 
@@ -271,6 +272,29 @@ const douyin = createDouyinService({
   matchesCommand: matchesDanmaku,
 });
 
+const dyhub = createDyhubService({
+  env: process.env,
+  onComment: ({ user, text, userId }) => addMessage(user, text, userId),
+  matchesCommand: matchesDanmaku,
+});
+
+const DANMAKU_MODES = ['official', 'dyhub'];
+
+function normalizeDanmakuMode(value) {
+  const mode = String(value ?? '').trim().toLowerCase();
+  return mode === 'dyhub' ? 'dyhub' : 'official';
+}
+
+let danmakuMode = normalizeDanmakuMode(process.env.LIVE_DANMAKU_MODE);
+
+function danmakuStatus() {
+  return {
+    mode: danmakuMode,
+    official: douyin.status(),
+    dyhub: dyhub.status(),
+  };
+}
+
 function authorized(req, url) {
   if (!TOKEN) return true;
   const header = req.headers['x-live-token'];
@@ -336,13 +360,13 @@ function readJson(req) {
   });
 }
 
-function respondDouyinError(res, error) {
-  if (error instanceof DouyinError) {
+function respondIntegrationError(res, error) {
+  if (error instanceof DouyinError || error instanceof DyhubError) {
     respondJson(res, error.status || 502, { ok: false, reason: error.message });
     return;
   }
-  console.error('[douyin] 未预期的错误', error);
-  respondJson(res, 500, { ok: false, reason: '抖音对接发生内部错误' });
+  console.error('[danmaku] 未预期的错误', error);
+  respondJson(res, 500, { ok: false, reason: '弹幕接入发生内部错误' });
 }
 
 const MIME = {
@@ -429,6 +453,10 @@ async function handleApi(req, res, url) {
       respondJson(res, 400, { ok: false, reason: 'invalid-body' });
       return;
     }
+    if (danmakuMode !== 'official') {
+      respondJson(res, 200, { ok: true, accepted: 0, duplicates: 0, ignored: 0, rejected: 0, inactiveMode: true });
+      return;
+    }
     const result = douyin.handleCallback({ headers: req.headers, rawBody });
     if (result.body?.accepted > 0) {
       const { accepted, ignored = 0, duplicates = 0, rejected = 0 } = result.body;
@@ -438,8 +466,72 @@ async function handleApi(req, res, url) {
     return;
   }
 
+  if (pathname === DYHUB_CALLBACK_PATH && req.method === 'POST') {
+    let rawBody;
+    try {
+      rawBody = await readRawBody(req, CALLBACK_MAX_BYTES);
+    } catch {
+      respondJson(res, 400, { ok: false, reason: 'invalid-body' });
+      return;
+    }
+    if (danmakuMode !== 'dyhub') {
+      respondJson(res, 200, { ok: true, accepted: 0, duplicates: 0, ignored: 0, rejected: 0, inactiveMode: true });
+      return;
+    }
+    const result = dyhub.handleCallback({ headers: req.headers, rawBody });
+    if (result.body?.accepted > 0) {
+      const { accepted, ignored = 0, duplicates = 0, rejected = 0 } = result.body;
+      console.log(`[dyhub] 弹幕入队 ${accepted} 条（忽略 ${ignored}，重复 ${duplicates}，未入队 ${rejected}）`);
+    }
+    respondJson(res, result.status, result.body);
+    return;
+  }
+
   if (!authorized(req, url)) {
     respondJson(res, 401, { ok: false, reason: 'unauthorized' });
+    return;
+  }
+
+  if (pathname === '/api/live/danmaku/status' && req.method === 'GET') {
+    respondJson(res, 200, { ok: true, ...danmakuStatus() });
+    return;
+  }
+
+  if (pathname === '/api/live/danmaku/mode' && req.method === 'POST') {
+    try {
+      const body = await readJson(req);
+      const nextMode = String(body.mode || '').trim().toLowerCase();
+      if (!DANMAKU_MODES.includes(nextMode)) {
+        respondJson(res, 400, { ok: false, reason: '未知弹幕来源' });
+        return;
+      }
+      if (nextMode !== danmakuMode) {
+        if (danmakuMode === 'official' && nextMode === 'dyhub') {
+          const task = douyin.status().task;
+          if (['running', 'pending', 'starting'].includes(task.status)) {
+            try {
+              await douyin.stopTask();
+            } catch (error) {
+              throw new DouyinError(`切换来源前停止官方任务失败：${error?.message || error}`, 502);
+            }
+          }
+        } else if (danmakuMode === 'dyhub' && nextMode === 'official') {
+          const task = dyhub.status().task;
+          if (task.webhookId && ['running', 'starting', 'stopping', 'error'].includes(task.status)) {
+            try {
+              await dyhub.stopTask();
+            } catch (error) {
+              throw new DyhubError(`切换来源前移除 DyHub Webhook 失败：${error?.message || error}`, 502);
+            }
+          }
+        }
+        danmakuMode = nextMode;
+        console.log(`[danmaku] 弹幕来源已切换为 ${nextMode === 'dyhub' ? 'DyHub 中台' : '抖音开放平台官方'}`);
+      }
+      respondJson(res, 200, { ok: true, ...danmakuStatus() });
+    } catch (error) {
+      respondIntegrationError(res, error);
+    }
     return;
   }
 
@@ -452,6 +544,10 @@ async function handleApi(req, res, url) {
     try {
       const body = await readJson(req);
       const action = String(body.action || '');
+      if (action !== 'stop' && danmakuMode !== 'official') {
+        respondJson(res, 409, { ok: false, reason: '当前弹幕来源不是官方开放平台，请先在弹幕接入中切换来源' });
+        return;
+      }
       if (action === 'start') {
         await douyin.startTask(body.roomId);
       } else if (action === 'stop') {
@@ -464,7 +560,7 @@ async function handleApi(req, res, url) {
       }
       respondJson(res, 200, { ok: true, ...douyin.status() });
     } catch (error) {
-      respondDouyinError(res, error);
+      respondIntegrationError(res, error);
     }
     return;
   }
@@ -472,10 +568,44 @@ async function handleApi(req, res, url) {
   if (pathname === '/api/live/douyin/launch' && req.method === 'POST') {
     try {
       const body = await readJson(req);
+      if (danmakuMode !== 'official') {
+        respondJson(res, 409, { ok: false, reason: '当前弹幕来源不是官方开放平台，请先在弹幕接入中切换来源' });
+        return;
+      }
       const launched = await douyin.launch(body.token);
       respondJson(res, 200, { ok: true, ...launched, status: douyin.status() });
     } catch (error) {
-      respondDouyinError(res, error);
+      respondIntegrationError(res, error);
+    }
+    return;
+  }
+
+  if (pathname === '/api/live/dyhub/status' && req.method === 'GET') {
+    respondJson(res, 200, { ok: true, ...dyhub.status() });
+    return;
+  }
+
+  if (pathname === '/api/live/dyhub/task' && req.method === 'POST') {
+    try {
+      const body = await readJson(req);
+      const action = String(body.action || '');
+      if (action !== 'stop' && danmakuMode !== 'dyhub') {
+        respondJson(res, 409, { ok: false, reason: '当前弹幕来源不是 DyHub 中台，请先在弹幕接入中切换来源' });
+        return;
+      }
+      if (action === 'start') {
+        await dyhub.startTask(body.roomId);
+      } else if (action === 'stop') {
+        await dyhub.stopTask();
+      } else if (action === 'refresh') {
+        await dyhub.refreshTask(body.roomId);
+      } else {
+        respondJson(res, 400, { ok: false, reason: '未知操作' });
+        return;
+      }
+      respondJson(res, 200, { ok: true, ...dyhub.status() });
+    } catch (error) {
+      respondIntegrationError(res, error);
     }
     return;
   }
@@ -583,6 +713,9 @@ server.listen(PORT, HOST, () => {
   console.log(`  直播画面  ${base}/live.html`);
   console.log(`  操作台    ${base}/operator.html`);
   console.log(`  OBS 浏览器源使用上面的直播画面地址，建议 1920×1080。`);
+  console.log(
+    `  弹幕来源  ${danmakuMode === 'dyhub' ? 'DyHub 中台 Webhook' : '抖音开放平台官方回调'}（可在 .env 的 LIVE_DANMAKU_MODE 或操作台切换）`,
+  );
   if (TOKEN) {
     console.log(`  已启用访问令牌：请在地址后追加 ?token=...`);
   } else {
@@ -598,6 +731,13 @@ server.listen(PORT, HOST, () => {
     }
   } else {
     console.log(`  抖音弹幕  未配置（在 .env 中补齐 ${douyinStatus.missing.join('、')} 后重启即可启用官方回调）。`);
+  }
+  const dyhubStatus = dyhub.status();
+  if (dyhubStatus.configured) {
+    console.log(`  DyHub     ${dyhubStatus.dyhubUrl}，回调路径 ${DYHUB_CALLBACK_PATH}`);
+    console.log(`  DyHub 回调  ${dyhubStatus.callbackUrl}`);
+  } else {
+    console.log(`  DyHub     未配置（在 .env 中补齐 ${dyhubStatus.missing.join('、')} 后重启即可启用快速验证模式）。`);
   }
   console.log('');
 });

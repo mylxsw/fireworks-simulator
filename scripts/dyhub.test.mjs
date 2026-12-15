@@ -1,0 +1,611 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { createHmac } from 'node:crypto';
+import { once } from 'node:events';
+import { createServer } from 'node:http';
+import { resolve } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import {
+  DYHUB_CALLBACK_PATH,
+  DyhubError,
+  createDyhubService,
+  loadDyhubConfig,
+  verifyDyhubSignature,
+} from './dyhub.mjs';
+
+const ROOT = resolve(import.meta.dirname, '..');
+const ROOM_ID = '7214015683695250235';
+const NOW = 1_770_000_000_000;
+const BASE_ENV = {
+  DYHUB_URL: 'http://dyhub.test:8757/',
+  DYHUB_WEBHOOK_SECRET: 'dyhub-test-secret',
+  LIVE_PUBLIC_URL: 'https://live.example.com/',
+};
+
+function jsonResponse(data, status = 200) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: { 'content-type': 'application/json' },
+  });
+}
+
+function signatureFor(body, secret = BASE_ENV.DYHUB_WEBHOOK_SECRET) {
+  return `sha256=${createHmac('sha256', secret).update(body, 'utf8').digest('hex')}`;
+}
+
+function event(overrides = {}) {
+  return {
+    id: 'evt-1',
+    roomId: ROOM_ID,
+    platform: 'douyin',
+    type: 'chat',
+    ts: NOW,
+    receivedAt: NOW,
+    user: { id: 'u-1', nickname: '小明' },
+    data: { content: '烟花 新年快乐' },
+    ...overrides,
+  };
+}
+
+function createHarness({ env = BASE_ENV, fetchImpl, now = () => NOW, matchesCommand } = {}) {
+  const comments = [];
+  const outcomes = [];
+  const service = createDyhubService({
+    env,
+    fetchImpl,
+    now,
+    matchesCommand: matchesCommand || ((text) => text.startsWith('烟花')),
+    onComment: (comment) => {
+      comments.push(comment);
+      return outcomes.length ? outcomes.shift() : { ok: true };
+    },
+  });
+  return { service, comments, outcomes };
+}
+
+async function freePort() {
+  const probe = createServer();
+  probe.listen(0, '127.0.0.1');
+  await once(probe, 'listening');
+  const { port } = probe.address();
+  await new Promise((resolveClose) => probe.close(resolveClose));
+  return port;
+}
+
+test('loadDyhubConfig derives callback urls and reports missing settings', () => {
+  const configured = loadDyhubConfig(BASE_ENV);
+  assert.equal(configured.configured, true);
+  assert.deepEqual(configured.missing, []);
+  assert.equal(configured.baseUrl, 'http://dyhub.test:8757');
+  assert.equal(configured.callbackUrl, `https://live.example.com${DYHUB_CALLBACK_PATH}`);
+
+  const local = loadDyhubConfig({ DYHUB_WEBHOOK_SECRET: 'secret', LIVE_PORT: '9999' });
+  assert.equal(local.baseUrl, 'http://127.0.0.1:8757');
+  assert.equal(local.callbackUrl, `http://127.0.0.1:9999${DYHUB_CALLBACK_PATH}`);
+
+  const explicit = loadDyhubConfig({ ...BASE_ENV, DYHUB_CALLBACK_URL: 'http://host.docker.internal:8787/custom/' });
+  assert.equal(explicit.callbackUrl, 'http://host.docker.internal:8787/custom');
+
+  const missing = loadDyhubConfig({});
+  assert.equal(missing.configured, false);
+  assert.deepEqual(missing.missing, ['DYHUB_WEBHOOK_SECRET']);
+
+  const badUrl = loadDyhubConfig({ DYHUB_URL: 'ftp://bad', DYHUB_WEBHOOK_SECRET: 'secret' });
+  assert.equal(badUrl.configured, false);
+  assert.deepEqual(badUrl.missing, ['DYHUB_URL']);
+});
+
+test('verifyDyhubSignature validates the HMAC header and rejects tampering', () => {
+  const body = JSON.stringify(event());
+  const header = signatureFor(body);
+  assert.equal(verifyDyhubSignature({ 'x-dyhub-signature': header }, body, BASE_ENV.DYHUB_WEBHOOK_SECRET), true);
+  assert.equal(verifyDyhubSignature({ 'x-dyhub-signature': [header] }, body, BASE_ENV.DYHUB_WEBHOOK_SECRET), true);
+  assert.equal(
+    verifyDyhubSignature({ 'x-dyhub-signature': signatureFor(body, 'wrong-secret') }, body, BASE_ENV.DYHUB_WEBHOOK_SECRET),
+    false,
+  );
+  assert.equal(verifyDyhubSignature({ 'x-dyhub-signature': header }, `${body} `, BASE_ENV.DYHUB_WEBHOOK_SECRET), false);
+  assert.equal(verifyDyhubSignature({ 'x-dyhub-signature': 'sha256=nothex' }, body, BASE_ENV.DYHUB_WEBHOOK_SECRET), false);
+  assert.equal(verifyDyhubSignature({}, body, BASE_ENV.DYHUB_WEBHOOK_SECRET), false);
+  assert.equal(verifyDyhubSignature({ 'x-dyhub-signature': header }, body, ''), false);
+});
+
+test('unconfigured service reports missing settings without exposing secrets', async () => {
+  const { service } = createHarness({ env: {} });
+  const status = service.status();
+  assert.equal(status.configured, false);
+  assert.deepEqual(status.missing, ['DYHUB_WEBHOOK_SECRET']);
+  assert.equal(status.task.status, 'idle');
+  assert.equal(JSON.stringify(status).includes('webhookSecret'), false);
+
+  await assert.rejects(
+    () => service.startTask(ROOM_ID),
+    (error) => error instanceof DyhubError && error.status === 400 && /DYHUB_WEBHOOK_SECRET/.test(error.message),
+  );
+  const callback = service.handleCallback({ headers: { 'x-dyhub-signature': 'sha256=x' }, rawBody: '{}' });
+  assert.equal(callback.status, 503);
+  assert.equal(callback.body.reason, 'webhook-secret-not-configured');
+});
+
+test('task calls register, refresh, adopt and remove dyhub webhooks', async () => {
+  const calls = [];
+  const callbackUrl = `https://live.example.com${DYHUB_CALLBACK_PATH}`;
+  const fetchImpl = async (url, init = {}) => {
+    const method = init.method || 'GET';
+    const body = init.body ? JSON.parse(init.body) : null;
+    calls.push({ url, method, headers: init.headers || {}, body });
+    const path = new URL(url).pathname;
+    if (path === '/api/webhooks' && method === 'POST') {
+      return jsonResponse({
+        ok: true,
+        webhook: { id: 'wh_1', roomId: body.roomId, url: body.url, types: body.types },
+        connecting: true,
+      });
+    }
+    if (path === '/api/webhooks' && method === 'GET') {
+      return jsonResponse({ webhooks: [{ id: 'wh_1', roomId: ROOM_ID, url: callbackUrl }] });
+    }
+    if (path === '/api/webhooks/wh_1' && method === 'DELETE') return jsonResponse({ ok: true });
+    if (path === '/api/stats' && method === 'GET') {
+      return jsonResponse({ rooms: [{ roomId: ROOM_ID, status: 'live' }] });
+    }
+    return jsonResponse({ error: 'not found' }, 404);
+  };
+
+  const { service } = createHarness({ fetchImpl });
+  const started = await service.startTask(ROOM_ID);
+  assert.equal(started.status, 'running');
+  assert.equal(started.roomId, ROOM_ID);
+  assert.equal(started.webhookId, 'wh_1');
+  assert.equal(started.roomStatus, 'connecting');
+
+  const register = calls[0];
+  assert.equal(register.url, 'http://dyhub.test:8757/api/webhooks');
+  assert.equal(register.method, 'POST');
+  assert.deepEqual(register.body, {
+    roomId: ROOM_ID,
+    url: callbackUrl,
+    secret: BASE_ENV.DYHUB_WEBHOOK_SECRET,
+    types: ['chat', 'roomStatus'],
+  });
+
+  const refreshed = await service.refreshTask();
+  assert.equal(refreshed.status, 'running');
+  assert.equal(refreshed.roomStatus, 'live');
+  assert.ok(calls.some((call) => call.url.endsWith('/api/stats') && call.method === 'GET'));
+  assert.ok(calls.some((call) => call.url.endsWith('/api/webhooks') && call.method === 'GET'));
+
+  const stopped = await service.stopTask();
+  assert.equal(stopped.status, 'idle');
+  assert.equal(stopped.webhookId, '');
+  assert.ok(calls.some((call) => call.url.endsWith('/api/webhooks/wh_1') && call.method === 'DELETE'));
+
+  const snapshot = service.status();
+  assert.equal(JSON.stringify(snapshot).includes(BASE_ENV.DYHUB_WEBHOOK_SECRET), false);
+
+  const { service: adoptService } = createHarness({ fetchImpl });
+  const adopted = await adoptService.refreshTask(ROOM_ID);
+  assert.equal(adopted.status, 'running');
+  assert.equal(adopted.webhookId, 'wh_1');
+  assert.equal(adopted.roomId, ROOM_ID);
+});
+
+test('task errors from dyhub and network failures are mapped clearly', async () => {
+  const { service } = createHarness({
+    fetchImpl: async () => jsonResponse({ error: 'room not found' }, 500),
+  });
+  await assert.rejects(
+    () => service.startTask(ROOM_ID),
+    (error) => error instanceof DyhubError && error.status === 502 && /room not found/.test(error.message),
+  );
+  assert.equal(service.status().task.status, 'error');
+  assert.match(service.status().task.lastError, /room not found/);
+
+  const { service: offline } = createHarness({
+    fetchImpl: async () => {
+      throw new Error('connect ECONNREFUSED');
+    },
+  });
+  await assert.rejects(
+    () => offline.startTask(ROOM_ID),
+    (error) => error instanceof DyhubError && /无法连接 DyHub 中台/.test(error.message),
+  );
+  await assert.rejects(
+    () => offline.startTask('abc'),
+    (error) => error instanceof DyhubError && error.status === 400 && /直播间 ID/.test(error.message),
+  );
+});
+
+test('signed chat callbacks filter, deduplicate and report counts', () => {
+  const { service, comments, outcomes } = createHarness();
+  outcomes.push({ ok: true }, { ok: false, reason: '排队的人有点多，稍后再来' });
+
+  const send = (payload, secret = BASE_ENV.DYHUB_WEBHOOK_SECRET) => {
+    const rawBody = JSON.stringify(payload);
+    return service.handleCallback({
+      headers: { 'x-dyhub-signature': signatureFor(rawBody, secret) },
+      rawBody,
+    });
+  };
+
+  const first = event({ id: 'e1', user: { id: 'u1', nickname: '小明' }, data: { content: '烟花 新年快乐' } });
+  assert.deepEqual(send(first).body, { ok: true, accepted: 1, duplicates: 0, ignored: 0, rejected: 0 });
+  assert.deepEqual(
+    send(event({ id: 'e2', user: { id: 'u2', nickname: '路人' }, data: { content: '大家好' } })).body,
+    { ok: true, accepted: 0, duplicates: 0, ignored: 1, rejected: 0 },
+  );
+  assert.deepEqual(send(first).body, { ok: true, accepted: 0, duplicates: 1, ignored: 0, rejected: 0 });
+  assert.deepEqual(
+    send(event({ id: 'e3', user: { nickname: '匿名' }, data: { content: '烟花 平安喜乐' } })).body,
+    { ok: true, accepted: 0, duplicates: 0, ignored: 0, rejected: 1 },
+  );
+  assert.equal(service.status().metrics.lastReason, '弹幕缺少观众标识，无法去重');
+  assert.deepEqual(
+    send(event({ id: 'e4', user: { id: 'u3', nickname: '小红' }, data: { content: '烟花 心想事成' } })).body,
+    { ok: true, accepted: 0, duplicates: 0, ignored: 0, rejected: 1 },
+  );
+  assert.deepEqual(
+    send({ ...event({ id: 'g1', type: 'gift' }), data: { giftName: '小心心' } }).body,
+    { ok: true, accepted: 0, duplicates: 0, ignored: 1, rejected: 0 },
+  );
+
+  assert.deepEqual(comments, [
+    { user: '小明', text: '烟花 新年快乐', userId: 'dyhub:u1' },
+    { user: '小红', text: '烟花 心想事成', userId: 'dyhub:u3' },
+  ]);
+  const status = service.status();
+  assert.equal(status.metrics.accepted, 1);
+  assert.equal(status.metrics.duplicates, 1);
+  assert.equal(status.metrics.ignored, 2);
+  assert.equal(status.metrics.rejected, 2);
+  assert.equal(status.metrics.lastCommentAt, NOW);
+  assert.equal(status.metrics.lastAcceptedAt, NOW);
+  assert.equal(status.metrics.lastReason, '排队的人有点多，稍后再来');
+});
+
+test('callbacks reject bad signatures/json and ignore stale rooms', async () => {
+  const { service, comments } = createHarness({
+    fetchImpl: async (url, init = {}) => {
+      const path = new URL(url).pathname;
+      if (path === '/api/webhooks' && init.method === 'POST') {
+        return jsonResponse({ ok: true, webhook: { id: 'wh_1' }, connecting: false });
+      }
+      return jsonResponse({}, 404);
+    },
+  });
+  await service.startTask(ROOM_ID);
+
+  const body = JSON.stringify(event());
+  assert.equal(service.handleCallback({ headers: {}, rawBody: body }).status, 401);
+  assert.equal(
+    service.handleCallback({ headers: { 'x-dyhub-signature': signatureFor(body, 'wrong') }, rawBody: body }).status,
+    401,
+  );
+  const badJson = 'not-json';
+  assert.equal(
+    service.handleCallback({ headers: { 'x-dyhub-signature': signatureFor(badJson) }, rawBody: badJson }).status,
+    400,
+  );
+  const arrayBody = JSON.stringify([event()]);
+  const arrayResult = service.handleCallback({
+    headers: { 'x-dyhub-signature': signatureFor(arrayBody) },
+    rawBody: arrayBody,
+  });
+  assert.equal(arrayResult.status, 400);
+  assert.equal(arrayResult.body.reason, 'invalid-event');
+
+  const send = (payload) => {
+    const rawBody = JSON.stringify(payload);
+    return service.handleCallback({
+      headers: { 'x-dyhub-signature': signatureFor(rawBody) },
+      rawBody,
+    });
+  };
+
+  const stale = send(event({ id: 'stale-1', roomId: '7000000000000000001' }));
+  assert.deepEqual(stale.body, { ok: true, accepted: 0, duplicates: 0, ignored: 1, rejected: 0, staleRoom: true });
+
+  const roomStatus = send({
+    ...event({ id: 'room-1', type: 'roomStatus' }),
+    data: { status: 'closed' },
+  });
+  assert.equal(roomStatus.body.roomStatus, 'closed');
+  assert.equal(service.status().task.roomStatus, 'closed');
+
+  const matched = send(event({ id: 'ok-1' }));
+  assert.deepEqual(matched.body, { ok: true, accepted: 1, duplicates: 0, ignored: 0, rejected: 0 });
+  assert.equal(comments.length, 1);
+});
+
+async function startMockDyhub() {
+  const calls = [];
+  const webhooks = new Map();
+  const state = { roomId: '', roomStatus: '' };
+  let idSeq = 0;
+  const server = createServer((req, res) => {
+    const chunks = [];
+    req.on('data', (chunk) => chunks.push(chunk));
+    req.on('end', () => {
+      const raw = Buffer.concat(chunks).toString('utf8');
+      const url = new URL(req.url, 'http://localhost');
+      const body = raw ? JSON.parse(raw) : null;
+      calls.push({ method: req.method, path: url.pathname, headers: req.headers, body });
+      const send = (status, data) => {
+        res.writeHead(status, { 'content-type': 'application/json' });
+        res.end(JSON.stringify(data));
+      };
+
+      if (url.pathname === '/api/webhooks' && req.method === 'GET') {
+        send(200, { webhooks: [...webhooks.values()] });
+        return;
+      }
+      if (url.pathname === '/api/webhooks' && req.method === 'POST') {
+        const id = `wh_e2e_${++idSeq}`;
+        const target = {
+          id,
+          roomId: body.roomId,
+          url: body.url,
+          secret: body.secret,
+          types: body.types,
+        };
+        webhooks.set(id, target);
+        state.roomId = body.roomId;
+        state.roomStatus = 'connecting';
+        send(200, { ok: true, webhook: target, connecting: true });
+        return;
+      }
+      const deleteMatch = url.pathname.match(/^\/api\/webhooks\/([^/]+)$/);
+      if (deleteMatch && req.method === 'DELETE') {
+        const id = decodeURIComponent(deleteMatch[1]);
+        if (!webhooks.has(id)) {
+          send(404, { error: 'not found' });
+          return;
+        }
+        webhooks.delete(id);
+        send(200, { ok: true });
+        return;
+      }
+      if (url.pathname === '/api/stats' && req.method === 'GET') {
+        send(200, { rooms: state.roomId ? [{ roomId: state.roomId, status: state.roomStatus }] : [] });
+        return;
+      }
+      send(404, { error: 'not found' });
+    });
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const { port } = server.address();
+  return { server, base: `http://127.0.0.1:${port}`, calls, webhooks, state };
+}
+
+test('live server switches modes and ingests signed dyhub webhooks end to end', async (t) => {
+  const upstream = await startMockDyhub();
+  const livePort = await freePort();
+  const liveToken = 'dyhub-e2e-live-token';
+  const publicUrl = 'https://live.example.com';
+  const pushSecret = 'dyhub-e2e-secret';
+  const child = spawn(process.execPath, ['scripts/live-server.mjs'], {
+    cwd: ROOT,
+    env: {
+      ...process.env,
+      LIVE_PORT: String(livePort),
+      LIVE_HOST: '127.0.0.1',
+      LIVE_TOKEN: liveToken,
+      LIVE_MAX_QUEUE: '30',
+      LIVE_BLOCKLIST: '',
+      LIVE_PUBLIC_URL: publicUrl,
+      LIVE_DANMAKU_MODE: 'dyhub',
+      DOUYIN_APP_ID: '',
+      DOUYIN_APP_SECRET: '',
+      DOUYIN_PUSH_SECRET: '',
+      DYHUB_URL: upstream.base,
+      DYHUB_WEBHOOK_SECRET: pushSecret,
+      DYHUB_CALLBACK_URL: '',
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let output = '';
+  child.stdout.on('data', (chunk) => {
+    output += chunk.toString();
+  });
+  child.stderr.on('data', (chunk) => {
+    output += chunk.toString();
+  });
+  t.after(async () => {
+    if (child.exitCode === null) {
+      const exited = once(child, 'exit');
+      child.kill('SIGTERM');
+      await exited;
+    }
+    await new Promise((resolveClose) => {
+      upstream.server.close(() => resolveClose());
+      upstream.server.closeAllConnections?.();
+    });
+  });
+
+  const base = `http://127.0.0.1:${livePort}`;
+  const api = (path, init = {}, { withToken = true } = {}) =>
+    fetch(`${base}${path}`, {
+      ...init,
+      headers: {
+        ...(init.body ? { 'content-type': 'application/json' } : {}),
+        ...(withToken ? { 'x-live-token': liveToken } : {}),
+        ...(init.headers || {}),
+      },
+    });
+
+  let healthy = false;
+  for (let attempt = 0; attempt < 80; attempt += 1) {
+    try {
+      const response = await api('/api/live/health');
+      if (response.ok) {
+        healthy = true;
+        break;
+      }
+    } catch {}
+    await delay(50);
+  }
+  assert.equal(healthy, true, `live server did not start:\n${output}`);
+
+  assert.equal((await api('/api/live/danmaku/status', {}, { withToken: false })).status, 401);
+  assert.equal((await api('/api/live/dyhub/status', {}, { withToken: false })).status, 401);
+
+  const initial = await (await api('/api/live/danmaku/status')).json();
+  assert.equal(initial.mode, 'dyhub');
+  assert.equal(initial.official.configured, false);
+  assert.equal(initial.dyhub.configured, true);
+  assert.equal(initial.dyhub.dyhubUrl, upstream.base);
+  assert.equal(initial.dyhub.callbackUrl, `${publicUrl}${DYHUB_CALLBACK_PATH}`);
+  assert.equal(initial.dyhub.task.status, 'idle');
+
+  const blockedOfficial = await api('/api/live/douyin/task', {
+    method: 'POST',
+    body: JSON.stringify({ action: 'start', roomId: ROOM_ID }),
+  });
+  assert.equal(blockedOfficial.status, 409);
+
+  const startResponse = await api('/api/live/dyhub/task', {
+    method: 'POST',
+    body: JSON.stringify({ action: 'start', roomId: ROOM_ID }),
+  });
+  assert.equal(startResponse.status, 200);
+  const started = await startResponse.json();
+  assert.equal(started.ok, true);
+  assert.equal(started.task.status, 'running');
+  assert.equal(started.task.roomId, ROOM_ID);
+  assert.equal(started.task.webhookId, 'wh_e2e_1');
+  assert.equal(started.task.roomStatus, 'connecting');
+
+  const registerCall = upstream.calls.find((call) => call.path === '/api/webhooks' && call.method === 'POST');
+  assert.ok(registerCall);
+  assert.deepEqual(registerCall.body, {
+    roomId: ROOM_ID,
+    url: `${publicUrl}${DYHUB_CALLBACK_PATH}`,
+    secret: pushSecret,
+    types: ['chat', 'roomStatus'],
+  });
+
+  const sendEvent = async (payload, secret = pushSecret) => {
+    const rawBody = JSON.stringify(payload);
+    return fetch(`${base}${DYHUB_CALLBACK_PATH}`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-dyhub-signature': signatureFor(rawBody, secret),
+      },
+      body: rawBody,
+    });
+  };
+
+  const first = event({ id: 'e2e-1', user: { id: 'open-a', nickname: '小明' }, data: { content: '烟花 新年快乐' } });
+  const other = event({ id: 'e2e-2', user: { id: 'open-b', nickname: '路人' }, data: { content: '晚上好' } });
+  const duplicate = event({
+    id: 'e2e-1',
+    user: { id: 'open-a', nickname: '小明' },
+    data: { content: '烟花 新年快乐' },
+  });
+  const second = event({ id: 'e2e-3', user: { id: 'open-b', nickname: '小红' }, data: { content: '烟花：平安喜乐' } });
+
+  const firstResponse = await sendEvent(first);
+  assert.equal(firstResponse.status, 200);
+  assert.deepEqual(await firstResponse.json(), { ok: true, accepted: 1, duplicates: 0, ignored: 0, rejected: 0 });
+
+  const otherResponse = await sendEvent(other);
+  assert.deepEqual(await otherResponse.json(), { ok: true, accepted: 0, duplicates: 0, ignored: 1, rejected: 0 });
+
+  const duplicateResponse = await sendEvent(duplicate);
+  assert.deepEqual(await duplicateResponse.json(), { ok: true, accepted: 0, duplicates: 1, ignored: 0, rejected: 0 });
+
+  const secondResponse = await sendEvent(second);
+  assert.deepEqual(await secondResponse.json(), { ok: true, accepted: 1, duplicates: 0, ignored: 0, rejected: 0 });
+
+  assert.equal((await sendEvent(event({ id: 'bad' }), 'wrong-secret')).status, 401);
+
+  const officialInactive = await fetch(`${base}/api/live/douyin/callback`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: '[]',
+  });
+  assert.equal(officialInactive.status, 200);
+  assert.equal((await officialInactive.json()).inactiveMode, true);
+
+  const liveState = await (await api('/api/live/state')).json();
+  assert.deepEqual(
+    liveState.queue.map((item) => [item.user, item.text]),
+    [
+      ['小明', '新年快乐'],
+      ['小红', '平安喜乐'],
+    ],
+  );
+  assert.equal(liveState.queue.every((item) => !('userKey' in item)), true);
+
+  const afterCallbacks = await (await api('/api/live/dyhub/status')).json();
+  assert.equal(afterCallbacks.metrics.accepted, 2);
+  assert.equal(afterCallbacks.metrics.duplicates, 1);
+  assert.equal(afterCallbacks.metrics.ignored, 1);
+
+  upstream.state.roomStatus = 'live';
+  const refreshed = await (
+    await api('/api/live/dyhub/task', {
+      method: 'POST',
+      body: JSON.stringify({ action: 'refresh', roomId: ROOM_ID }),
+    })
+  ).json();
+  assert.equal(refreshed.task.status, 'running');
+  assert.equal(refreshed.task.roomStatus, 'live');
+
+  const invalidMode = await api('/api/live/danmaku/mode', {
+    method: 'POST',
+    body: JSON.stringify({ mode: 'unknown' }),
+  });
+  assert.equal(invalidMode.status, 400);
+
+  const switched = await api('/api/live/danmaku/mode', {
+    method: 'POST',
+    body: JSON.stringify({ mode: 'official' }),
+  });
+  assert.equal(switched.status, 200);
+  const switchedBody = await switched.json();
+  assert.equal(switchedBody.mode, 'official');
+  assert.equal(switchedBody.dyhub.task.status, 'idle');
+  assert.equal(switchedBody.dyhub.task.webhookId, '');
+  assert.ok(upstream.calls.some((call) => call.method === 'DELETE' && call.path === '/api/webhooks/wh_e2e_1'));
+
+  const inactiveDyhub = await sendEvent(first);
+  assert.equal(inactiveDyhub.status, 200);
+  assert.equal((await inactiveDyhub.json()).inactiveMode, true);
+
+  const blockedDyhub = await api('/api/live/dyhub/task', {
+    method: 'POST',
+    body: JSON.stringify({ action: 'start', roomId: ROOM_ID }),
+  });
+  assert.equal(blockedDyhub.status, 409);
+
+  const switchedBack = await api('/api/live/danmaku/mode', {
+    method: 'POST',
+    body: JSON.stringify({ mode: 'dyhub' }),
+  });
+  assert.equal(switchedBack.status, 200);
+  assert.equal((await switchedBack.json()).mode, 'dyhub');
+
+  const restarted = await (
+    await api('/api/live/dyhub/task', {
+      method: 'POST',
+      body: JSON.stringify({ action: 'start', roomId: ROOM_ID }),
+    })
+  ).json();
+  assert.equal(restarted.task.status, 'running');
+  assert.equal(restarted.task.webhookId, 'wh_e2e_2');
+
+  const stopped = await (
+    await api('/api/live/dyhub/task', {
+      method: 'POST',
+      body: JSON.stringify({ action: 'stop' }),
+    })
+  ).json();
+  assert.equal(stopped.task.status, 'idle');
+  assert.ok(upstream.calls.some((call) => call.method === 'DELETE' && call.path === '/api/webhooks/wh_e2e_2'));
+
+  assert.equal(output.includes(pushSecret), false);
+});

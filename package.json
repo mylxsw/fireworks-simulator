@@ -8,7 +8,7 @@
     "build": "vite build",
     "preview": "vite preview --host 0.0.0.0",
     "typecheck": "tsc --noEmit",
-    "test": "node --test scripts/douyin.test.mjs",
+    "test": "node --test scripts/douyin.test.mjs scripts/dyhub.test.mjs",
     "live": "npm run build && node scripts/live-server.mjs",
     "live:serve": "node scripts/live-server.mjs",
     "douyin:simulate": "node scripts/douyin-simulate.mjs"

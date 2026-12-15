@@ -1,0 +1,447 @@
+import { createHmac, timingSafeEqual } from 'node:crypto';
+
+export const DYHUB_CALLBACK_PATH = '/api/live/dyhub/callback';
+
+const DEFAULT_DYHUB_URL = 'http://127.0.0.1:8757';
+const REQUEST_TIMEOUT_MS = 8000;
+const SEEN_TTL_MS = 10 * 60_000;
+const MAX_SEEN_EVENTS = 2000;
+
+export class DyhubError extends Error {
+  constructor(message, status = 502) {
+    super(message);
+    this.name = 'DyhubError';
+    this.status = status;
+  }
+}
+
+function trimTrailingSlash(value) {
+  return String(value ?? '').trim().replace(/\/+$/, '');
+}
+
+function normalizeBaseUrl(value) {
+  const raw = trimTrailingSlash(value);
+  if (!raw) return '';
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return '';
+    return raw;
+  } catch {
+    return '';
+  }
+}
+
+function headerValue(headers, name) {
+  const value = headers?.[name];
+  if (Array.isArray(value)) return String(value[0] ?? '');
+  return value == null ? '' : String(value);
+}
+
+export function loadDyhubConfig(env = process.env) {
+  const baseUrl = normalizeBaseUrl(env.DYHUB_URL || DEFAULT_DYHUB_URL);
+  const webhookSecret = String(env.DYHUB_WEBHOOK_SECRET ?? '').trim();
+  const publicUrl = trimTrailingSlash(env.LIVE_PUBLIC_URL);
+  const explicitCallback = trimTrailingSlash(env.DYHUB_CALLBACK_URL);
+  const port = String(env.LIVE_PORT || 8787).trim();
+  const callbackUrl =
+    explicitCallback ||
+    (publicUrl ? `${publicUrl}${DYHUB_CALLBACK_PATH}` : `http://127.0.0.1:${port}${DYHUB_CALLBACK_PATH}`);
+  const missing = [];
+  if (!baseUrl) missing.push('DYHUB_URL');
+  if (!webhookSecret) missing.push('DYHUB_WEBHOOK_SECRET');
+  return {
+    baseUrl,
+    webhookSecret,
+    callbackUrl,
+    configured: missing.length === 0,
+    missing,
+  };
+}
+
+export function verifyDyhubSignature(headers, rawBody, secret) {
+  const header = headerValue(headers, 'x-dyhub-signature').trim();
+  if (!secret || !header.startsWith('sha256=')) return false;
+  const provided = header.slice('sha256='.length).trim().toLowerCase();
+  if (!/^[0-9a-f]{64}$/.test(provided)) return false;
+  const expected = createHmac('sha256', secret).update(String(rawBody ?? ''), 'utf8').digest('hex');
+  const a = Buffer.from(expected, 'utf8');
+  const b = Buffer.from(provided, 'utf8');
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+export function createDyhubService({
+  env = process.env,
+  fetchImpl = (...args) => globalThis.fetch(...args),
+  onComment,
+  matchesCommand = () => true,
+  now = () => Date.now(),
+} = {}) {
+  if (typeof onComment !== 'function') {
+    throw new TypeError('createDyhubService requires onComment');
+  }
+
+  const config = loadDyhubConfig(env);
+  const task = {
+    roomId: '',
+    status: 'idle',
+    webhookId: '',
+    startedAt: 0,
+    lastError: '',
+    lastCheckedAt: 0,
+    roomStatus: '',
+  };
+  const metrics = {
+    accepted: 0,
+    duplicates: 0,
+    ignored: 0,
+    rejected: 0,
+    lastCommentAt: 0,
+    lastAcceptedAt: 0,
+    lastReason: '',
+  };
+  const seenEvents = new Map();
+
+  function taskSnapshot() {
+    return { ...task };
+  }
+
+  function ensureConfigured() {
+    if (!config.configured) {
+      throw new DyhubError(`DyHub 接入尚未配置：请在 .env 中补齐 ${config.missing.join('、')} 后重启服务`, 400);
+    }
+  }
+
+  function normalizeRoomId(value) {
+    const roomId = String(value ?? '').trim();
+    if (!/^\d{6,25}$/.test(roomId)) {
+      throw new DyhubError('直播间 ID 应为 6-25 位数字', 400);
+    }
+    return roomId;
+  }
+
+  function pruneSeen(receivedAt) {
+    for (const [id, seenAt] of seenEvents) {
+      if (receivedAt - seenAt > SEEN_TTL_MS) seenEvents.delete(id);
+      else break;
+    }
+    while (seenEvents.size > MAX_SEEN_EVENTS) {
+      const oldest = seenEvents.keys().next().value;
+      if (oldest === undefined) break;
+      seenEvents.delete(oldest);
+    }
+  }
+
+  async function requestDyhub(url, init = {}, { allowNotFound = false } = {}) {
+    let response;
+    try {
+      response = await fetchImpl(url, {
+        ...init,
+        signal: init.signal ?? AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      });
+    } catch {
+      throw new DyhubError('无法连接 DyHub 中台，请确认 DyHub 已启动且 DYHUB_URL 可从本服务访问', 502);
+    }
+
+    let text = '';
+    try {
+      text = await response.text();
+    } catch {
+      throw new DyhubError('读取 DyHub 响应失败', 502);
+    }
+
+    let data = null;
+    if (text) {
+      try {
+        data = JSON.parse(text);
+      } catch {
+        data = null;
+      }
+    }
+
+    if (response.status === 404 && allowNotFound) {
+      return { status: response.status, data };
+    }
+    if (!response.ok) {
+      const detail = data?.error || data?.reason || data?.message || `HTTP ${response.status}`;
+      throw new DyhubError(`DyHub 返回错误：${detail}`, 502);
+    }
+    if (text && data === null) {
+      throw new DyhubError('DyHub 返回了无法解析的数据', 502);
+    }
+    return { status: response.status, data };
+  }
+
+  async function removeWebhook(id) {
+    if (!id) return;
+    await requestDyhub(
+      `${config.baseUrl}/api/webhooks/${encodeURIComponent(id)}`,
+      { method: 'DELETE' },
+      { allowNotFound: true },
+    );
+  }
+
+  async function startTask(roomIdValue) {
+    ensureConfigured();
+    const roomId = normalizeRoomId(roomIdValue);
+
+    if (task.webhookId) {
+      const previousId = task.webhookId;
+      try {
+        await removeWebhook(previousId);
+      } catch (error) {
+        const wrapped = error instanceof DyhubError ? error : new DyhubError('移除旧的 DyHub Webhook 失败', 502);
+        task.status = 'error';
+        task.lastError = wrapped.message;
+        throw wrapped;
+      }
+      task.webhookId = '';
+    }
+
+    task.status = 'starting';
+    task.roomId = roomId;
+    task.startedAt = 0;
+    task.lastError = '';
+    task.roomStatus = '';
+
+    try {
+      const { data } = await requestDyhub(`${config.baseUrl}/api/webhooks`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          roomId,
+          url: config.callbackUrl,
+          secret: config.webhookSecret,
+          types: ['chat', 'roomStatus'],
+        }),
+      });
+      const webhookId = String(data?.webhook?.id ?? '').trim();
+      if (!webhookId) {
+        throw new DyhubError('DyHub 未返回 Webhook ID', 502);
+      }
+      task.webhookId = webhookId;
+      task.status = 'running';
+      task.startedAt = now();
+      task.lastCheckedAt = task.startedAt;
+      task.roomStatus = data?.connecting ? 'connecting' : '';
+      return taskSnapshot();
+    } catch (error) {
+      const wrapped = error instanceof DyhubError ? error : new DyhubError('注册 DyHub Webhook 失败', 502);
+      task.status = 'error';
+      task.startedAt = 0;
+      task.lastError = wrapped.message;
+      throw wrapped;
+    }
+  }
+
+  async function stopTask() {
+    ensureConfigured();
+    if (!task.webhookId) {
+      task.status = 'idle';
+      task.roomId = '';
+      task.startedAt = 0;
+      task.lastError = '';
+      task.roomStatus = '';
+      task.lastCheckedAt = now();
+      return taskSnapshot();
+    }
+
+    task.status = 'stopping';
+    try {
+      await removeWebhook(task.webhookId);
+    } catch (error) {
+      const wrapped = error instanceof DyhubError ? error : new DyhubError('移除 DyHub Webhook 失败', 502);
+      task.status = 'error';
+      task.lastError = wrapped.message;
+      throw wrapped;
+    }
+
+    task.webhookId = '';
+    task.roomId = '';
+    task.status = 'idle';
+    task.startedAt = 0;
+    task.lastError = '';
+    task.roomStatus = '';
+    task.lastCheckedAt = now();
+    return taskSnapshot();
+  }
+
+  async function refreshTask(roomIdValue) {
+    ensureConfigured();
+    const roomId = normalizeRoomId(roomIdValue ?? task.roomId);
+
+    try {
+      const [statsRes, webhooksRes] = await Promise.all([
+        requestDyhub(`${config.baseUrl}/api/stats`, { method: 'GET' }),
+        requestDyhub(`${config.baseUrl}/api/webhooks`, { method: 'GET' }),
+      ]);
+      const rooms = Array.isArray(statsRes.data?.rooms) ? statsRes.data.rooms : [];
+      const webhooks = Array.isArray(webhooksRes.data?.webhooks) ? webhooksRes.data.webhooks : [];
+
+      let target = task.webhookId
+        ? webhooks.find((item) => String(item?.id ?? '') === task.webhookId)
+        : null;
+
+      if (!task.webhookId) {
+        const adopted = webhooks.find(
+          (item) =>
+            String(item?.url ?? '') === config.callbackUrl &&
+            (String(item?.roomId ?? '') === roomId || String(item?.roomId ?? '') === '*'),
+        );
+        if (adopted) {
+          task.webhookId = String(adopted.id ?? '').trim();
+          target = adopted;
+          task.roomId = roomId;
+          if (!task.startedAt) task.startedAt = now();
+        }
+      } else if (!target) {
+        task.webhookId = '';
+        task.roomId = '';
+        task.status = 'idle';
+        task.startedAt = 0;
+        task.lastError = '';
+        task.roomStatus = '';
+        task.lastCheckedAt = now();
+        return taskSnapshot();
+      }
+
+      task.lastCheckedAt = now();
+      if (!target) {
+        task.roomId = roomId;
+        task.status = 'idle';
+        task.startedAt = 0;
+        task.lastError = '';
+        task.roomStatus = '';
+        return taskSnapshot();
+      }
+
+      task.roomId = task.roomId || roomId;
+      const room = rooms.find((item) => String(item?.roomId ?? '') === task.roomId);
+      task.roomStatus = room ? String(room.status ?? '') : '';
+      task.status = task.roomStatus === 'error' ? 'error' : 'running';
+      task.lastError = task.status === 'error' ? 'DyHub 房间采集异常' : '';
+      return taskSnapshot();
+    } catch (error) {
+      const wrapped = error instanceof DyhubError ? error : new DyhubError('同步 DyHub 状态失败', 502);
+      task.status = 'error';
+      task.lastError = wrapped.message;
+      throw wrapped;
+    }
+  }
+
+  function handleCallback({ headers = {}, rawBody = '' } = {}) {
+    if (!config.webhookSecret) {
+      return { status: 503, body: { ok: false, reason: 'webhook-secret-not-configured' } };
+    }
+    if (!verifyDyhubSignature(headers, rawBody, config.webhookSecret)) {
+      return { status: 401, body: { ok: false, reason: 'invalid-signature' } };
+    }
+
+    const empty = { ok: true, accepted: 0, duplicates: 0, ignored: 0, rejected: 0 };
+    let payload;
+    try {
+      payload = JSON.parse(rawBody);
+    } catch {
+      return { status: 400, body: { ok: false, reason: 'invalid-json' } };
+    }
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+      return { status: 400, body: { ok: false, reason: 'invalid-event' } };
+    }
+
+    const type = typeof payload.type === 'string' ? payload.type : '';
+    if (type === 'roomStatus') {
+      const roomId = String(payload.roomId ?? '').trim();
+      const data = payload.data && typeof payload.data === 'object' ? payload.data : {};
+      const status = String(data.status ?? '').trim();
+      if (status && (!task.roomId || !roomId || roomId === task.roomId)) {
+        task.roomStatus = status;
+        task.lastCheckedAt = now();
+        if (status === 'error') {
+          if (task.webhookId || task.roomId) {
+            task.status = 'error';
+            task.lastError = String(data.message ?? 'DyHub 房间采集异常');
+          }
+        } else if (task.status === 'error' && task.webhookId) {
+          task.status = 'running';
+          task.lastError = '';
+        }
+      }
+      return { status: 200, body: { ...empty, roomStatus: status } };
+    }
+
+    if (type !== 'chat') {
+      metrics.ignored += 1;
+      return { status: 200, body: { ...empty, ignored: 1 } };
+    }
+
+    const receivedAt = now();
+    pruneSeen(receivedAt);
+
+    const callbackRoom = String(payload.roomId ?? '').trim();
+    if (task.status === 'running' && task.roomId && callbackRoom && callbackRoom !== task.roomId) {
+      metrics.ignored += 1;
+      return { status: 200, body: { ...empty, ignored: 1, staleRoom: true } };
+    }
+
+    const result = { ...empty };
+    const eventId = String(payload.id ?? '').trim();
+    if (eventId) {
+      if (seenEvents.has(eventId)) {
+        result.duplicates += 1;
+        metrics.duplicates += 1;
+        return { status: 200, body: result };
+      }
+      seenEvents.set(eventId, receivedAt);
+    }
+
+    const data = payload.data && typeof payload.data === 'object' ? payload.data : {};
+    const user = payload.user && typeof payload.user === 'object' ? payload.user : {};
+    const text = typeof data.content === 'string' ? data.content : '';
+    const nickname = typeof user.nickname === 'string' ? user.nickname : '';
+    const userIdRaw = String(user.id ?? user.secUid ?? '').trim();
+    metrics.lastCommentAt = receivedAt;
+
+    if (!text || !matchesCommand(text)) {
+      result.ignored += 1;
+    } else if (!userIdRaw) {
+      result.rejected += 1;
+      metrics.lastReason = '弹幕缺少观众标识，无法去重';
+    } else {
+      let outcome;
+      try {
+        outcome = onComment({ user: nickname, text, userId: `dyhub:${userIdRaw}` });
+      } catch (error) {
+        console.error('[dyhub] 弹幕入队异常', error);
+        outcome = { ok: false, reason: '弹幕入队失败' };
+      }
+      if (outcome?.ok) {
+        result.accepted += 1;
+        metrics.lastAcceptedAt = receivedAt;
+      } else {
+        result.rejected += 1;
+        metrics.lastReason = String(outcome?.reason || '未能加入排队');
+      }
+    }
+
+    pruneSeen(receivedAt);
+    metrics.accepted += result.accepted;
+    metrics.duplicates += result.duplicates;
+    metrics.ignored += result.ignored;
+    metrics.rejected += result.rejected;
+    return { status: 200, body: result };
+  }
+
+  function status() {
+    return {
+      configured: config.configured,
+      missing: [...config.missing],
+      provider: 'dyhub',
+      callbackPath: DYHUB_CALLBACK_PATH,
+      callbackUrl: config.callbackUrl,
+      dyhubUrl: config.baseUrl,
+      task: taskSnapshot(),
+      metrics: { ...metrics },
+    };
+  }
+
+  return { status, startTask, stopTask, refreshTask, handleCallback };
+}

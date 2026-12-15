@@ -423,6 +423,7 @@ test('live server ingests signed Douyin callbacks end to end with a mock upstrea
       LIVE_MAX_QUEUE: '30',
       LIVE_BLOCKLIST: '',
       LIVE_PUBLIC_URL: publicUrl,
+      LIVE_DANMAKU_MODE: 'official',
       DOUYIN_APP_ID: 'tt-e2e-app',
       DOUYIN_APP_SECRET: 'e2e-app-secret',
       DOUYIN_PUSH_SECRET: BASE_ENV.DOUYIN_PUSH_SECRET,
@@ -590,6 +591,47 @@ test('live server ingests signed Douyin callbacks end to end with a mock upstrea
     })
   ).json();
   assert.equal(refreshRunning.task.status, 'running');
+
+  const invalidMode = await api('/api/live/danmaku/mode', {
+    method: 'POST',
+    body: JSON.stringify({ mode: 'nope' }),
+  });
+  assert.equal(invalidMode.status, 400);
+
+  const switched = await api('/api/live/danmaku/mode', {
+    method: 'POST',
+    body: JSON.stringify({ mode: 'dyhub' }),
+  });
+  assert.equal(switched.status, 200);
+  const switchedBody = await switched.json();
+  assert.equal(switchedBody.mode, 'dyhub');
+  assert.equal(switchedBody.official.task.status, 'idle');
+  assert.ok(
+    upstream.calls.some(
+      (call) => call.method === 'POST' && call.path === '/api/live_data/task/stop' && call.body.roomid === ROOM_ID,
+    ),
+  );
+
+  const officialInactive = await fetch(`${base}/api/live/douyin/callback`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: '[]',
+  });
+  assert.equal(officialInactive.status, 200);
+  assert.equal((await officialInactive.json()).inactiveMode, true);
+
+  const blockedOfficial = await api('/api/live/douyin/task', {
+    method: 'POST',
+    body: JSON.stringify({ action: 'start', roomId: ROOM_ID }),
+  });
+  assert.equal(blockedOfficial.status, 409);
+
+  const switchedBack = await api('/api/live/danmaku/mode', {
+    method: 'POST',
+    body: JSON.stringify({ mode: 'official' }),
+  });
+  assert.equal(switchedBack.status, 200);
+  assert.equal((await switchedBack.json()).mode, 'official');
 
   assert.equal(output.includes('e2e-app-secret'), false);
   assert.equal(output.includes(BASE_ENV.DOUYIN_PUSH_SECRET), false);

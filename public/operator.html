@@ -250,6 +250,15 @@
         letter-spacing: 0.06em;
       }
 
+      .field > span small {
+        display: block;
+        margin-top: 3px;
+        color: var(--dim);
+        font-size: 10px;
+        font-weight: 400;
+        letter-spacing: 0.02em;
+      }
+
       .input,
       select {
         width: 100%;
@@ -609,7 +618,7 @@
         <section class="card">
           <h2>手动发一条弹幕 <small>本地测试 / 补发</small></h2>
           <p class="hint">
-            用于本地演示或手动补发。真实直播弹幕由下方「抖音直播弹幕」接入；外部服务也可以调用
+            用于本地演示或手动补发。真实直播弹幕由下方「直播弹幕接入」接收；外部服务也可以调用
             <code>POST /api/live/messages</code>，参数为 <code>{ user, userId, text }</code>，其中
             <code>userId</code> 用于排队去重。
           </p>
@@ -674,20 +683,30 @@
         </section>
 
         <section class="card" id="douyinCard">
-          <h2>抖音直播弹幕 <small><span class="pill" id="douyinPill">检查中</span></small></h2>
+          <h2>直播弹幕接入 <small><span class="pill" id="douyinPill">检查中</span></small></h2>
           <p class="hint">
-            通过抖音开放平台「直播小玩法」的直播间评论互动能力接收真实弹幕，观众发送
-            <code>烟花 新年快乐</code> 后自动进入排队。开始前需在开放平台完成应用创建、能力开通与回调配置。
+            支持两种接入方式：抖音开放平台「直播小玩法」官方回调，或 DyHub 中台 Webhook（本地快速预演）。观众发送
+            <code>烟花 新年快乐</code> 后自动进入排队；在下方选择适合当前阶段的弹幕来源。
           </p>
+          <label class="field">
+            <span>
+              弹幕来源
+              <small>默认值来自 .env 的 LIVE_DANMAKU_MODE，操作台切换在服务本次运行期间生效</small>
+            </span>
+            <select id="danmakuModeSelect" aria-label="弹幕来源">
+              <option value="official">抖音开放平台 · 官方回调</option>
+              <option value="dyhub">DyHub 中台 · Webhook 快速验证</option>
+            </select>
+          </label>
           <p class="hint" id="douyinConfig"></p>
           <label class="field">
-            <span>直播间 ID（room_id）</span>
+            <span>直播间 ID（room_id / 房间号）</span>
             <input
               class="input"
               id="roomIdInput"
               inputmode="numeric"
               autocomplete="off"
-              placeholder="主播开播并挂载玩法后获取"
+              placeholder="官方玩法房间号或抖音直播间房间号"
             />
           </label>
           <div class="controls">
@@ -708,7 +727,7 @@
 
       <footer class="footer">
         <span>发送格式：<code>烟花 + 内容</code>，最多 12 个字符；同一观众同时只能排一单。</span>
-        <span>直播画面供 OBS 浏览器源使用；操作台不要放进直播画面。真实弹幕走抖音开放平台官方回调。</span>
+        <span>直播画面供 OBS 浏览器源使用；操作台不要放进直播画面。真实弹幕支持官方回调或 DyHub 中台，可在操作台切换。</span>
       </footer>
     </div>
 
@@ -743,6 +762,7 @@
         const copyBtn = $('copyBtn');
         const refreshBtn = $('refreshBtn');
         const roomIdInput = $('roomIdInput');
+        const danmakuModeSelect = $('danmakuModeSelect');
         const douyinPill = $('douyinPill');
         const douyinConfig = $('douyinConfig');
         const douyinMeta = $('douyinMeta');
@@ -764,9 +784,9 @@
         let connected = false;
         let eventSource = null;
         let feedbackTimer = 0;
-        let douyinState = null;
-        let douyinBusy = false;
-        let douyinFeedbackTimer = 0;
+        let danmakuState = null;
+        let danmakuBusy = false;
+        let danmakuFeedbackTimer = 0;
 
         function rememberRoom(roomId) {
           try {
@@ -811,18 +831,34 @@
         function setDouyinFeedback(message, kind = '') {
           douyinFeedback.textContent = message || '';
           douyinFeedback.className = `feedback${kind ? ` ${kind}` : ''}`;
-          clearTimeout(douyinFeedbackTimer);
+          clearTimeout(danmakuFeedbackTimer);
           if (message) {
-            douyinFeedbackTimer = setTimeout(() => {
+            danmakuFeedbackTimer = setTimeout(() => {
               douyinFeedback.textContent = '';
               douyinFeedback.className = 'feedback';
             }, 5200);
           }
         }
 
-        function douyinBadge(task, configured) {
+        function currentDanmakuMode() {
+          return danmakuState?.mode === 'dyhub' ? 'dyhub' : 'official';
+        }
+
+        function currentDanmakuProvider() {
+          if (!danmakuState) return {};
+          const mode = currentDanmakuMode();
+          return (mode === 'dyhub' ? danmakuState.dyhub : danmakuState.official) || {};
+        }
+
+        function danmakuBadge(task, configured) {
           if (!configured) return { text: '未配置', kind: 'warn' };
-          if (task.status === 'running') return { text: '正在接收', kind: 'ok' };
+          if (task.status === 'running') {
+            if (task.roomStatus === 'connecting') return { text: '连接中', kind: 'warn' };
+            if (task.roomStatus === 'closed' || task.roomStatus === 'stopped') {
+              return { text: '直播已结束', kind: 'warn' };
+            }
+            return { text: '正在接收', kind: 'ok' };
+          }
           if (task.status === 'pending') return { text: '任务待启动', kind: 'warn' };
           if (task.status === 'error') return { text: '异常', kind: 'error' };
           if (task.status === 'starting') return { text: '启动中', kind: '' };
@@ -830,54 +866,93 @@
           return { text: '已就绪', kind: '' };
         }
 
-        function renderDouyin() {
-          if (!douyinState) return;
+        function renderDanmaku() {
+          if (!danmakuState) return;
+          const mode = currentDanmakuMode();
+          if (danmakuModeSelect.value !== mode) danmakuModeSelect.value = mode;
           const {
-            configured,
+            configured = false,
             missing = [],
-            callbackPath = '/api/live/douyin/callback',
+            callbackPath = mode === 'dyhub' ? '/api/live/dyhub/callback' : '/api/live/douyin/callback',
             callbackUrl = '',
+            dyhubUrl = '',
             task = {},
             metrics = {},
-          } = douyinState;
-          const badge = douyinBadge(task, configured);
+          } = currentDanmakuProvider();
+
+          const badge = danmakuBadge(task, configured);
           douyinPill.textContent = badge.text;
           douyinPill.className = `pill${badge.kind ? ` ${badge.kind}` : ''}`;
 
           douyinConfig.textContent = '';
-          if (configured) {
-            douyinConfig.append('官方凭证已配置，请在抖音开放平台把互动数据回调地址填为 ');
-            const code = document.createElement('code');
-            code.textContent = callbackUrl || callbackPath;
-            douyinConfig.append(code);
-            if (!callbackUrl) {
-              douyinConfig.append('（设置 LIVE_PUBLIC_URL 后显示完整公网地址）');
+          if (mode === 'official') {
+            if (configured) {
+              douyinConfig.append('官方凭证已配置，请在抖音开放平台把互动数据回调地址填为 ');
+              const code = document.createElement('code');
+              code.textContent = callbackUrl || callbackPath;
+              douyinConfig.append(code);
+              if (!callbackUrl) {
+                douyinConfig.append('（设置 LIVE_PUBLIC_URL 后显示完整公网地址）');
+              }
+              douyinConfig.append('。');
+            } else {
+              const file = document.createElement('code');
+              file.textContent = '.env';
+              const keys = document.createElement('code');
+              keys.textContent = missing.join('、') || '抖音凭证';
+              douyinConfig.append('尚未配置官方凭证：请在项目根目录 ', file, ' 中补齐 ', keys, ' 后重启直播服务。');
             }
-            douyinConfig.append('。');
+          } else if (configured) {
+            douyinConfig.append('DyHub 中台地址 ');
+            const hub = document.createElement('code');
+            hub.textContent = dyhubUrl;
+            douyinConfig.append(hub, '，本服务回调地址 ');
+            const callback = document.createElement('code');
+            callback.textContent = callbackUrl || callbackPath;
+            douyinConfig.append(
+              callback,
+              '。点击「开始接收弹幕」会自动在 DyHub 为当前直播间注册 Webhook；请确保 DyHub 已启动且能访问该回调地址。',
+            );
           } else {
             const file = document.createElement('code');
             file.textContent = '.env';
             const keys = document.createElement('code');
-            keys.textContent = missing.join('、') || '抖音凭证';
-            douyinConfig.append('尚未配置官方凭证：请在项目根目录 ', file, ' 中补齐 ', keys, ' 后重启直播服务。');
+            keys.textContent = missing.join('、') || 'DYHUB_WEBHOOK_SECRET';
+            douyinConfig.append('尚未配置 DyHub 接入：请在项目根目录 ', file, ' 中补齐 ', keys, ' 后重启直播服务。');
           }
 
           if (!roomIdInput.value && task.roomId) roomIdInput.value = task.roomId;
           const parts = [];
           if (task.roomId) parts.push(`直播间 ${task.roomId}`);
           if (task.status === 'running') {
-            parts.push('评论推送任务运行中');
+            if (mode === 'dyhub') {
+              if (task.roomStatus === 'connecting') {
+                parts.push('DyHub 正在连接直播间…');
+              } else if (task.roomStatus === 'closed' || task.roomStatus === 'stopped') {
+                parts.push('直播间采集已结束（Webhook 仍注册，可点击「停止接收」清理）');
+              } else {
+                parts.push('DyHub Webhook 已注册，正在接收弹幕');
+              }
+            } else {
+              parts.push('评论推送任务运行中');
+            }
             if (task.startedAt) parts.push(`开始于 ${new Date(task.startedAt).toLocaleTimeString()}`);
           } else if (task.status === 'pending') {
             parts.push('平台侧任务尚未启动，请点击「开始接收弹幕」');
           } else if (task.status === 'starting') {
-            parts.push('正在向抖音申请启动评论推送…');
+            parts.push(mode === 'dyhub' ? '正在向 DyHub 注册 Webhook…' : '正在向抖音申请启动评论推送…');
           } else if (task.status === 'stopping') {
-            parts.push('正在停止评论推送…');
+            parts.push(mode === 'dyhub' ? '正在从 DyHub 移除 Webhook…' : '正在停止评论推送…');
           } else if (task.status === 'error') {
             parts.push(`上次错误：${task.lastError || '未知错误'}`);
           } else if (configured) {
-            parts.push(task.lastCheckedAt ? '当前没有运行中的评论推送任务' : '尚未开始接收弹幕');
+            parts.push(
+              mode === 'dyhub'
+                ? '当前没有已注册的 DyHub Webhook'
+                : task.lastCheckedAt
+                  ? '当前没有运行中的评论推送任务'
+                  : '尚未开始接收弹幕',
+            );
           }
 
           const stats = [];
@@ -891,52 +966,96 @@
           if (metrics.rejected && metrics.lastReason) meta += ` · 最近未入队原因：${metrics.lastReason}`;
           douyinMeta.textContent = meta || '尚未连接';
 
-          const busy = douyinBusy || task.status === 'starting' || task.status === 'stopping';
+          const busy = danmakuBusy || task.status === 'starting' || task.status === 'stopping';
           const hasRoom = /^\d{6,25}$/.test(roomIdInput.value.trim());
           douyinStartBtn.disabled = busy || !configured || !hasRoom || task.status === 'running';
           douyinStopBtn.disabled =
-            busy || !configured || !task.roomId || !['running', 'pending', 'error'].includes(task.status);
+            busy ||
+            !configured ||
+            (mode === 'dyhub'
+              ? !task.webhookId || !['running', 'error'].includes(task.status)
+              : !task.roomId || !['running', 'pending', 'error'].includes(task.status));
           douyinSyncBtn.disabled = busy || !configured || !(hasRoom || task.roomId);
+          danmakuModeSelect.disabled = busy;
         }
 
-        async function loadDouyin() {
+        async function loadDanmaku() {
           try {
-            const response = await api('/api/live/douyin/status');
-            if (!response.ok) throw new Error(`douyin ${response.status}`);
+            const response = await api('/api/live/danmaku/status');
+            if (!response.ok) throw new Error(`danmaku ${response.status}`);
             const data = await response.json();
             if (!data?.ok) throw new Error(data?.reason || '读取失败');
-            douyinState = data;
-            renderDouyin();
+            danmakuState = data;
+            renderDanmaku();
           } catch {
-            if (!douyinState) {
+            if (!danmakuState) {
               douyinPill.textContent = '状态未知';
               douyinPill.className = 'pill warn';
-              douyinMeta.textContent = '无法读取抖音对接状态，请确认直播服务已启动。';
+              douyinMeta.textContent = '无法读取弹幕接入状态，请确认直播服务已启动。';
             }
           }
         }
 
-        async function douyinAction(action) {
+        async function setDanmakuMode(mode) {
+          if (danmakuBusy || !['official', 'dyhub'].includes(mode)) return;
+          if (danmakuState && mode === currentDanmakuMode()) return;
+          danmakuBusy = true;
+          renderDanmaku();
+          setDouyinFeedback('正在切换弹幕来源…');
+          try {
+            const response = await api('/api/live/danmaku/mode', {
+              method: 'POST',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({ mode }),
+            });
+            const data = await response.json().catch(() => ({}));
+            if (!response.ok || data.ok === false) {
+              throw new Error(data.reason || `切换失败（HTTP ${response.status}）`);
+            }
+            danmakuState = data;
+            setDouyinFeedback(
+              mode === 'dyhub' ? '已切换为 DyHub 中台接入（快速验证）。' : '已切换为抖音开放平台官方接入。',
+              'ok',
+            );
+          } catch (error) {
+            console.error(error);
+            setDouyinFeedback(error.message || '切换弹幕来源失败', 'error');
+            await loadDanmaku();
+          } finally {
+            danmakuBusy = false;
+            renderDanmaku();
+          }
+        }
+
+        async function danmakuAction(action) {
+          const mode = currentDanmakuMode();
           const roomId = roomIdInput.value.trim();
           if (action !== 'stop' && !/^\d{6,25}$/.test(roomId)) {
             setDouyinFeedback('请先填写 6-25 位数字的直播间 ID', 'error');
             roomIdInput.focus();
             return;
           }
-          if (douyinBusy) return;
-          douyinBusy = true;
-          renderDouyin();
-          setDouyinFeedback(
-            action === 'start'
-              ? '正在向抖音开放平台申请启动评论推送…'
-              : action === 'stop'
-                ? '正在停止评论推送…'
-                : '正在同步任务状态…',
-          );
+          if (danmakuBusy) return;
+          danmakuBusy = true;
+          renderDanmaku();
+          const labels =
+            mode === 'dyhub'
+              ? {
+                  start: '正在向 DyHub 注册 Webhook…',
+                  stop: '正在从 DyHub 移除 Webhook…',
+                  refresh: '正在同步 DyHub 状态…',
+                }
+              : {
+                  start: '正在向抖音开放平台申请启动评论推送…',
+                  stop: '正在停止评论推送…',
+                  refresh: '正在同步任务状态…',
+                };
+          setDouyinFeedback(labels[action] || '正在处理…');
           try {
             const payload = { action };
             if (action !== 'stop' && /^\d{6,25}$/.test(roomId)) payload.roomId = roomId;
-            const response = await api('/api/live/douyin/task', {
+            const endpoint = mode === 'dyhub' ? '/api/live/dyhub/task' : '/api/live/douyin/task';
+            const response = await api(endpoint, {
               method: 'POST',
               headers: { 'content-type': 'application/json' },
               body: JSON.stringify(payload),
@@ -945,23 +1064,40 @@
             if (!response.ok || data.ok === false) {
               throw new Error(data.reason || `操作失败（HTTP ${response.status}）`);
             }
-            douyinState = data;
+            if (danmakuState) danmakuState[mode] = data;
+            else await loadDanmaku();
             if (data.task?.roomId) {
               roomIdInput.value = data.task.roomId;
               rememberRoom(data.task.roomId);
             }
-            if (action === 'start') setDouyinFeedback('评论推送已启动，正在接收抖音直播弹幕。', 'ok');
-            else if (action === 'stop') setDouyinFeedback('评论推送已停止。', 'ok');
-            else if (data.task?.status === 'running') setDouyinFeedback('任务运行中。', 'ok');
+            if (action === 'start') {
+              setDouyinFeedback(
+                mode === 'dyhub' ? '已注册 DyHub Webhook，正在接收直播弹幕。' : '评论推送已启动，正在接收抖音直播弹幕。',
+                'ok',
+              );
+            } else if (action === 'stop') {
+              setDouyinFeedback(mode === 'dyhub' ? '已移除 DyHub Webhook，弹幕接收已停止。' : '评论推送已停止。', 'ok');
+            } else if (mode === 'dyhub') {
+              if (data.task?.status === 'running') {
+                if (data.task?.roomStatus === 'connecting') setDouyinFeedback('DyHub 正在连接直播间…');
+                else if (data.task?.roomStatus === 'closed' || data.task?.roomStatus === 'stopped') {
+                  setDouyinFeedback('直播间采集已结束，Webhook 仍保持注册。');
+                } else setDouyinFeedback('DyHub 状态正常，正在接收弹幕。', 'ok');
+              } else if (data.task?.status === 'error') {
+                setDouyinFeedback(data.task?.lastError || 'DyHub 状态异常', 'error');
+              } else {
+                setDouyinFeedback('当前没有已注册的 DyHub Webhook。');
+              }
+            } else if (data.task?.status === 'running') setDouyinFeedback('任务运行中。', 'ok');
             else if (data.task?.status === 'pending') setDouyinFeedback('任务尚未启动。');
             else setDouyinFeedback('任务当前不存在（主播可能已关播或取消挂载）。');
           } catch (error) {
             console.error(error);
             setDouyinFeedback(error.message || '操作失败', 'error');
-            void loadDouyin();
+            void loadDanmaku();
           } finally {
-            douyinBusy = false;
-            renderDouyin();
+            danmakuBusy = false;
+            renderDanmaku();
           }
         }
 
@@ -1167,16 +1303,19 @@
         citySelect.addEventListener('change', () => control('city', { city: citySelect.value }));
         refreshBtn.addEventListener('click', () => {
           void loadState();
-          void loadDouyin();
+          void loadDanmaku();
+        });
+        danmakuModeSelect.addEventListener('change', () => {
+          void setDanmakuMode(danmakuModeSelect.value);
         });
         roomIdInput.addEventListener('input', () => {
           const value = roomIdInput.value.trim();
           if (/^\d{6,25}$/.test(value)) rememberRoom(value);
-          renderDouyin();
+          renderDanmaku();
         });
-        douyinStartBtn.addEventListener('click', () => douyinAction('start'));
-        douyinStopBtn.addEventListener('click', () => douyinAction('stop'));
-        douyinSyncBtn.addEventListener('click', () => douyinAction('refresh'));
+        douyinStartBtn.addEventListener('click', () => danmakuAction('start'));
+        douyinStopBtn.addEventListener('click', () => danmakuAction('stop'));
+        douyinSyncBtn.addEventListener('click', () => danmakuAction('refresh'));
 
         copyBtn.addEventListener('click', async () => {
           const url = `${location.origin}/live.html${token ? `?token=${encodeURIComponent(token)}` : ''}`;
@@ -1192,11 +1331,11 @@
           if (!connected) loadState();
         }, 2000);
         setInterval(() => {
-          if (!document.hidden) void loadDouyin();
+          if (!document.hidden) void loadDanmaku();
         }, 4000);
 
         void loadState();
-        void loadDouyin();
+        void loadDanmaku();
         connectEvents();
       })();
     </script>
