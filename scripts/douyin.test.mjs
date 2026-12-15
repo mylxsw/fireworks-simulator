@@ -510,6 +510,7 @@ test('live server ingests signed Douyin callbacks end to end with a mock upstrea
     { msg_id: 'e2e-3', sec_openid: 'open-a', content: '烟花 平安喜乐', nickname: '小明', timestamp: NOW },
     { msg_id: 'e2e-4', sec_openid: '', content: '烟花 万事如意', nickname: '匿名', timestamp: NOW },
     { msg_id: 'e2e-5', sec_openid: 'open-b', content: '烟花：平安喜乐', nickname: '小红', timestamp: NOW },
+    { msg_id: 'e2e-6', sec_openid: 'open-c', content: '烟花 [比心]', nickname: '小晴', timestamp: NOW },
   ];
   const rawBody = JSON.stringify(payload);
   const callback = (headers) =>
@@ -519,7 +520,7 @@ test('live server ingests signed Douyin callbacks end to end with a mock upstrea
   assert.equal(callbackResponse.status, 200);
   assert.deepEqual(await callbackResponse.json(), {
     ok: true,
-    accepted: 2,
+    accepted: 3,
     duplicates: 1,
     ignored: 1,
     rejected: 2,
@@ -534,12 +535,13 @@ test('live server ingests signed Douyin callbacks end to end with a mock upstrea
     [
       ['小明', '新年快乐'],
       ['小红', '平安喜乐'],
+      ['小晴', '🫰'],
     ],
   );
   assert.equal(liveState.queue.every((item) => !('userKey' in item)), true);
 
   const afterCallback = await (await api('/api/live/douyin/status')).json();
-  assert.equal(afterCallback.metrics.accepted, 2);
+  assert.equal(afterCallback.metrics.accepted, 3);
   assert.equal(afterCallback.metrics.duplicates, 1);
   assert.equal(afterCallback.metrics.ignored, 1);
   assert.equal(afterCallback.metrics.rejected, 2);

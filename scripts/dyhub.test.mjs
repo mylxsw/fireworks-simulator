@@ -264,6 +264,65 @@ test('signed chat callbacks filter, deduplicate and report counts', () => {
   assert.equal(status.metrics.lastReason, '排队的人有点多，稍后再来');
 });
 
+test('chat callbacks translate Douyin emoji placeholders and rich parts', () => {
+  const { service, comments } = createHarness();
+
+  const send = (payload) => {
+    const rawBody = JSON.stringify(payload);
+    return service.handleCallback({
+      headers: { 'x-dyhub-signature': signatureFor(rawBody) },
+      rawBody,
+    });
+  };
+
+  const cases = [
+    event({ id: 'emoji-1', data: { content: '烟花 [比心]' } }),
+    event({
+      id: 'emoji-2',
+      data: {
+        content: '烟花 [比心]',
+        parts: [
+          { type: 'text', text: '烟花 ' },
+          { type: 'emote', url: 'https://example.test/bixin.png', name: '比心' },
+        ],
+      },
+    }),
+    event({ id: 'emoji-3', data: { content: '烟花 [爱心][玫瑰][赞]' } }),
+    event({ id: 'emoji-4', data: { content: '烟花 😂🎉' } }),
+    event({
+      id: 'emoji-5',
+      data: {
+        content: '',
+        parts: [
+          { type: 'text', text: '烟花 ' },
+          { type: 'mention', text: '@小明' },
+          { type: 'emote', url: 'https://example.test/zan.png', name: '赞' },
+        ],
+      },
+    }),
+  ];
+
+  for (const payload of cases) {
+    assert.deepEqual(send(payload).body, {
+      ok: true,
+      accepted: 1,
+      duplicates: 0,
+      ignored: 0,
+      rejected: 0,
+    });
+  }
+
+  assert.deepEqual(
+    send(event({ id: 'emoji-6', data: { content: '', parts: [], sticker: true } })).body,
+    { ok: true, accepted: 0, duplicates: 0, ignored: 1, rejected: 0 },
+  );
+
+  assert.deepEqual(
+    comments.map((comment) => comment.text),
+    ['烟花 🫰', '烟花 🫰', '烟花 ❤️🌹👍', '烟花 😂🎉', '烟花 @小明👍'],
+  );
+});
+
 test('callbacks reject bad signatures/json and ignore stale rooms', async () => {
   const { service, comments } = createHarness({
     fetchImpl: async (url, init = {}) => {
@@ -520,6 +579,49 @@ test('live server switches modes and ingests signed dyhub webhooks end to end', 
   const secondResponse = await sendEvent(second);
   assert.deepEqual(await secondResponse.json(), { ok: true, accepted: 1, duplicates: 0, ignored: 0, rejected: 0 });
 
+  const emojiEvent = event({
+    id: 'e2e-4',
+    user: { id: 'open-c', nickname: '小晴' },
+    data: { content: '烟花 [比心]' },
+  });
+  const partsEvent = event({
+    id: 'e2e-5',
+    user: { id: 'open-d', nickname: '阿乐😀' },
+    data: {
+      content: '',
+      parts: [
+        { type: 'text', text: '烟花 ' },
+        { type: 'emote', url: 'https://example.test/bixin.png', name: '比心' },
+      ],
+    },
+  });
+  assert.deepEqual(await (await sendEvent(emojiEvent)).json(), {
+    ok: true,
+    accepted: 1,
+    duplicates: 0,
+    ignored: 0,
+    rejected: 0,
+  });
+  assert.deepEqual(await (await sendEvent(partsEvent)).json(), {
+    ok: true,
+    accepted: 1,
+    duplicates: 0,
+    ignored: 0,
+    rejected: 0,
+  });
+
+  const manualEmoji = await api('/api/live/messages', {
+    method: 'POST',
+    body: JSON.stringify({ user: '手动观众', text: '烟花 [比心][玫瑰]' }),
+  });
+  assert.deepEqual(await manualEmoji.json().then((body) => body.ok), true);
+  const longEmoji = '👨‍👩‍👧‍👦'.repeat(13);
+  const manualLong = await api('/api/live/messages', {
+    method: 'POST',
+    body: JSON.stringify({ user: '长弹幕', text: `烟花 ${longEmoji}` }),
+  });
+  assert.equal((await manualLong.json()).ok, true);
+
   assert.equal((await sendEvent(event({ id: 'bad' }), 'wrong-secret')).status, 401);
 
   const officialInactive = await fetch(`${base}/api/live/douyin/callback`, {
@@ -536,12 +638,16 @@ test('live server switches modes and ingests signed dyhub webhooks end to end', 
     [
       ['小明', '新年快乐'],
       ['小红', '平安喜乐'],
+      ['小晴', '🫰'],
+      ['阿乐😀', '🫰'],
+      ['手动观众', '🫰🌹'],
+      ['长弹幕', '👨‍👩‍👧‍👦'.repeat(12)],
     ],
   );
   assert.equal(liveState.queue.every((item) => !('userKey' in item)), true);
 
   const afterCallbacks = await (await api('/api/live/dyhub/status')).json();
-  assert.equal(afterCallbacks.metrics.accepted, 2);
+  assert.equal(afterCallbacks.metrics.accepted, 4);
   assert.equal(afterCallbacks.metrics.duplicates, 1);
   assert.equal(afterCallbacks.metrics.ignored, 1);
 

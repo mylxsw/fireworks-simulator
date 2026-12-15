@@ -6,6 +6,7 @@ import { extname, resolve, sep } from 'node:path';
 import { parseEnv } from 'node:util';
 import { DOUYIN_CALLBACK_PATH, DouyinError, createDouyinService } from './douyin.mjs';
 import { DYHUB_CALLBACK_PATH, DyhubError, createDyhubService } from './dyhub.mjs';
+import { replaceDouyinEmojiPlaceholders, truncateGraphemes } from './emoji.mjs';
 
 const ROOT = resolve(import.meta.dirname, '..');
 
@@ -63,8 +64,7 @@ function sanitizeUser(value) {
     .replace(/[\u0000-\u001f\u007f]/g, '')
     .replace(/\s+/g, ' ')
     .trim();
-  const chars = Array.from(raw);
-  return chars.slice(0, 24).join('') || '匿名观众';
+  return truncateGraphemes(raw, 24) || '匿名观众';
 }
 
 function hashUserId(value) {
@@ -80,11 +80,12 @@ const DANMAKU_COMMAND_RE = /^#?\s*烟花\s*[:：,，]?\s*(.*)$/u;
 const CALLBACK_MAX_BYTES = 256 * 1024;
 
 function normalizeDanmakuInput(value) {
-  return String(value ?? '')
+  const normalized = String(value ?? '')
     .normalize('NFKC')
     .replace(/\r?\n/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
+  return replaceDouyinEmojiPlaceholders(normalized);
 }
 
 function matchesDanmaku(value) {
@@ -100,7 +101,10 @@ function parseDanmaku(value) {
 
   let content = match[1]
     .replace(/[\u0000-\u001f\u007f]/g, '')
-    .replace(/[^\p{Script=Han}\p{Script=Latin}\p{Nd}\s，。！？、：；,.!?:;'"“”‘’（）()【】\[\]《》<>·—…\-~]/gu, '')
+    .replace(
+      /[^\p{Script=Han}\p{Script=Latin}\p{Nd}\p{Extended_Pictographic}\p{Emoji_Component}\p{Emoji_Modifier}\s，。！？、：；,.!?:;'"“”‘’（）()【】\[\]《》<>·—…\-~]/gu,
+      '',
+    )
     .replace(/\s+/g, ' ')
     .trim();
 
@@ -111,7 +115,7 @@ function parseDanmaku(value) {
     return { ok: false, reason: '这句话不适合在直播间放' };
   }
 
-  content = Array.from(content).slice(0, MAX_TEXT).join('').trim();
+  content = truncateGraphemes(content, MAX_TEXT).trim();
   if (!content) {
     return { ok: false, reason: '文字里没有可以放上天的字符' };
   }

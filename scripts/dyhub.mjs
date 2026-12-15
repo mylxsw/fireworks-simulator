@@ -1,4 +1,5 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
+import { emojiForName, replaceDouyinEmojiPlaceholders } from './emoji.mjs';
 
 export const DYHUB_CALLBACK_PATH = '/api/live/dyhub/callback';
 
@@ -67,6 +68,25 @@ export function verifyDyhubSignature(headers, rawBody, secret) {
   const a = Buffer.from(expected, 'utf8');
   const b = Buffer.from(provided, 'utf8');
   return a.length === b.length && timingSafeEqual(a, b);
+}
+
+function extractChatText(data) {
+  const parts = Array.isArray(data?.parts) ? data.parts : [];
+  let fromParts = '';
+  for (const part of parts) {
+    if (!part || typeof part !== 'object') continue;
+    if (part.type === 'text' || part.type === 'mention') {
+      if (typeof part.text === 'string') fromParts += part.text;
+    } else if (part.type === 'emote') {
+      fromParts += emojiForName(part.name) || '✨';
+    }
+  }
+  if (fromParts.trim()) return replaceDouyinEmojiPlaceholders(fromParts);
+
+  const content = typeof data?.content === 'string' ? data.content : '';
+  if (content.trim()) return replaceDouyinEmojiPlaceholders(content);
+  if (data?.sticker) return '✨';
+  return '';
 }
 
 export function createDyhubService({
@@ -395,7 +415,7 @@ export function createDyhubService({
 
     const data = payload.data && typeof payload.data === 'object' ? payload.data : {};
     const user = payload.user && typeof payload.user === 'object' ? payload.user : {};
-    const text = typeof data.content === 'string' ? data.content : '';
+    const text = extractChatText(data);
     const nickname = typeof user.nickname === 'string' ? user.nickname : '';
     const userIdRaw = String(user.id ?? user.secUid ?? '').trim();
     metrics.lastCommentAt = receivedAt;

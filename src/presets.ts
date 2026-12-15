@@ -37,19 +37,22 @@ export const TEXT_FONTS: TextFontOption[] = [
   {
     id: 'song',
     name: '宋体',
-    family: '"Songti SC", "STSong", "Noto Serif SC", serif',
+    family:
+      '"Songti SC", "STSong", "Noto Serif SC", "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", serif',
     weight: 700,
   },
   {
     id: 'kai',
     name: '楷体',
-    family: '"Kaiti SC", "STKaiti", "KaiTi", "Noto Serif SC", serif',
+    family:
+      '"Kaiti SC", "STKaiti", "KaiTi", "Noto Serif SC", "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", serif',
     weight: 600,
   },
   {
     id: 'hei',
     name: '黑体',
-    family: '"PingFang SC", "Hiragino Sans GB", "Noto Sans SC", sans-serif',
+    family:
+      '"PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif',
     weight: 700,
   },
 ];
@@ -68,6 +71,48 @@ export const TEXT_LAYOUTS: TextLayoutOption[] = [
 const DOT_WIDTH = 0.013;
 const TEXT_W = 640;
 const TEXT_H = 960;
+const graphemeSegmenter =
+  typeof Intl.Segmenter === 'function'
+    ? new Intl.Segmenter('zh', { granularity: 'grapheme' })
+    : null;
+
+function splitGraphemes(value: string): string[] {
+  if (!value) return [];
+  if (graphemeSegmenter) {
+    return Array.from(graphemeSegmenter.segment(value), (part) => part.segment);
+  }
+  return Array.from(value);
+}
+
+function tokenizeRow(text: string): string[] {
+  const tokens: string[] = [];
+  let word = '';
+  const flushWord = (): void => {
+    if (!word) return;
+    tokens.push(word);
+    word = '';
+  };
+  for (const grapheme of splitGraphemes(text)) {
+    if (/^[A-Za-z0-9]$/.test(grapheme)) {
+      word += grapheme;
+      continue;
+    }
+    if ((grapheme === "'" || grapheme === '’' || grapheme === '-') && word) {
+      word += grapheme;
+      continue;
+    }
+    flushWord();
+    if (/^\s+$/.test(grapheme)) {
+      const previous = tokens[tokens.length - 1];
+      if (previous && /^\s+$/.test(previous)) tokens[tokens.length - 1] = previous + grapheme;
+      else tokens.push(grapheme);
+    } else {
+      tokens.push(grapheme);
+    }
+  }
+  flushWord();
+  return tokens;
+}
 
 function point(x: number, y: number, w: number): StrokePoint {
   return { x, y, w };
@@ -276,7 +321,7 @@ function splitRowLines(
   const total = ctx.measureText(content).width;
   if (total <= ROW_MAX_LINE_WIDTH) return [content];
 
-  const tokens = content.match(/[A-Za-z0-9]+(?:['’-][A-Za-z0-9]+)*|\s+|./gu) ?? [];
+  const tokens = tokenizeRow(content);
   const lineCount = Math.min(
     ROW_MAX_LINES,
     Math.max(2, Math.ceil(total / ROW_MAX_LINE_WIDTH)),
@@ -370,7 +415,7 @@ function drawText(
   }
 
   if (layout === 'column') {
-    const columns = paragraphs.map((line) => Array.from(line.replace(/\s+/g, '')));
+    const columns = paragraphs.map((line) => splitGraphemes(line.replace(/\s+/g, '')));
     const longest = Math.max(1, ...columns.map((chars) => chars.length));
     const size = Math.max(
       48,
@@ -397,7 +442,7 @@ function drawText(
   }
 
   const rows = paragraphs.map((line) => ({
-    chars: Array.from(line.replace(/\s+/g, '')),
+    chars: splitGraphemes(line.replace(/\s+/g, '')),
   }));
   if (rows.length === 1) {
     const chars = rows[0].chars;
@@ -470,9 +515,17 @@ function sampleDots(text: string, font: TextFont, layout: TextLayout): StrokePoi
     const half = step / 2;
     for (let y = half; y < TEXT_H; y += step) {
       for (let x = half; x < TEXT_W; x += step) {
-        const index = (Math.floor(y) * TEXT_W + Math.floor(x)) * 4 + 3;
-        const alpha = data[index] ?? 0;
+        const index = (Math.floor(y) * TEXT_W + Math.floor(x)) * 4;
+        const alpha = data[index + 3] ?? 0;
         if (alpha < 110) continue;
+        const r = data[index] ?? 0;
+        const g = data[index + 1] ?? 0;
+        const b = data[index + 2] ?? 0;
+        const luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        const max = Math.max(r, g, b);
+        const min = Math.min(r, g, b);
+        const saturation = max === 0 ? 0 : (max - min) / max;
+        if (luminance < 80 && saturation < 0.35) continue;
         points.push(
           point(
             (x / TEXT_W) * 2 - 1,
