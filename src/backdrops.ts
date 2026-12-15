@@ -14,6 +14,13 @@ export interface BackdropSpec {
   plateWideAspect: number;
   /** Waterline height in screen UV, measured from the bottom to match WebGL UV space. */
   horizon: number;
+  launchY: number;
+  /** Skyline height in portrait and landscape, as a fraction of screen height. */
+  skyline: [number, number];
+  /** Window brightness, water roughness and current speed. */
+  lamps: number;
+  roughness: number;
+  current: number;
   /** Linear HDR sky gradient from zenith to horizon. */
   skyTop: RGB;
   skyHorizon: RGB;
@@ -27,14 +34,19 @@ export const BACKDROPS: BackdropSpec[] = [
     name: '夜海',
     shortName: '夜海',
     asset: '/assets/night_v2.jpg',
-    plate: '/assets/city-harbor.png',
-    plateAspect: 1024 / 326,
-    plateWide: '/assets/city-harbor-wide.png',
-    plateWideAspect: 1792 / 222,
-    horizon: 0.36,
-    skyTop: [0.0035, 0.0065, 0.016],
-    skyHorizon: [0.018, 0.032, 0.058],
-    horizonGlow: [0.07, 0.1, 0.16],
+    plate: '/assets/harbor-coast.png',
+    plateAspect: 4096 / 256,
+    plateWide: '/assets/harbor-coast.png',
+    plateWideAspect: 4096 / 256,
+    horizon: 0.25,
+    launchY: -5.35,
+    skyline: [0.105, 0.13],
+    lamps: 0.93,
+    roughness: 1.05,
+    current: 0.85,
+    skyTop: [0.00032, 0.00052, 0.00135],
+    skyHorizon: [0.002, 0.003, 0.0058],
+    horizonGlow: [0.003, 0.0036, 0.005],
   },
   {
     id: 'hongyadong',
@@ -45,10 +57,15 @@ export const BACKDROPS: BackdropSpec[] = [
     plateAspect: 1024 / 672,
     plateWide: '/assets/city-hongyadong-wide.png',
     plateWideAspect: 1792 / 434,
-    horizon: 0.36,
-    skyTop: [0.006, 0.0055, 0.015],
-    skyHorizon: [0.03, 0.024, 0.048],
-    horizonGlow: [0.2, 0.095, 0.035],
+    horizon: 0.218,
+    launchY: -5.6,
+    skyline: [0.222, 0.278],
+    lamps: 0.43,
+    roughness: 0.72,
+    current: 1.24,
+    skyTop: [0.0006, 0.0007, 0.0018],
+    skyHorizon: [0.006, 0.0048, 0.008],
+    horizonGlow: [0.045, 0.016, 0.005],
   },
   {
     id: 'bund',
@@ -59,10 +76,15 @@ export const BACKDROPS: BackdropSpec[] = [
     plateAspect: 1024 / 616,
     plateWide: '/assets/city-bund-wide.png',
     plateWideAspect: 1792 / 376,
-    horizon: 0.36,
-    skyTop: [0.004, 0.0065, 0.018],
-    skyHorizon: [0.022, 0.032, 0.063],
-    horizonGlow: [0.11, 0.085, 0.16],
+    horizon: 0.212,
+    launchY: -5.65,
+    skyline: [0.23, 0.276],
+    lamps: 0.56,
+    roughness: 0.6,
+    current: 0.78,
+    skyTop: [0.00045, 0.0008, 0.0021],
+    skyHorizon: [0.005, 0.006, 0.014],
+    horizonGlow: [0.018, 0.014, 0.032],
   },
   {
     id: 'victoria',
@@ -73,10 +95,15 @@ export const BACKDROPS: BackdropSpec[] = [
     plateAspect: 1024 / 532,
     plateWide: '/assets/city-victoria-wide.png',
     plateWideAspect: 1792 / 342,
-    horizon: 0.36,
-    skyTop: [0.0035, 0.007, 0.0175],
-    skyHorizon: [0.018, 0.036, 0.06],
-    horizonGlow: [0.06, 0.105, 0.165],
+    horizon: 0.235,
+    launchY: -5.55,
+    skyline: [0.205, 0.248],
+    lamps: 0.5,
+    roughness: 0.91,
+    current: 1.09,
+    skyTop: [0.0004, 0.0008, 0.0017],
+    skyHorizon: [0.003, 0.007, 0.012],
+    horizonGlow: [0.009, 0.023, 0.035],
   },
 ];
 

@@ -70,6 +70,7 @@ const LIVE_KIND: StarKind = 'botan';
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 const audio = new ShowAudio();
 const sim = new ShowSimulation();
+const idleScene = new ShowSimulation();
 
 let state: LiveState = {
   paused: false,
@@ -87,8 +88,7 @@ let rendererPromise: Promise<ShowRenderer | null> | null = null;
 let livePlaying: LiveRequest | null = null;
 let currentSpec: FireworkSpec | null = null;
 let currentColor: ColorId = 'gold';
-let currentBackdrop: BackdropSpec = DEFAULT_BACKDROP;
-let idleCityId = '';
+let idleCity: BackdropSpec | null = null;
 let rafId = 0;
 let lastFrame = 0;
 let nextPending = false;
@@ -144,9 +144,27 @@ async function unlockAudio(): Promise<void> {
 
 function applyIdleCity(id: string): void {
   const spec = BACKDROPS.find((item) => item.id === id) ?? DEFAULT_BACKDROP;
-  if (idleCityId === spec.id) return;
-  idleCityId = spec.id;
-  idleBackdrop.src = spec.asset;
+  if (idleCity === spec) return;
+  idleCity = spec;
+  if (!livePlaying) void resumeIdle();
+}
+
+// Keep the previous frame visible while a new skyline loads. A newer selection
+// or a launch supersedes this request, including when a show is skipped.
+async function resumeIdle(): Promise<void> {
+  stopLoop();
+  const city = idleCity ?? DEFAULT_BACKDROP;
+  const instance = await ensureRenderer();
+  if (livePlaying || city !== idleCity) return;
+  if (!instance) {
+    idleBackdrop.src = city.asset;
+    delete app.dataset.rendered;
+    return;
+  }
+  if (!(await instance.setBackdrop(city)) || livePlaying || city !== idleCity) return;
+  instance.render(idleScene);
+  app.dataset.rendered = '1';
+  startLoop();
 }
 
 function colorFor(index: number): ColorId {
@@ -233,11 +251,19 @@ function stopLoop(): void {
 
 function tick(now: number): void {
   const delta = lastFrame ? (now - lastFrame) / 1000 : 1 / 60;
+  if (!currentSpec) {
+    if (!lastFrame || delta >= 1 / 30 - 0.001) {
+      lastFrame = now;
+      renderer?.render(idleScene);
+    }
+    rafId = requestAnimationFrame(tick);
+    return;
+  }
   lastFrame = now;
   sim.update(delta);
   renderer?.render(sim);
 
-  if (currentSpec && sim.time >= currentSpec.duration - 0.55) {
+  if (sim.time >= currentSpec.duration - 0.55) {
     finishShow();
     return;
   }
@@ -250,7 +276,7 @@ function failShow(request: LiveRequest, message: string): void {
   if (state.nowPlaying?.id === request.id) state.nowPlaying = null;
   currentSpec = null;
   app.dataset.playing = '0';
-  stopLoop();
+  void resumeIdle();
   audio.stopShow(0.2);
   updateChrome();
   void postJSON('/api/live/done', { id: request.id });
@@ -264,7 +290,8 @@ async function startShow(request: LiveRequest): Promise<void> {
   state.nowPlaying = request;
 
   const color = colorFor(request.index);
-  const strokes = buildTextPreset(request.text, 'song', 'row', color, LIVE_KIND);
+  const dotLimit = Math.min(720, 240 + Array.from(request.text).length * 100);
+  const strokes = buildTextPreset(request.text, 'song', 'row', color, LIVE_KIND, dotLimit);
   if (!strokes.length) {
     failShow(request, '这条文字暂时放不出来');
     return;
@@ -272,7 +299,7 @@ async function startShow(request: LiveRequest): Promise<void> {
 
   let spec: FireworkSpec;
   try {
-    spec = compileFirework(strokes);
+    spec = compileFirework(strokes, undefined, 'live');
   } catch (error) {
     console.error(error);
     failShow(request, '这条文字暂时放不出来');
@@ -290,16 +317,17 @@ async function startShow(request: LiveRequest): Promise<void> {
   }
 
   const citySpec = BACKDROPS.find((item) => item.id === state.city) ?? DEFAULT_BACKDROP;
-  if (citySpec.id !== currentBackdrop.id) {
-    const ok = await instance.setBackdrop(citySpec);
-    if (livePlaying?.id !== request.id) return;
-    if (ok) currentBackdrop = citySpec;
+  const ready = await instance.setBackdrop(citySpec);
+  if (livePlaying?.id !== request.id) return;
+  if (!ready) {
+    failShow(request, '夜景加载失败');
+    return;
   }
-
+  app.dataset.rendered = '1';
   currentSpec = spec;
   hideNotice();
   instance.resize();
-  sim.start(spec, reducedMotion);
+  sim.start(spec, reducedMotion, citySpec.launchY);
   instance.render(sim);
   app.dataset.playing = '1';
   startLoop();
@@ -312,6 +340,7 @@ async function startShow(request: LiveRequest): Promise<void> {
       audio.playShow(
         spec.burstTime,
         spec.satellites.map((satellite) => satellite.delay),
+        spec.coastTime,
       );
     }
   });
@@ -322,7 +351,7 @@ function finishShow(): void {
   const request = livePlaying;
   livePlaying = null;
   currentSpec = null;
-  stopLoop();
+  void resumeIdle();
   app.dataset.playing = '0';
   audio.stopShow(0.7);
   state.nowPlaying = null;
@@ -336,7 +365,7 @@ function abortShow(): void {
   if (!livePlaying) return;
   livePlaying = null;
   currentSpec = null;
-  stopLoop();
+  void resumeIdle();
   app.dataset.playing = '0';
   audio.stopShow(0.3);
   state.nowPlaying = null;

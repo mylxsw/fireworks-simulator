@@ -684,7 +684,7 @@ async function launch(): Promise<void> {
   showScene.setAttribute('aria-hidden', 'false');
   resultCard.classList.remove('is-visible');
   instance.resize();
-  sim.start(spec, reducedMotion);
+  sim.start(spec, reducedMotion, currentBackdrop.launchY);
   instance.render(sim);
   startLoop();
   showHintFor('烟花正在升空，抬头看');
@@ -705,7 +705,7 @@ function replay(): void {
   resultShown = false;
   peakCaptured = false;
   resultCard.classList.remove('is-visible');
-  sim.start(currentSpec, reducedMotion);
+  sim.start(currentSpec, reducedMotion, currentBackdrop.launchY);
   renderer?.resize();
   startLoop();
   showHintFor('再放一发');

@@ -1,4 +1,4 @@
-import { solveInitialVelocity } from './physics';
+import { solveInitialVelocity, textVelocity } from './physics';
 import {
   BURST_TIME,
   COLOR_BY_ID,
@@ -172,7 +172,13 @@ function buildSatellite(
   return { delay, x, y, flare, stars };
 }
 
-export function compileFirework(strokes: Stroke[], seed = (Math.random() * 0xffffffff) >>> 0): FireworkSpec {
+export function compileFirework(
+  strokes: Stroke[],
+  seed = (Math.random() * 0xffffffff) >>> 0,
+  mode: 'drawing' | 'live' = 'drawing',
+): FireworkSpec {
+  const live = mode === 'live';
+  const burstY = TARGET_Y_OFFSET + 0.45;
   const rng = mulberry32(seed);
   const usable = strokes.filter((stroke) => stroke.points.length > 0);
   if (!usable.length) {
@@ -228,19 +234,22 @@ export function compileFirework(strokes: Stroke[], seed = (Math.random() * 0xfff
     const style = styleFor(stroke.color);
 
     if (stroke.mode === 'dots') {
-      const perDot = sampleCount / stroke.points.length;
+      // Live text is sampled at its final spacing. Never stack stars on one glyph point.
+      const ratio = sampleCount / stroke.points.length;
+      const perDot = live ? Math.min(1, ratio) : ratio;
       let budget = rng() * 0.999;
       for (const point of stroke.points) {
         budget += perDot;
         while (budget >= 1) {
           budget -= 1;
-          const jitter = 0.0026 + point.w * 0.18;
+          // Break up the raster grid while preserving the narrow strokes.
+          const jitter = live ? 0.0085 : 0.0026 + point.w * 0.18;
           const tx = (point.x + (rng() - 0.5) * jitter * 2) * WORLD_SCALE_X;
           const ty =
             (point.y + (rng() - 0.5) * jitter * 2) * WORLD_SCALE_Y + TARGET_Y_OFFSET;
-          const velocity = solveInitialVelocity(tx, ty);
+          const velocity = live ? textVelocity(tx, ty - burstY) : solveInitialVelocity(tx, ty);
           const hero = rng() < 0.065;
-          const sizeScale = hero ? 1.9 : 0.66 + rng() * 0.5;
+          const sizeScale = live ? (hero ? 1.46 : 0.83 + rng() * 0.37) : hero ? 1.9 : 0.66 + rng() * 0.5;
           stars.push({
             x: tx,
             y: ty,
@@ -250,9 +259,9 @@ export function compileFirework(strokes: Stroke[], seed = (Math.random() * 0xfff
             color: stroke.color,
             rgb: color.rgb,
             size: kind.size * kindSizeFactor(stroke.kind) * sizeScale * style.size,
-            life: kind.life * (0.86 + rng() * 0.2),
+            life: kind.life * (live ? 0.72 + rng() * 0.43 : 0.86 + rng() * 0.2),
             intensity: kind.intensity * (hero ? 1.7 : 0.9 + rng() * 0.36) * style.intensity,
-            trail: kind.trail * (0.8 + rng() * 0.35) * style.trail,
+            trail: live ? 0.018 + rng() ** 2 * 0.035 : kind.trail * (0.8 + rng() * 0.35) * style.trail,
             delay: style.delay,
             seed: rng(),
             hold: true,
@@ -316,6 +325,28 @@ export function compileFirework(strokes: Stroke[], seed = (Math.random() * 0xfff
         hold: true,
       });
     }
+  }
+
+  if (live) {
+    // A single shell sheds a sparse gold crown. All embers leave the same point.
+    const count = 34 + Math.floor(rng() * 10);
+    const phase = rng() * Math.PI * 2;
+    for (let i = 0; i < count; i++) {
+      const angle = phase + i * 2.39996;
+      const speed = 5.2 + rng() * 2.6;
+      const color = i % 3 === 0 ? 'gold' : primaryColor;
+      stars.push({
+        x: 0, y: burstY, vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed,
+        kind: 'willow', color, rgb: COLOR_BY_ID[color].rgb,
+        size: 0.034 + rng() * 0.018, life: 0.68 + rng() * 0.78,
+        intensity: 1.5 + rng() * 1.6, trail: 0.056, delay: 0,
+        seed: rng(), hold: false, gravity: 0.19,
+      });
+    }
+    return {
+      burstY, stars, satellites: [], seed, burstTime: 3.35, coastTime: 0.4, duration: SHOW_DURATION,
+      sourceCount: usable.length, colorCount: rankedColors.length,
+    };
   }
 
   const accent = rankedColors[1]?.[0] ?? 'gold';

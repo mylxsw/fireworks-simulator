@@ -499,7 +499,7 @@ function drawText(
   });
 }
 
-function sampleDots(text: string, font: TextFont, layout: TextLayout): StrokePoint[] {
+function sampleDots(text: string, font: TextFont, layout: TextLayout, limit: number): StrokePoint[] {
   const canvas = document.createElement('canvas');
   canvas.width = TEXT_W;
   canvas.height = TEXT_H;
@@ -536,7 +536,7 @@ function sampleDots(text: string, font: TextFont, layout: TextLayout): StrokePoi
       }
     }
     last = points;
-    if (points.length <= 1400) return points;
+    if (points.length <= limit) return points;
   }
   return last;
 }
@@ -547,10 +547,11 @@ export function buildTextPreset(
   layout: TextLayout,
   color: ColorId,
   kind: StarKind,
+  dotLimit = 1400,
 ): Stroke[] {
   const content = text.trim();
   if (!content) return [];
-  const points = sampleDots(content, font, layout);
+  const points = sampleDots(content, font, layout, dotLimit);
   if (!points.length) return [];
   return [dotStroke(points, color, kind)];
 }

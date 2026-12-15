@@ -1,9 +1,11 @@
+import { BurstLights } from './lighting';
 import {
   createProgram,
   createTextureFromImage,
   lookAt,
   multiply,
   perspective,
+  projectPoint,
   RenderTarget,
 } from './glutil';
 import {
@@ -23,18 +25,15 @@ import { DEFAULT_BACKDROP, type BackdropSpec } from '../backdrops';
 import type { ShowSimulation } from '../firework/simulation';
 
 const MAX_STARS = 5200;
-const MAX_SMOKE = 96;
-const STAR_FLOATS = 12;
+const MAX_SMOKE = 1024;
+const STAR_FLOATS = 13;
 const SMOKE_FLOATS = 10;
 const BLOOM_LEVELS = 5;
 
 // The camera sits low over the water while fireworks burst well above it, so
 // direct burst light and its mirror image both stay inside the portrait frame.
-const CAMERA_EYE_DROP = -2.2;
 const EYE_ABOVE_WATER = 0.3;
 const BASE_EXPOSURE = 1.28;
-const CITY_BAND_HEIGHT = 0.29;
-const LANDSCAPE_CITY_HEIGHT = 0.44;
 
 function loadImage(url: string): Promise<HTMLImageElement | null> {
   return new Promise((resolve) => {
@@ -130,7 +129,6 @@ interface CameraState {
 interface CityLayout {
   height: number;
   width: number;
-  tiled: number;
   wide: number;
 }
 
@@ -164,6 +162,7 @@ export class ShowRenderer {
   private readonly cityTextures = new Map<string, WebGLTexture>();
   private backdrop: BackdropSpec = DEFAULT_BACKDROP;
   private backdropToken = 0;
+  private readonly burstLights = new BurstLights();
   private exposureScale = 1.0;
   private smokeTex: WebGLTexture | null = null;
 
@@ -176,9 +175,8 @@ export class ShowRenderer {
     this.canvas = canvas;
     this.gl = gl;
 
-    const halfLinear = Boolean(gl.getExtension('OES_texture_half_float_linear'));
     const colorFloat = Boolean(gl.getExtension('EXT_color_buffer_float'));
-    this.hdr = colorFloat && halfLinear;
+    this.hdr = colorFloat;
 
     this.progStar = createProgram(gl, starVert, starFrag);
     this.progStarGlow = createProgram(gl, starGlowVert, starGlowFrag);
@@ -232,7 +230,7 @@ export class ShowRenderer {
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, indices);
     gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indexData, gl.STATIC_DRAW);
 
-    // Star instancing: prev(3), pos(3), color(3), size(1), intensity(1), age(1)
+    // Star instancing: prev(3), pos(3), color(3), size(1), intensity(1), age(1), seed(1)
     gl.bindVertexArray(vaoStar);
     gl.bindBuffer(gl.ARRAY_BUFFER, starCorners);
     gl.enableVertexAttribArray(0);
@@ -259,6 +257,9 @@ export class ShowRenderer {
     gl.enableVertexAttribArray(6);
     gl.vertexAttribPointer(6, 1, gl.FLOAT, false, strideStar, 44);
     gl.vertexAttribDivisor(6, 1);
+    gl.enableVertexAttribArray(7);
+    gl.vertexAttribPointer(7, 1, gl.FLOAT, false, strideStar, 48);
+    gl.vertexAttribDivisor(7, 1);
     gl.bindVertexArray(null);
 
     // Smoke instancing: pos(3), size(1), rotation(1), opacity(1), layer(1), color(3)
@@ -316,16 +317,15 @@ export class ShowRenderer {
   private async loadAssets(): Promise<void> {
     const gl = this.gl;
     this.fallbackCityTex = createTextureFromImage(gl, makeFallbackPlate(), true);
-    const [portraitTex, wideTex, smoke0, smoke1, smoke2, smoke3] = await Promise.all([
+    const [portraitTex, smoke0, smoke1, smoke2, smoke3] = await Promise.all([
       this.loadPlateTexture(DEFAULT_BACKDROP.plate),
-      this.loadPlateTexture(DEFAULT_BACKDROP.plateWide),
       loadImage('/assets/smoke_0.png'),
       loadImage('/assets/smoke_1.png'),
       loadImage('/assets/smoke_2.png'),
       loadImage('/assets/smoke_3.png'),
     ]);
     this.cityTexPortrait = portraitTex ?? this.fallbackCityTex;
-    this.cityTexWide = wideTex ?? this.fallbackCityTex;
+    this.cityTexWide = this.cityTexPortrait;
 
     const smokeImages: TexImageSource[] = [
       smoke0 ?? makeFallbackSmoke(0),
@@ -380,6 +380,9 @@ export class ShowRenderer {
     const cached = this.cityTextures.get(path);
     if (cached) return cached;
     const image = await loadImage(path);
+    // Idle loading and the first queued show can request the same atlas.
+    const existing = this.cityTextures.get(path);
+    if (existing) return existing;
     if (!image) return this.fallbackCityTex;
     const texture = createTextureFromImage(this.gl, image, true);
     this.cityTextures.set(path, texture);
@@ -391,13 +394,13 @@ export class ShowRenderer {
     if (spec.id === this.backdrop.id) return true;
     const [portrait, wide] = await Promise.all([
       this.loadPlateTexture(spec.plate),
-      this.loadPlateTexture(spec.plateWide),
+      spec.plate === spec.plateWide ? null : this.loadPlateTexture(spec.plateWide),
     ]);
     if (token !== this.backdropToken) return false;
-    if (!portrait || !wide) return false;
+    if (!portrait) return false;
     this.backdrop = spec;
     this.cityTexPortrait = portrait;
-    this.cityTexWide = wide;
+    this.cityTexWide = wide ?? portrait;
     return true;
   }
 
@@ -441,14 +444,10 @@ export class ShowRenderer {
   }
 
   private cityLayout(aspect: number): CityLayout {
-    if (aspect <= 0.9) {
-      const height = CITY_BAND_HEIGHT;
-      const width = Math.max(height * this.backdrop.plateAspect, aspect);
-      return { height, width, tiled: 0, wide: 0 };
-    }
-    const height = LANDSCAPE_CITY_HEIGHT;
-    const width = height * this.backdrop.plateWideAspect;
-    return { height, width, tiled: width < aspect ? 1 : 0, wide: 1 };
+    const wide = aspect > 0.9 ? 1 : 0;
+    const height = this.backdrop.skyline[wide];
+    const ratio = wide ? this.backdrop.plateWideAspect : this.backdrop.plateAspect;
+    return { height, width: Math.max(height * ratio, aspect), wide };
   }
 
   private cameraState(sim: ShowSimulation): { camera: CameraState; aspect: number } {
@@ -456,10 +455,10 @@ export class ShowRenderer {
     const width = Math.max(1, rect.width);
     const height = Math.max(1, rect.height);
     const aspect = width / height;
-    const horizon = this.backdrop.horizon;
+    const horizon = this.backdrop.id === 'harbor' && aspect > 0.9 ? 0.21 : this.backdrop.horizon;
     const tanHalf = Math.tan((CAMERA_FOV * Math.PI) / 360);
     const tanPitch = (0.5 - horizon) * 2 * tanHalf;
-    const baseEyeY = sim.cameraY + CAMERA_EYE_DROP;
+    const baseEyeY = this.backdrop.launchY - 0.05;
     const eye: [number, number, number] = [sim.shakeX, baseEyeY + sim.shakeY, sim.cameraZ];
     const target: [number, number, number] = [
       sim.shakeX * 0.35,
@@ -515,6 +514,12 @@ export class ShowRenderer {
     const viewProj = multiply(projection, view);
     const focal = sceneRT.height / (2 * Math.tan((CAMERA_FOV * Math.PI) / 360));
 
+    this.burstLights.update(sim, viewProj.m);
+    if (!sim.spec) {
+      this.renderComposite(sim, camera, aspect);
+      return;
+    }
+
     gl.bindFramebuffer(gl.FRAMEBUFFER, sceneRT.framebuffer);
     gl.viewport(0, 0, sceneRT.width, sceneRT.height);
     gl.clearColor(0, 0, 0, 1);
@@ -568,7 +573,7 @@ export class ShowRenderer {
   private renderSmoke(viewProj: Float32Array, width: number, height: number, focal: number): void {
     if (!this.smokeTex) return;
     const gl = this.gl;
-    const count = this.buildSmokeData();
+    const count = this.buildSmokeData(viewProj);
     if (!count) return;
     gl.bindBuffer(gl.ARRAY_BUFFER, this.smokeBuffer);
     gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.smokeData.subarray(0, count * SMOKE_FLOATS));
@@ -600,6 +605,7 @@ export class ShowRenderer {
       intensity: number,
       trail: number,
       age: number,
+      seed: number,
     ): void => {
       if (count >= MAX_STARS || intensity <= 0.02) return;
       const base = count * STAR_FLOATS;
@@ -612,9 +618,10 @@ export class ShowRenderer {
       data[base + 6] = rgb[0];
       data[base + 7] = rgb[1];
       data[base + 8] = rgb[2];
-      data[base + 9] = size;
-      data[base + 10] = intensity;
+      data[base + 9] = size * 0.82;
+      data[base + 10] = intensity * 1.5;
       data[base + 11] = age;
+      data[base + 12] = seed;
       count += 1;
     };
 
@@ -631,10 +638,16 @@ export class ShowRenderer {
         sim.shell.intensity,
         sim.shell.trail,
         0,
+        sim.shell.seed,
       );
     }
+    const live = sim.spec?.burstY !== undefined;
     for (const star of sim.stars) {
       if (!star.active) continue;
+      // Boost individual text points without overexposing the city or the flash.
+      let gain = 1;
+      if (!star.hold) gain = live ? 0.65 : 0.24;
+      else if (live && star.life > 0.5) gain = 2.35;
       push(
         star.x,
         star.y,
@@ -644,9 +657,10 @@ export class ShowRenderer {
         star.vz,
         star.rgb,
         star.size,
-        star.intensity,
+        star.intensity * gain,
         star.trail,
         star.age / Math.max(0.001, star.life),
+        star.seed,
       );
     }
     for (const spark of sim.sparks) {
@@ -663,48 +677,20 @@ export class ShowRenderer {
         spark.intensity,
         spark.trail,
         spark.age / Math.max(0.001, spark.life),
+        spark.life % 1,
       );
     }
     return count;
   }
 
-  private computeTownLight(sim: ShowSimulation): [number, number, number] {
-    let r = 0;
-    let g = 0;
-    let b = 0;
-    let sum = 0;
-    const add = (intensity: number, rgb: [number, number, number], weight: number): void => {
-      if (intensity <= 0.02) return;
-      const w = intensity * weight;
-      r += rgb[0] * w;
-      g += rgb[1] * w;
-      b += rgb[2] * w;
-      sum += w;
-    };
-    if (sim.shell) add(sim.shell.intensity, sim.shell.rgb, 10);
-    for (const star of sim.stars) {
-      if (star.active) add(star.intensity, star.rgb, 1);
-    }
-    for (const spark of sim.sparks) {
-      if (spark.active) add(spark.intensity, spark.rgb, 0.45);
-    }
-    if (sum <= 0.0001) return [0, 0, 0];
-    const white = 0.34;
-    const energy = Math.min(sum / 1100, 1.4) * 0.22;
-    return [
-      (r / sum) * (1 - white) * energy * 1.0 + white * energy * 1.0,
-      (g / sum) * (1 - white) * energy * 0.9 + white * energy * 0.88,
-      (b / sum) * (1 - white) * energy * 0.76 + white * energy * 0.72,
-    ];
-  }
-
-  private buildSmokeData(): number {
+  private buildSmokeData(viewProj: Float32Array): number {
     const sim = this.currentSim;
     if (!sim) return 0;
+    const { positions, colors } = this.burstLights;
+    const aspect = this.canvas.width / this.canvas.height;
     const data = this.smokeData;
     let count = 0;
     const cool: [number, number, number] = [0.085, 0.1, 0.125];
-    const warm: [number, number, number] = [0.5, 0.33, 0.2];
     for (const puff of sim.smoke) {
       if (!puff.active || puff.opacity <= 0.001 || count >= MAX_SMOKE) continue;
       const base = count * SMOKE_FLOATS;
@@ -716,9 +702,14 @@ export class ShowRenderer {
       data[base + 4] = puff.rotation;
       data[base + 5] = puff.opacity;
       data[base + 6] = puff.variant;
-      data[base + 7] = cool[0] * (1 - w) + warm[0] * w;
-      data[base + 8] = cool[1] * (1 - w) + warm[1] * w;
-      data[base + 9] = cool[2] * (1 - w) + warm[2] * w;
+      const center = projectPoint(viewProj, puff.x, puff.y, puff.z);
+      for (let c = 0; c < 3; c++) data[base + 7 + c] = cool[c] * 0.16;
+      for (let i = 0; i < 6; i++) {
+        const dx = (0.5 + center.x / (2 * center.w) - positions[2 * i]) * aspect;
+        const dy = 0.5 + center.y / (2 * center.w) - positions[2 * i + 1];
+        const scatter = (0.11 + w * 0.14) / (1 + 72 * (dx * dx + dy * dy));
+        for (let c = 0; c < 3; c++) data[base + 7 + c] += colors[i * 3 + c] * scatter;
+      }
       count += 1;
     }
     return count;
@@ -801,7 +792,15 @@ export class ShowRenderer {
     gl.uniform1i(gl.getUniformLocation(program, 'uBloom'), 2);
 
     set2f('uResolution', this.canvas.width, this.canvas.height);
-    set1f('uTime', sim.time);
+    const spec = this.backdrop;
+    gl.uniform1i(gl.getUniformLocation(program, 'uBeach'), Number(spec.id === 'harbor'));
+    gl.uniform1i(gl.getUniformLocation(program, 'uIdle'), Number(!sim.spec));
+    gl.uniform2fv(gl.getUniformLocation(program, 'uLightPos[0]'), this.burstLights.positions);
+    gl.uniform3fv(gl.getUniformLocation(program, 'uLightRGB[0]'), this.burstLights.colors);
+    set1f('uTime', performance.now() / 1000);
+    set1f('uLamps', spec.lamps);
+    set1f('uRoughness', spec.roughness);
+    set1f('uCurrent', spec.current);
     set1f('uExposure', BASE_EXPOSURE * this.exposureScale);
 
     set3f('uCamRight', camera.right[0], camera.right[1], camera.right[2]);
@@ -815,11 +814,6 @@ export class ShowRenderer {
 
     set1f('uCityHeight', layout.height);
     set1f('uCityWidth', layout.width);
-    set1f('uCityTiled', layout.tiled);
-
-    const light = this.computeTownLight(sim);
-    set3f('uTownLight', light[0], light[1], light[2]);
-    const spec = this.backdrop;
     set3f('uSkyTop', spec.skyTop[0], spec.skyTop[1], spec.skyTop[2]);
     set3f('uSkyHorizon', spec.skyHorizon[0], spec.skyHorizon[1], spec.skyHorizon[2]);
     set3f('uHorizonGlow', spec.horizonGlow[0], spec.horizonGlow[1], spec.horizonGlow[2]);
