@@ -17,6 +17,7 @@ layout(location = 3) in vec3 aColor;
 layout(location = 4) in float aSize;
 layout(location = 5) in float aIntensity;
 layout(location = 6) in float aAge;
+layout(location = 7) in float aSeed;
 
 uniform mat4 uViewProj;
 uniform vec2 uResolution;
@@ -28,13 +29,6 @@ out float vIntensity;
 out float vSeed;
 out float vAge;
 out float vHead;
-
-float hash11(float p) {
-  p = fract(p * 0.1031);
-  p *= p + 33.33;
-  p *= p + p;
-  return fract(p);
-}
 
 void main() {
   vec4 c0 = uViewProj * vec4(aPrev, 1.0);
@@ -50,11 +44,11 @@ void main() {
   vec2 normal = vec2(-dir.y, dir.x);
 
   float depth = max(c1.w, 0.1);
-  float widthPx = clamp(aSize * uFocal / depth, 0.9, 6.0);
-  float seed = hash11(float(gl_InstanceID) + 1.0);
+  float widthPx = clamp(aSize * uFocal / depth, 1.32, 6.0);
+  float seed = aSeed;
   // Burning stars keep a compact body; long motion becomes a short ember tail.
-  float streakPx = min(lenPx, widthPx * (1.6 + seed * 1.6));
-  float capPx = widthPx * 0.3;
+  float streakPx = clamp(lenPx, widthPx * 0.52, widthPx * (3.2 + seed * 3.5));
+  float capPx = widthPx * 0.52;
   float t = aCorner.y * 0.5 + 0.5;
   float headT = streakPx / max(0.001, streakPx + capPx);
 
@@ -89,19 +83,21 @@ void main() {
   float across = vUv.x;
   float along = vUv.y;
   float dAlong = along - vHead;
-  float radial = length(vec2(across * 0.95, dAlong * 1.8));
+  float radial = length(vec2(across * 0.95, dAlong / max(0.1, 1.0 - vHead)));
   float core = exp(-radial * radial * 7.5);
   float tailT = clamp((vHead - along) / max(vHead, 0.001), 0.0, 1.0);
-  float tail = exp(-across * across * 9.0) * pow(1.0 - tailT, 2.4) * 0.45;
+  float tail = smoothstep(0.36, 0.75, vHead) * exp(-across * across * 10.0)
+    * pow(1.0 - tailT, 1.65) * (0.42 + 0.42 * vSeed);
   float edge = 1.0 - smoothstep(0.66, 1.0, abs(across));
-  float flicker = 0.58 + 0.42 * sin(uTime * (14.0 + vSeed * 29.0) + vSeed * 61.0);
+  float flicker = 0.76 + 0.24 * sin(uTime * (10.0 + vSeed * 18.0) + vSeed * 61.0);
   float sputter = pow(max(0.0, sin(uTime * (7.0 + vSeed * 11.0) + vSeed * 31.0)), 30.0);
   float burn = 0.67 + 0.33 * sin(uTime * (0.8 + vSeed * 2.2) + vSeed * 53.0);
   float energy = (core * 1.05 + tail) * edge * flicker * burn;
   energy += sputter * core * 0.5;
   float heat = exp(-vAge * 45.0);
   vec3 hot = vec3(1.0, 0.96, 0.88);
-  vec3 color = mix(vColor, hot, clamp(heat * 0.85 + core * 0.3 + sputter * 0.45, 0.0, 0.92))
+  vec3 ember = mix(vColor, vec3(1.0, 0.32, 0.065), 0.52 * smoothstep(0.66, 1.0, vAge));
+  vec3 color = mix(ember, hot, clamp(heat * 0.85 + core * 0.3 + sputter * 0.45, 0.0, 0.92))
     * vIntensity * energy;
   outColor = vec4(color, 1.0);
 }
@@ -116,6 +112,7 @@ layout(location = 3) in vec3 aColor;
 layout(location = 4) in float aSize;
 layout(location = 5) in float aIntensity;
 layout(location = 6) in float aAge;
+layout(location = 7) in float aSeed;
 
 uniform mat4 uViewProj;
 uniform vec2 uResolution;
@@ -127,13 +124,6 @@ out vec3 vColor;
 out float vIntensity;
 out float vSeed;
 out float vAge;
-
-float hash11(float p) {
-  p = fract(p * 0.1031);
-  p *= p + 33.33;
-  p *= p + p;
-  return fract(p);
-}
 
 void main() {
   vec4 c0 = uViewProj * vec4(aPrev, 1.0);
@@ -149,8 +139,8 @@ void main() {
 
   vec2 center = c1.xy / max(c1.w, 0.001) * 0.5 + 0.5;
   float depth = max(c1.w, 0.1);
-  float widthPx = clamp(aSize * uFocal / depth, 0.9, 6.0);
-  float seed = hash11(float(gl_InstanceID) + 1.0);
+  float widthPx = clamp(aSize * uFocal / depth, 1.32, 6.0);
+  float seed = aSeed;
   float stretch = smoothstep(0.5, 5.0, lenPx);
   float haloPx = widthPx * (1.5 + seed * 1.0) + 1.5;
   haloPx *= 0.9 + 0.1 * sin(uTime * (9.0 + seed * 13.0) + seed * 41.0);
@@ -183,7 +173,7 @@ void main() {
   float edge = 1.0 - smoothstep(0.52, 1.0, r2);
   float core = exp(-r2 * 4.2) * 0.34;
   float halo = exp(-r2 * 1.5) * 0.13;
-  float flicker = 0.58 + 0.42 * sin(uTime * (14.0 + vSeed * 29.0) + vSeed * 61.0);
+  float flicker = 0.76 + 0.24 * sin(uTime * (10.0 + vSeed * 18.0) + vSeed * 61.0);
   float energy = (core + halo) * edge * flicker;
   vec3 color = vColor * vIntensity * energy * 0.065;
   outColor = vec4(color, 1.0);
@@ -244,7 +234,7 @@ out vec4 outColor;
 
 void main() {
   vec4 texel = texture(uSmoke, vec3(vUv, vLayer));
-  float alpha = texel.a * vOpacity;
+  float alpha = texel.a * vOpacity * (1.0 - smoothstep(0.31, 0.5, length(vUv - 0.5)));
   outColor = vec4(vColor * alpha, 0.0);
 }
 `;
@@ -308,8 +298,13 @@ uniform float uHorizon;
 
 uniform float uCityHeight;
 uniform float uCityWidth;
-uniform float uCityTiled;
-uniform vec3 uTownLight;
+uniform float uLamps;
+uniform float uRoughness;
+uniform float uCurrent;
+uniform bool uBeach;
+uniform bool uIdle;
+uniform vec2 uLightPos[6];
+uniform vec3 uLightRGB[6];
 uniform vec3 uSkyTop;
 uniform vec3 uSkyHorizon;
 uniform vec3 uHorizonGlow;
@@ -317,7 +312,6 @@ uniform vec3 uHorizonGlow;
 in vec2 vUv;
 out vec4 outColor;
 
-const int WATER_SAMPLES = 10;
 
 float hash12(vec2 p) {
   vec3 p3 = fract(vec3(p.xyx) * 0.1031);
@@ -354,75 +348,110 @@ vec2 projectDir(vec3 d) {
 vec2 cityUv(vec2 q) {
   float xUnits = (q.x - 0.5) * uAspect;
   float px = xUnits / max(uCityWidth, 0.0001) + 0.5;
-  float u;
-  if (uCityTiled > 0.5) {
-    u = 1.0 - abs(mod(px + 0.5, 2.0) - 1.0);
-  } else {
-    u = clamp(px, 0.0, 1.0);
-  }
+  float u = clamp(px, 0.0, 1.0);
   float v = (q.y - uHorizon) / max(uCityHeight, 0.0001);
   return vec2(u, v);
 }
 
-vec4 citySample(vec2 q, bool soft) {
-  vec2 cq = cityUv(q);
-  if (cq.y <= 0.0 || cq.y >= 1.0) return vec4(0.0);
-  if (uCityTiled < 0.5 && (q.x < -0.01 || q.x > 1.01)) return vec4(0.0);
-  float lod = soft ? 2.2 : 0.0;
-  vec4 respTex = textureLod(uCity, vec2(cq.x, 0.5 + cq.y * 0.5), lod);
-  vec4 lampTex = textureLod(uCity, vec2(cq.x, cq.y * 0.5), lod);
-  float alpha = respTex.a * smoothstep(0.0, 0.004, cq.y) * (1.0 - smoothstep(0.985, 1.0, cq.y));
-  if (alpha <= 0.002) return vec4(0.0);
-
-  vec3 resp = pow(max(respTex.rgb, 0.0), vec3(2.2));
-  vec3 lamps = pow(max(lampTex.rgb, 0.0), vec3(2.2));
-  float twinkle = 0.88 + 0.12 * sin(uTime * 1.25 + cq.x * 53.0) * sin(uTime * 0.43 + cq.x * 19.0 + 1.6);
-  vec3 ambient = vec3(0.04, 0.05, 0.075);
-  vec3 lit = resp * (ambient + uTownLight);
-  vec3 emit = lamps * vec3(1.05, 1.0, 0.93) * twinkle;
-  vec3 col = lit + emit;
-  float haze = exp(-cq.y * 3.2);
-  col += uHorizonGlow * haze * 0.055;
-  return vec4(col, alpha);
+// Windows emit light; walls, roofs and the layer of air in front of them
+// reflect the burst. Keep these separate so warm lamps survive a blue flash.
+vec3 bankLight(vec2 q) {
+  vec3 light = vec3(0.0);
+  if (!uIdle) {
+    for (int i = 0; i < 6; ++i) {
+      vec2 offset = (q - uLightPos[i]) * vec2(uAspect, 0.43);
+      light += uLightRGB[i] / (1.0 + 22.0 * dot(offset, offset));
+    }
+  }
+  return light;
 }
 
-vec3 skyColor(vec2 q, vec3 dir, bool soft) {
+vec4 citySample(vec2 q, vec3 sky) {
+  vec2 cq = cityUv(q);
+  if (cq.y <= 0.0 || cq.y >= 1.0) return vec4(0.0);
+  vec2 texel = vec2(1.0 / uCityWidth, 0.5 / uCityHeight) / uResolution.y;
+  vec2 footprint = texel * vec2(textureSize(uCity, 0));
+  float lod = max(0.0, log2(max(footprint.x, footprint.y)) - 0.48);
+  vec2 windowUv = vec2(cq.x, cq.y * 0.5);
+  vec2 wallUv = windowUv + vec2(0.0, 0.5);
+  vec4 wall = textureLod(uCity, wallUv, lod);
+  vec3 windows = textureLod(uCity, windowUv, lod).rgb;
+  vec3 mist = textureLod(uCity, windowUv, min(lod + 3.0, 4.0)).rgb;
+  float twinkle = 0.97 + 0.03 * sin(uTime * 1.25 + cq.x * 153.0) * sin(uTime * 0.43 + cq.y * 41.0);
+  vec3 emit = (windows * windows * twinkle + mist * mist * 0.19) * uLamps;
+  vec3 burst = bankLight(q);
+  float material = dot(wall.rgb, vec3(0.26, 0.58, 0.16));
+  // Existing city plates have black padding INSIDE the opaque silhouette.
+  // Estimate its width from local coverage. Protect aerials and lit windows.
+  // Use the nearest outside edge instead of blurring across narrow towers.
+  vec2 rim = vec2(0.008 / uCityWidth, 0.004 / uCityHeight);
+  float coverage = min(textureLod(uCity, wallUv + vec2(rim.x, 0), 3.6).a,
+                       textureLod(uCity, wallUv - vec2(rim.x, 0), 3.6).a);
+  coverage = min(coverage, textureLod(uCity, wallUv + vec2(0, rim.y), 3.6).a);
+  float edge = (1.0 - smoothstep(0.02, 0.97, coverage)) * smoothstep(0.08, 0.26, cq.y);
+  float detail = smoothstep(0.055, 0.34, length(windows));
+  float alpha = wall.a * (1.0 - smoothstep(0.985, 1.0, cq.y));
+  if (!uBeach) alpha *= 1.0 - edge * (1.0 - detail) * 0.95;
+
+  vec3 ambient = uBeach ? vec3(0.00075, 0.0011, 0.002) : uSkyHorizon * 1.35;
+  vec3 response = pow(wall.rgb, vec3(2.2));
+  // Keep the local contrast of the architecture without baking the orange
+  // colour of street lighting into the reflected light.
+  vec3 albedo = mix(response, vec3(material * material), 0.84);
+  float relief = 0.52 + 0.48 * detail + 0.48 * cq.y;
+  float haze = uBeach ? 0.025 : 0.085 + 0.17 * cq.y + 0.23 * edge;
+  vec3 facade = response * ambient + albedo * burst * relief * (uBeach ? 0.36 : 0.48);
+  vec3 air = sky + burst * (uBeach ? 0.02 : 0.055);
+  if (!uBeach) facade *= 0.58 + 0.42 * smoothstep(0.12, 0.34, length(windows));
+  return vec4(mix(facade, air, haze) + emit, alpha);
+}
+
+vec3 skyColor(vec2 q, vec3 dir) {
   float elev = max(dir.y, 0.0);
   vec3 sky = mix(uSkyHorizon, uSkyTop, smoothstep(0.0, 0.55, elev));
-  float glowGain = soft ? 0.42 : 1.0;
-  sky += uHorizonGlow * (exp(-elev * 13.0) * 0.42 + exp(-elev * 3.2) * 0.13) * glowGain;
+  sky += uHorizonGlow * (exp(-elev * 13.0) * 0.42 + exp(-elev * 3.2) * 0.13);
 
-  if (!soft) {
-    float cloud = valueNoise(vec2(q.x * uAspect * 2.7 + uTime * 0.004, q.y * 5.2));
-    cloud += 0.5 * valueNoise(vec2(q.x * uAspect * 6.1 - uTime * 0.003, q.y * 11.0 + 3.7));
-    float cloudMask = smoothstep(0.52, 0.98, cloud * 0.7) * smoothstep(0.015, 0.16, elev);
-    sky += uHorizonGlow * cloudMask * 0.028;
-  }
+  // Thin, wind-sheared clouds. Sample in view space so the same wisps
+  // catch the light during the flash and remain faintly visible afterwards.
+  vec2 p = vec2((q.x - 0.5) * uAspect, elev);
+  p *= vec2(4.5, 10.0);
+  p.x -= uTime * 0.012;
+  p.y += 0.62 * valueNoise(p * 0.65) + p.x * 0.17;
+  float cloud = valueNoise(p);
+  cloud += 0.52 * valueNoise(p * 2.08 + 11.0);
+  cloud += 0.26 * valueNoise(p * 4.2 + 5.3);
+  cloud += 0.12 * valueNoise(p * 8.55 + uTime * 0.003);
+  float cloudMask = smoothstep(0.77, 1.39, cloud) * smoothstep(0.01, 0.15, elev);
+  sky += (uHorizonGlow * 0.082 + vec3(0.00088, 0.0011, 0.0014)) * cloudMask;
+  sky *= 1.0 - 0.13 * smoothstep(0.07, 0.43, elev);
 
   // Sparse twinkling stars, fading into haze near the horizon.
-  vec2 starGrid = q * vec2(370.0, 690.0);
+  vec2 starGrid = q * vec2(uAspect, 1.0) * 315.0;
   vec2 starCell = floor(starGrid);
   vec2 starLocal = fract(starGrid) - 0.5;
   float starHash = hash12(starCell);
-  float starMask = step(0.992, starHash)
-    * smoothstep(0.17, 0.0, length(starLocal))
+  float starMask = step(0.9985, starHash)
+    * (1.0 - smoothstep(0.0, 0.24, length(starLocal)))
     * smoothstep(0.03, 0.2, elev)
     * smoothstep(0.015, 0.12, elev);
   float starTwinkle = 0.4 + 0.6 * sin(uTime * (0.8 + fract(starHash * 7.3) * 2.1) + starHash * 71.0);
   vec3 starTint = mix(vec3(0.72, 0.84, 1.0), vec3(1.0, 0.92, 0.8), fract(starHash * 13.7));
-  sky += starTint * starMask * max(0.0, starTwinkle) * (soft ? 0.1 : 0.42);
+  sky += starTint * starMask * max(0.0, starTwinkle) * 0.016;
 
-  vec4 city = citySample(q, soft);
+  vec4 city = citySample(q, sky);
   vec3 col = mix(sky, city.rgb, city.a);
 
-  if (q.x >= 0.0 && q.x <= 1.0 && q.y >= 0.0 && q.y <= 1.0) {
-    vec3 scene = texture(uScene, q).rgb;
-    vec3 bloom = texture(uBloom, q).rgb;
-    if (soft) {
-      col += scene * 0.42 + bloom * 0.78;
-    } else {
-      col += scene + bloom * 0.5;
+  if (!uIdle) {
+    for (int i = 0; i < 6; ++i) {
+      vec2 diff = (q - uLightPos[i]) * vec2(uAspect, 1.0);
+      float r2 = dot(diff, diff);
+      col += uLightRGB[i] * ((0.002 + 0.018 * cloudMask) * exp(-r2 * 16.0) + 0.005 * exp(-r2 * 165.0));
+      if (i == 5) col += uLightRGB[i] * 0.32 * exp(-r2 * 1300.0);
     }
+  }
+  if (!uIdle) {
+    // The distant bank occludes falling embers. Only scattered light crosses it.
+    col += texture(uScene, q).rgb * (1.0 - city.a) + texture(uBloom, q).rgb * 0.18;
   }
   return col;
 }
@@ -446,47 +475,90 @@ vec3 waveNormal(vec2 p, float t, float dist) {
   return normalize(vec3(-g.x, 1.0, -g.y));
 }
 
-vec3 shadeWater(vec2 uv, vec3 viewDir, vec2 footprint) {
-  vec3 sum = vec3(0.0);
-  float total = 0.0;
-  for (int i = 0; i < WATER_SAMPLES; i += 1) {
-    float fi = float(i);
-    float h1 = hash12(gl_FragCoord.xy + vec2(fi * 19.19, fi * 7.73));
-    float h2 = hash12(gl_FragCoord.yx + vec2(fi * 5.31, fi * 23.17));
-    vec2 jitter = (vec2(h1, h2) - 0.5) * footprint * 2.1;
-    vec2 suv = uv + jitter;
-    vec3 rd = rayDir(suv);
-    if (rd.y >= -0.0008) continue;
-    float t = (uWaterY - uEye.y) / rd.y;
-    if (t <= 0.0 || t > 3000.0) continue;
-    vec3 p = uEye + rd * t;
-    vec3 n = waveNormal(p.xz, uTime, t);
-    vec3 r = reflect(rd, n);
-    if (r.y <= 0.0004) continue;
-    vec2 q = projectDir(r);
-    if (q.y < uHorizon - 0.003) continue;
-    if (!(q.y <= 1.02)) continue;
-    q.x = clamp(q.x, 0.0, 1.0);
-    q.y = min(q.y, 1.0);
-    float cosv = clamp(dot(-rd, n), 0.0, 1.0);
-    float fresnel = 0.02 + 0.98 * pow(1.0 - cosv, 5.0);
-    vec3 env = skyColor(q, r, true);
-    sum += env * fresnel;
-    total += 1.0;
-  }
+// Wave slopes distort the mirror image. Tiny highlights below the pixel scale
+// are integrated separately so high bursts still glint in shallow viewing angles.
+vec3 shadeWater(vec2 uv, vec3 ray) {
+  float depth = clamp((uHorizon - uv.y) / uHorizon, 0.0, 1.0);
+  float d = 0.31 + depth;
+  float x = (uv.x - 0.5) * uAspect;
+  vec2 p = vec2(x * 36.0 / d, 94.0 * log(d));
+  float time = uTime * uCurrent;
+  // Wind moves several neighbouring crests together.
+  float gust = valueNoise(vec2(x * 6.0 + time * 0.14, depth * 5.0 - time * 0.21));
+  p.y += gust * 3.3 + sin(p.x * 0.2 + time * 0.44);
+  float swell = valueNoise(p * vec2(0.25, 0.32) + vec2(time * 0.36, time * 0.67));
+  float ripple = valueNoise(p + vec2(-time * 0.64, time * 1.55) + swell * 2.7);
+  float chop = valueNoise(p * vec2(2.8, 2.3) + vec2(time * 1.4, time * 2.3) + ripple);
+  float resolved = smoothstep(0.0, 0.44, depth);
+  float slope = (ripple - 0.5) + (chop - 0.5) * 0.49 * resolved + (swell - 0.5) * 0.6;
+  // Filter subpixel wavelets at the far bank instead of letting them sparkle
+  // independently on every frame at stream resolution.
+  float glint = mix(0.23 + 0.23 * (swell - 0.5), smoothstep(0.16, 0.68, slope), 0.3 + 0.7 * resolved);
+  // Break long reflections into short ridges. Filter distant crests when
+  // their separation falls below two output pixels.
+  vec2 fine = p * vec2(3.6, 2.65) + vec2(time * 1.3, time * 2.65);
+  float crest = valueNoise(fine + vec2(swell, ripple * 1.25));
+  float detail = 1.0 - smoothstep(0.58, 1.5, 249.1 / (d * uHorizon * uResolution.y));
+  float facets = smoothstep(0.46, 0.86, crest + slope * 0.42);
+  float sparkle = mix(glint * glint, facets * (0.16 + glint * 1.55), detail);
+  glint = mix(glint, 0.55 * glint + 0.45 * facets, detail);
+  float dist = (uWaterY - uEye.y) / min(-0.001, ray.y);
+  vec3 normal = mix(vec3(0, 1, 0), waveNormal((uEye + ray * dist).xz, time, dist), resolved);
+  normal.x += (ripple - 0.5) * 0.074 * uRoughness * resolved;
+  normal.z += slope * 0.095 * uRoughness * (0.08 + resolved);
+  vec3 reflected = reflect(ray, normalize(normal));
+  vec2 q = projectDir(reflected);
+  float jitter = ((swell - 0.5) * 0.039 + (ripple - 0.5) * 0.056 + (chop - 0.5) * 0.016 * resolved) * uRoughness;
+  vec3 water = mix(uSkyHorizon, uSkyTop, depth) * (0.22 + ripple * 0.21);
 
-  vec3 color;
-  if (total > 0.0) {
-    color = sum / total;
-  } else {
-    vec3 r = reflect(viewDir, vec3(0.0, 1.0, 0.0));
-    color = skyColor(vec2(uv.x, uHorizon + 0.0005), r, true)
-      * (0.02 + 0.98 * pow(1.0 - clamp(-viewDir.y, 0.0, 1.0), 5.0));
+  // Use the projected skyline for tall towers. Small lamps leave longer
+  // interrupted columns as the view approaches grazing incidence.
+  float shoreX = uv.x + jitter * (0.12 + depth) / uAspect;
+  float coast = cityUv(vec2(shoreX, uHorizon)).x;
+  float row = uBeach ? 0.032 : 0.018 + 0.033 * abs(slope);
+  vec3 lamps = textureLod(uCity, vec2(coast, row), 2.65).rgb;
+  float projected = mix(depth * uHorizon, q.y - uHorizon, 0.32 + 0.68 * resolved);
+  float h = clamp(projected / uCityHeight, 0.012, 0.98);
+  vec2 mirror = vec2(mix(coast, cityUv(q).x, 0.42), h * 0.5);
+  vec3 reflectedCity = textureLod(uCity, mirror, 1.95 + depth * 1.1).rgb;
+  vec3 lit = reflectedCity * reflectedCity * (0.23 + glint);
+  // The window strip stays visible farther down the water than the facade.
+  vec3 column = textureLod(uCity, vec2(coast, 0.10 + 0.18 * ripple), 3.1).rgb;
+  lit += column * column * (0.15 + 0.63 * glint);
+  lit += lamps * lamps * (0.024 + glint * glint * (uBeach ? 2.5 : 0.72));
+  water += lit * uLamps * exp(-depth * 1.95);
+  if (!uIdle) {
+    vec4 wall = textureLod(uCity, mirror + vec2(0, 0.5), 2.5);
+    float reflectance = dot(wall.rgb, vec3(0.26, 0.58, 0.16));
+    water += bankLight(vec2(shoreX, uHorizon + h * uCityHeight))
+      * wall.a * reflectance * (0.018 + glint * 0.07) * exp(-depth * 2.7);
+    if (q.y > uHorizon && q.y < 1.0 && q.x > 0.0 && q.x < 1.0) {
+      water += (texture(uScene, q).rgb * 0.16 + texture(uBloom, q).rgb * 0.32)
+        * (0.12 + glint) * exp(-depth * 1.8);
+    }
+    for (int i = 0; i < 6; ++i) {
+      float height = max(uLightPos[i].y - uHorizon, 0.0);
+      float dx = (uv.x - uLightPos[i].x) * uAspect + jitter;
+      float width = 0.019 + height * 0.095 + depth * 0.062;
+      float band = exp(-dx * dx / (width * width));
+      band *= 0.48 + 1.08 * gust;
+      water += uLightRGB[i] * band * (0.005 + sparkle * 0.73)
+        * (0.5 + swell) * exp(-depth * 1.25);
+    }
   }
-  float attenuation = 0.3 + 0.7 * exp(viewDir.y / 0.062);
-  color *= attenuation;
-  color += vec3(0.0012, 0.002, 0.0035);
-  return color;
+  if (!uBeach) return water;
+  // A narrow, irregular line of wash on the near beach.
+  float edge = depth - 0.86 + 0.012 * sin(17.0*x + time) + 0.013 * swell + 0.009 * chop;
+  float backwash = sin(x * 33.0 + 2.3 * time + swell * 4.0) * 0.005;
+  edge += backwash + 0.015 * sin(time * 1.4 + x * 5.0);
+  vec3 foam = (vec3(0.003, 0.004, 0.007) + water * 0.9) * (0.2 + ripple);
+  vec3 wash = mix(water, water * 0.055, smoothstep(-0.025, 0.0, edge))
+    + foam * exp(-abs(edge) * 125.0);
+  // Stationary rocky edges in front of the moving swash.
+  float rocks = valueNoise(vec2(x * 57.0, 12.0)) * 0.055
+              + valueNoise(vec2(x * 193.0, 4.0)) * 0.018;
+  float shore = 1.05 - 0.2 * smoothstep(0.11, 0.36, abs(x + 0.035)) - rocks;
+  return wash * (1.0 - 0.96 * smoothstep(shore - 0.003, shore, depth));
 }
 
 void main() {
@@ -497,23 +569,23 @@ void main() {
   float aa = max(footprint.y * 1.5, 0.0004);
   vec3 color;
   if (uv.y > uHorizon + aa) {
-    color = skyColor(uv, dir, false);
+    color = skyColor(uv, dir);
   } else if (uv.y < uHorizon - aa) {
-    color = shadeWater(uv, dir, footprint);
+    color = shadeWater(uv, dir);
   } else {
     float k = smoothstep(uHorizon - aa, uHorizon + aa, uv.y);
-    vec3 sky = skyColor(uv, dir, false);
-    vec3 water = shadeWater(uv, dir, footprint);
+    vec3 sky = skyColor(uv, dir);
+    vec3 water = shadeWater(uv, dir);
     color = mix(water, sky, k);
   }
 
   color = 1.0 - exp(-max(color, vec3(0.0)) * uExposure);
   color = pow(max(color, vec3(0.0)), vec3(1.0 / 2.2));
 
-  float vignette = smoothstep(1.05, 0.28, length((uv - 0.5) * vec2(0.94, 1.0)));
+  float vignette = 1.0 - smoothstep(0.28, 1.05, length((uv - 0.5) * vec2(0.94, 1.0)));
   color *= 0.8 + 0.2 * vignette;
 
-  float grain = (hash12(uv * uResolution + fract(uTime) * 91.7) - 0.5) * 0.014;
+  float grain = (hash12(uv * uResolution + fract(uTime) * 91.7) - 0.5) * 0.005;
   color += grain;
   outColor = vec4(color, 1.0);
 }

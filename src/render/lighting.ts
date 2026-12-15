@@ -1,0 +1,48 @@
+import type { ShowSimulation } from '../firework/simulation';
+import { projectPoint } from './glutil';
+
+// Cluster the luminous points horizontally so separated bursts retain their own
+// colour and position. Divide by the initial population, not the surviving count.
+export class BurstLights {
+  readonly positions = new Float32Array(6 * 2);
+  readonly colors = new Float32Array(6 * 3);
+  private weights = new Float32Array(5);
+
+  update(sim: ShowSimulation, matrix: Float32Array): void {
+    const { positions, colors, weights } = this;
+    positions.fill(0);
+    colors.fill(0);
+    weights.fill(0);
+    const add = (x: number, y: number, z: number, rgb: number[], power: number) => {
+      if (power <= 0) return;
+      const p = projectPoint(matrix, x, y, z);
+      if (p.w <= 0) return;
+      const u = 0.5 + 0.5 * p.x / p.w;
+      const v = 0.5 + 0.5 * p.y / p.w;
+      // Extinguished points below the waterline must not light up the town.
+      const visibility = Math.min(1, Math.max(0, (y - sim.launchY) * 2));
+      power *= visibility;
+      const i = Math.min(4, Math.max(0, Math.floor(2.5 + x * 0.73)));
+      weights[i] += power;
+      positions[i * 2] += u * power;
+      positions[i * 2 + 1] += v * power;
+      for (let c = 0; c < 3; c++) colors[i * 3 + c] += rgb[c] * power;
+    };
+    const shell = sim.shell;
+    if (shell) add(shell.x, shell.y, shell.z, shell.rgb, shell.intensity * 0.007);
+    const scale = 0.75 / Math.max(90, sim.spec?.stars.length ?? 0);
+    for (const star of sim.stars) {
+      if (star.active) add(star.x, star.y, star.z, star.rgb, star.intensity * scale * (star.hold ? 1 : sim.spec?.burstY !== undefined ? 0.72 : 0.26));
+    }
+    for (let i = 0; i < 5; i++) {
+      if (!weights[i]) continue;
+      positions[2 * i] /= weights[i];
+      positions[2 * i + 1] /= weights[i];
+    }
+    const flash = projectPoint(matrix, sim.flashX, sim.flashY, 0);
+    positions[10] = 0.5 + 0.5 * flash.x / flash.w;
+    positions[11] = 0.5 + 0.5 * flash.y / flash.w;
+    const intensity = sim.flash * (sim.reducedMotion ? 0.15 : 0.68);
+    colors.set([intensity, intensity * 0.82, intensity * 0.62], 15);
+  }
+}

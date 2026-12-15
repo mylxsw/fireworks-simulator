@@ -66,10 +66,13 @@ export interface SatelliteSpec {
 }
 
 export interface FireworkSpec {
+  /** Shared centre of the rising shell, flash, smoke and expanding text. */
+  burstY?: number;
   stars: StarSpec[];
   satellites: SatelliteSpec[];
   seed: number;
   burstTime: number;
+  coastTime?: number;
   duration: number;
   sourceCount: number;
   /** Distinct ink colors in the source drawing. */

@@ -106,3 +106,15 @@ export function solveInitialVelocity(tx: number, ty: number): Vec2 {
 
   return { x: vx, y: vy };
 }
+
+// Linear drag gives the text a fast initial expansion and a smooth transition
+// to terminal descent, without ever snapping velocity to zero at TARGET_TIME.
+export const TEXT_DRAG = 2.55;
+export const TERMINAL_VY = -0.74;
+export function textVelocity(x: number, y: number): Vec2 {
+  const distancePerSpeed = -Math.expm1(-TEXT_DRAG * TARGET_TIME) / TEXT_DRAG;
+  return {
+    x: x / distancePerSpeed,
+    y: (y - TERMINAL_VY * TARGET_TIME) / distancePerSpeed + TERMINAL_VY,
+  };
+}
