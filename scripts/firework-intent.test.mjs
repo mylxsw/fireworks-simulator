@@ -290,6 +290,97 @@ async function startMockTypeSafe() {
   return { server, base: `http://127.0.0.1:${port}`, requests };
 }
 
+test('default firework commands accept Chinese and English separators in full and half widths', async (t) => {
+  const livePort = await freePort();
+  const pushSecret = 'default-command-secret';
+  const child = spawn(process.execPath, ['scripts/live-server.mjs'], {
+    cwd: ROOT,
+    env: {
+      ...process.env,
+      LIVE_PORT: String(livePort),
+      LIVE_HOST: '127.0.0.1',
+      LIVE_TOKEN: '',
+      LIVE_MAX_QUEUE: '30',
+      LIVE_BLOCKLIST: '',
+      LIVE_PUBLIC_URL: 'https://live.example.test',
+      LIVE_DANMAKU_MODE: 'dyhub',
+      TYPESAFE_API_URL: '',
+      TYPESAFE_API_KEY: '',
+      DOUYIN_APP_ID: '',
+      DOUYIN_APP_SECRET: '',
+      DOUYIN_PUSH_SECRET: '',
+      DYHUB_URL: '',
+      DYHUB_WEBHOOK_SECRET: pushSecret,
+      DYHUB_CALLBACK_URL: '',
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let output = '';
+  child.stdout.on('data', (chunk) => {
+    output += chunk.toString();
+  });
+  child.stderr.on('data', (chunk) => {
+    output += chunk.toString();
+  });
+  t.after(async () => {
+    if (child.exitCode === null && child.signalCode === null) {
+      const exited = once(child, 'exit');
+      child.kill('SIGTERM');
+      await exited;
+    }
+  });
+
+  const base = `http://127.0.0.1:${livePort}`;
+  let healthy = false;
+  for (let attempt = 0; attempt < 80; attempt += 1) {
+    try {
+      const response = await fetch(`${base}/api/live/health`);
+      if (response.ok) {
+        healthy = true;
+        break;
+      }
+    } catch {}
+    await delay(50);
+  }
+  assert.equal(healthy, true, `live server did not start:\n${output}`);
+
+  const cases = [
+    ['烟花 新年快乐', '新年快乐'],
+    ['烟花：平安喜乐', '平安喜乐'],
+    ['烟花，万事如意', '万事如意'],
+    ['烟花:心想事成', '心想事成'],
+    ['烟花,大吉大利', '大吉大利'],
+    ['烟花　步步高升', '步步高升'],
+    ['烟花 ： 岁岁平安', '岁岁平安'],
+  ];
+  for (const [index, [content]] of cases.entries()) {
+    const payload = event({
+      id: `default-${index + 1}`,
+      user: { id: `u-default-${index + 1}`, nickname: `观众${index + 1}` },
+      data: { content },
+    });
+    const rawBody = JSON.stringify(payload);
+    const response = await fetch(`${base}/api/live/dyhub/callback`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-dyhub-signature': signatureFor(rawBody, pushSecret),
+      },
+      body: rawBody,
+    });
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { ok: true, accepted: 1, duplicates: 0, ignored: 0, rejected: 0 });
+  }
+
+  const state = await (await fetch(`${base}/api/live/state`)).json();
+  assert.deepEqual(
+    state.queue.map((item) => [item.user, item.text]),
+    cases.map(([, text], index) => [`观众${index + 1}`, text]),
+  );
+  const status = await (await fetch(`${base}/api/live/danmaku/status`)).json();
+  assert.equal(status.intent.configured, false);
+});
+
 test('live server classifies arbitrary danmaku with Jev and keeps legacy commands as a shortcut', async (t) => {
   const typeSafe = await startMockTypeSafe();
   const livePort = await freePort();
