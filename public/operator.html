@@ -480,6 +480,9 @@
         accent-color: #ffb35c;
       }
 
+      #batchSettings .input { width: 88px; height: 32px; }
+      #waitInfo[data-late="true"] { color: #ffb35c; }
+
       .settings .row {
         display: flex;
         align-items: center;
@@ -717,6 +720,7 @@
             <span class="now-empty">暂无演出</span>
           </div>
           <div class="controls">
+            <button id="playBtn" type="button" disabled>立即开播</button>
             <button id="pauseBtn" type="button">暂停连播</button>
             <button id="skipBtn" type="button" disabled>跳过当前</button>
             <button class="danger" id="clearBtn" type="button">清空待播</button>
@@ -741,6 +745,20 @@
             <button id="refreshBtn" type="button">刷新状态</button>
           </div>
         </section>
+
+        <form id="batchSettings" class="card settings">
+          <h2>多人合放 <small id="saveStatus" role="status"></small></h2>
+          <label class="toggle">合并下一轮弹幕<input name="together" type="checkbox" /></label>
+          <label class="toggle">每轮人数上限<input class="input" type="number" name="size" min="1" max="6" step="1" required /></label>
+          <label class="toggle">最多待播批次<input class="input" type="number" name="batches" min="1" max="10" step="1" required /></label>
+          <label class="toggle">等待提醒（秒）<input class="input" type="number" name="target" min="1" max="120" step="1" required /></label>
+          <label class="toggle">轮次间隔（秒）<input class="input" type="number" name="gap" min="0" max="10" step="0.1" required /></label>
+          <label class="toggle">同一观众冷却（秒）<input class="input" type="number" name="cooldown" min="0" max="300" step="1" required /></label>
+          <label class="toggle">Jev 每次最多判断（条）<input class="input" type="number" name="jevSize" min="1" max="16" step="1" required /></label>
+          <label class="toggle">Jev 收集时间（毫秒）<input class="input" type="number" name="jevWindow" min="0" max="500" step="1" required /></label>
+          <p class="hint">设置对后续批次生效，重启服务后恢复默认。Jev 每次设为 1 条可切回逐条判断。</p>
+          <button type="submit" disabled>应用设置</button>
+        </form>
 
         <section class="card" id="douyinCard">
           <h2>直播弹幕接入 <small><span class="pill" id="douyinPill">检查中</span></small></h2>
@@ -813,6 +831,7 @@
 
         <section class="card queue-card">
           <h2>排队列表 <small id="queueCount">0 人</small></h2>
+          <p class="hint" id="waitInfo"></p>
           <ol class="queue-list" id="queueList"></ol>
           <p class="empty" id="queueEmpty">还没有人排队</p>
         </section>
@@ -1056,6 +1075,8 @@
             }
             const intentMetrics = intent.metrics || {};
             const details = [];
+            details.push('请求 ' + (intentMetrics.requests || 0) + ' 次', '复用 ' + (intentMetrics.reused || 0) + ' 条');
+            if (intentMetrics.overloaded) details.push('繁忙跳过 ' + intentMetrics.overloaded + ' 条');
             if (intentMetrics.checked) details.push(`已判断 ${intentMetrics.checked} 条`);
             if (intentMetrics.accepted) details.push(`命中 ${intentMetrics.accepted} 条`);
             if (intentMetrics.rejected) details.push(`跳过 ${intentMetrics.rejected} 条`);
@@ -1285,22 +1306,68 @@
           skipBtn.disabled = false;
           const user = document.createElement('p');
           user.className = 'now-user';
-          user.textContent = `@${now.user}`;
+          const members = now.members || [now];
+          user.textContent = members.map(m => "@" + m.user).join(" · ");
           const text = document.createElement('p');
           text.className = 'now-text';
-          text.textContent = now.text;
+          text.textContent = members.map(m => m.text).join(" / ");
           const meta = document.createElement('p');
           meta.className = 'now-meta';
           const time = now.startedAt ? new Date(now.startedAt).toLocaleTimeString() : '';
-          meta.textContent = `第 ${now.index} 发${time ? ` · ${time}` : ''}`;
+          meta.textContent = `第 ${now.index} 轮${time ? ` · ${time}` : ''}`;
           nowBox.append(user, text, meta);
         }
 
+        const settingsForm = $('batchSettings');
+        let dirty = false;
+        settingsForm.addEventListener('input', () => {
+          dirty = true;
+          $('saveStatus').textContent = '未应用';
+        });
+        settingsForm.addEventListener('submit', async event => {
+          event.preventDefault();
+          const settings = {};
+          for (const field of settingsForm.querySelectorAll('input')) {
+            settings[field.name] = field.type === 'checkbox' ? field.checked : field.valueAsNumber;
+          }
+          if (await control('settings', { settings })) {
+            dirty = false;
+            $('saveStatus').textContent = '已应用';
+          } else $('saveStatus').textContent = '应用失败';
+        });
+        $('playBtn').onclick = () => control('play');
+
+        function renderWait() {
+          const info = $('waitInfo');
+          if (!state.settings || !state.queue.length) {
+            info.textContent = '';
+            return;
+          }
+          const cycle = state.fullShowSeconds + state.settings.gap;
+          const remaining = state.nowPlaying ? Math.max(0, state.nowPlaying.timing.seconds + state.settings.gap - (Date.now() - state.nowPlaying.startedAt) / 1000) : 0;
+          const wait = Math.ceil(remaining + state.lastLaunchDelay + Math.floor((state.queue.length - 1) / state.batchSize) * cycle);
+          const late = wait > state.settings.target;
+          info.dataset.late = String(late);
+          info.textContent = '下一轮 ' + Math.min(state.batchSize, state.queue.length) + '/' + state.batchSize +
+            (state.queue.length >= state.capacity ? ' · 已满' : '') +
+            (state.paused ? ' · 暂停中' : ' · 最后一枚约 ' + wait + ' 秒后升空' + (late ? '，超过等待目标' : ''));
+        }
+        setInterval(renderWait, 1000);
+
         function renderQueue() {
+          renderWait();
+          $('playBtn').disabled = !!state.nowPlaying || !state.queue.length;
+          if (!dirty && state.settings) {
+            for (const field of settingsForm.querySelectorAll('input')) {
+              if (field.type === 'checkbox') field.checked = state.settings[field.name];
+              else field.value = state.settings[field.name];
+            }
+            settingsForm.querySelector('button').disabled = false;
+          }
           queueList.textContent = '';
           queueEmpty.hidden = state.queue.length > 0;
           queueCount.textContent = `${state.queue.length} 人`;
-          queueSummary.textContent = `排队 ${state.queue.length} 人 · 已放 ${state.playedCount} 发`;
+          queueSummary.textContent = `排队 ${state.queue.length} 人 · 已放 ${state.playedCount} 轮`;
           clearBtn.disabled = state.queue.length === 0;
 
           const fragment = document.createDocumentFragment();
@@ -1316,7 +1383,7 @@
             body.className = 'queue-body';
             const user = document.createElement('div');
             user.className = 'queue-user';
-            user.textContent = `@${item.user}`;
+            user.textContent = '第 ' + (Math.floor(index / state.batchSize) + 1) + ' 批 · @' + item.user;
             const text = document.createElement('div');
             text.className = 'queue-text';
             text.textContent = item.text;
@@ -1469,6 +1536,7 @@
               throw new Error(data.reason || `control ${response.status}`);
             }
             setTimeout(loadState, 120);
+            return true;
           } catch (error) {
             console.error(error);
             setFeedback(error.message || '操作失败', 'error');

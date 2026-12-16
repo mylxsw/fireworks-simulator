@@ -1,7 +1,7 @@
 import './live.css';
 import { BACKDROPS, DEFAULT_BACKDROP, type BackdropSpec } from '../backdrops';
 import { ShowAudio } from '../audio/audio';
-import { compileFirework } from '../firework/compiler';
+import { combineLiveShows, compileFirework } from '../firework/compiler';
 import { ShowSimulation } from '../firework/simulation';
 import { buildTextPreset } from '../presets';
 import { ShowRenderer } from '../render/renderer';
@@ -19,6 +19,8 @@ interface LiveRequest {
   createdAt: number;
   index: number;
   startedAt?: number;
+  members?: LiveRequest[];
+  timing?: { bursts: number[]; seconds: number };
 }
 
 interface LiveCity {
@@ -33,6 +35,8 @@ interface WarmupEffect {
 }
 
 interface LiveState {
+  settings?: { gap: number };
+  batchSize?: number;
   paused: boolean;
   showNickname: boolean;
   soundEnabled: boolean;
@@ -49,7 +53,7 @@ interface LiveState {
 }
 
 type StateEvent = LiveState & { type: 'state' };
-type LiveEvent = StateEvent | { type: 'skip'; id: string };
+type LiveEvent = StateEvent | { type: 'play' } | { type: 'skip'; id: string };
 
 function byId<T extends HTMLElement>(id: string): T {
   const node = document.getElementById(id);
@@ -266,41 +270,39 @@ async function startWarmup(): Promise<void> {
   );
 }
 
-function setNowCard(request: LiveRequest, color: ColorId, warmup: boolean): void {
-  currentColor = color;
-  if (warmup) {
-    liveNowUser.textContent = '发弹幕「烟花 新年快乐」放你自己的烟花';
-    liveNowText.textContent = request.text;
-    liveNowMeta.textContent = '轮到你的弹幕时，会立刻接上这一发';
-  } else {
-    liveNowUser.textContent = state.showNickname ? `来自 @${request.user}` : '来自一位观众';
-    liveNowText.textContent = request.text;
-    liveNowMeta.textContent = `第 ${request.index} 发 · 排队 ${state.queue.length} 人`;
-  }
-  liveNow.style.setProperty('--now-accent', COLOR_BY_ID[color].hex);
-}
+let featured = 0;
 
 function updateChrome(): void {
   queueCountEl.textContent = `排队 ${state.queue.length} 人`;
-  playedCountEl.textContent = `已放 ${state.playedCount} 发`;
+  playedCountEl.textContent = `已放 ${state.playedCount} 轮`;
 
   if (state.paused) {
     liveNext.textContent = '排队已暂停';
   } else if (state.queue.length) {
-    const next = state.queue[0];
-    liveNext.textContent = state.showNickname ? `下一位：@${next.user}` : '下一位观众';
+    const size = state.batchSize ?? 1;
+    const next = state.queue.slice(0, size);
+    liveNext.textContent = '下一轮集结 ' + next.length + '/' + size +
+      (state.showNickname ? ' · ' + next.map(item => item.user).join('、') : '');
   } else {
     liveNext.textContent = state.nowPlaying ? '下一发准备中' : '等待第一条弹幕';
   }
 
   if (livePlaying) {
     if (warmupPlaying) {
+      liveNowUser.textContent = '发弹幕「烟花 新年快乐」放你自己的烟花';
+      liveNowText.textContent = livePlaying.text;
       liveNowMeta.textContent = state.queue.length
         ? `已有 ${state.queue.length} 人排队，这一发放完就轮到你`
         : '轮到你的弹幕时，会立刻接上这一发';
     } else {
-      liveNowUser.textContent = state.showNickname ? `来自 @${livePlaying.user}` : '来自一位观众';
-      liveNowMeta.textContent = `第 ${livePlaying.index} 发 · 排队 ${state.queue.length} 人`;
+      const group = livePlaying.members ?? [livePlaying];
+      const item = group[featured] ?? group[0];
+      currentColor = colorFor(livePlaying.index + featured);
+      const name = state.showNickname ? '@' + item.user : '直播间观众';
+      liveNowUser.textContent = group.length > 1 ? name + ' · 本轮 ' + (featured + 1) + '/' + group.length : name;
+      liveNowText.textContent = item.text;
+      liveNowMeta.textContent = '第 ' + livePlaying.index + ' 轮 · ' +
+        (state.queue.length || state.paused ? liveNext.textContent : '等待下一条弹幕');
     }
     liveNow.style.setProperty('--now-accent', COLOR_BY_ID[currentColor].hex);
   }
@@ -369,6 +371,11 @@ function tick(now: number): void {
   }
   lastFrame = now;
   sim.update(delta);
+  const next = currentSpec.centers?.[featured + 1];
+  if (next && sim.time >= currentSpec.burstTime + next.delay) {
+    featured++;
+    updateChrome();
+  }
   renderer?.render(sim);
 
   if (sim.time >= currentSpec.duration - 0.55) {
@@ -410,24 +417,26 @@ async function startShow(request: LiveRequest, warmup: WarmupEffect | null = nul
   warmupPlaying = Boolean(warmup);
   if (!warmup) state.nowPlaying = request;
 
-  const color = warmup ? warmup.color || colorFor((warmupColorStep += 1)) : colorFor(request.index);
-  const dotLimit = Math.min(720, 240 + Array.from(request.text).length * 100);
-  const strokes = buildTextPreset(request.text, 'song', 'row', color, LIVE_KIND, dotLimit);
-  if (!strokes.length) {
-    failShow(request, '这条文字暂时放不出来');
-    return;
-  }
-
+  featured = 0;
+  const group = request.members ?? [request];
+  if (warmup) currentColor = warmup.color || colorFor(++warmupColorStep);
   let spec: FireworkSpec;
   try {
-    spec = compileFirework(strokes, undefined, 'live');
+    const parts = group.map((item, i) => {
+      const dotLimit = Math.min(720, 240 + Array.from(item.text).length * 100);
+      const color = warmup ? currentColor : colorFor(request.index + i);
+      const strokes = buildTextPreset(item.text, 'song', 'row', color, LIVE_KIND, dotLimit);
+      const visible = strokes.length ? strokes : buildTextPreset('烟花', 'song', 'row', color, LIVE_KIND, dotLimit);
+      return compileFirework(visible, undefined, 'live');
+    });
+    spec = combineLiveShows(parts, window.innerWidth / window.innerHeight, request.timing);
   } catch (error) {
     console.error(error);
     failShow(request, '这条文字暂时放不出来');
     return;
   }
 
-  setNowCard(request, color, warmupPlaying);
+  updateChrome();
   if (!warmup) showNotice('正在准备这一发…');
 
   const instance = await ensureRenderer();
@@ -462,6 +471,7 @@ async function startShow(request: LiveRequest, warmup: WarmupEffect | null = nul
         spec.burstTime,
         spec.satellites.map((satellite) => satellite.delay),
         spec.coastTime,
+        spec.centers?.slice(1).map(center => center.delay),
       );
     }
   });
@@ -489,11 +499,16 @@ function finishShow(): void {
   app.dataset.playing = '0';
   audio.stopShow(0.7);
   state.nowPlaying = null;
-  nextAllowedAt = Date.now() + 1300;
+  const gap = (state.settings?.gap ?? 1.3) * 1000;
+  nextAllowedAt = Date.now() + gap;
   lastActivityAt = Date.now();
   updateChrome();
-  void postJSON('/api/live/done', { id: request.id });
-  scheduleNext(1300);
+  nextPending = true;
+  void postJSON('/api/live/done', { id: request.id }).finally(() => {
+    nextPending = false;
+    scheduleNext(0);
+    syncWarmup();
+  });
 }
 
 function abortShow(): void {
@@ -580,6 +595,8 @@ function connectEvents(): void {
       const data = JSON.parse(event.data) as LiveEvent;
       if (data.type === 'state') {
         applyState(data);
+      } else if (data.type === 'play') {
+        nextAllowedAt = 0;
       } else if (data.type === 'skip' && livePlaying?.id === data.id) {
         abortShow();
       }

@@ -68,6 +68,7 @@ export interface SatelliteSpec {
 export interface FireworkSpec {
   /** Shared centre of the rising shell, flash, smoke and expanding text. */
   burstY?: number;
+  centers?: { x: number; y: number; delay: number }[];
   stars: StarSpec[];
   satellites: SatelliteSpec[];
   seed: number;

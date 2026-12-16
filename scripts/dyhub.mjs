@@ -423,7 +423,7 @@ export function createDyhubService({
     let matched = false;
     if (text) {
       try {
-        matched = Boolean(await matchesCommand(text));
+        matched = Boolean(await matchesCommand(text, userIdRaw ? `dyhub:${userIdRaw}` : ''));
       } catch {
         matched = false;
       }

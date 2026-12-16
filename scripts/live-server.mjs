@@ -39,7 +39,7 @@ const BLOCKLIST = (process.env.LIVE_BLOCKLIST || '')
   .map((word) => word.trim())
   .filter(Boolean);
 
-const fireworkIntent = createFireworkIntentClassifier({ env: process.env });
+const fireworkIntent = createFireworkIntentClassifier({ canSend: () => state.queue.length < capacity() });
 
 const CITIES = [
   { id: 'harbor', name: '夜海' },
@@ -64,7 +64,27 @@ function defaultWarmup() {
   };
 }
 
+const settings = {
+  together: true, size: 5, batches: 2, target: 10, gap: 1.3, cooldown: 15,
+  jevSize: 8, jevWindow: 120,
+};
+const limits = {
+  size: [1, 6], batches: [1, 10], target: [1, 120], gap: [0, 10],
+  cooldown: [0, 300], jevSize: [1, 16], jevWindow: [0, 500],
+};
+const lastPlayed = new Map();
+const batchSize = () => settings.together ? settings.size : 1;
+const capacity = () => Math.min(MAX_QUEUE, batchSize() * settings.batches);
+// Seconds from launch. Vary the beat slightly and leave the last inscription time to fade.
+function showTiming(count) {
+  if (count === 1) return { bursts: [3.35], seconds: 6.85 };
+  const beat = [0, 0, 1.65, 1.45, 1.3, 1.12, 1.04][count];
+  const bursts = Array.from({ length: count }, (_, i) =>
+    1.55 + i * beat + (i % 2 ? 0.07 : 0));
+  return { bursts, seconds: bursts.at(-1) + 2.6 };
+}
 const state = {
+  settings,
   paused: false,
   showNickname: true,
   soundEnabled: true,
@@ -108,12 +128,25 @@ function normalizeDanmakuInput(value) {
   return replaceDouyinEmojiPlaceholders(normalized);
 }
 
-async function matchesDanmaku(value) {
+function unavailableReason(userKey, now) {
+  if (state.queue.length >= capacity()) return '排队的人有点多，稍后再来';
+  if (state.queue.some(item => item.userKey === userKey) ||
+      state.nowPlaying?.members.some(item => item.userKey === userKey)) {
+    return '你已经在排队啦，等这发放完再来';
+  }
+  if (now - (lastPlayed.get(userKey) ?? 0) < settings.cooldown * 1000) {
+    return '刚放过烟花，稍后再来';
+  }
+  return '';
+}
+
+async function matchesDanmaku(value, userId) {
   const raw = normalizeDanmakuInput(value);
   if (!raw) return false;
   if (DANMAKU_COMMAND_RE.test(raw)) return true;
-  if (!fireworkIntent.status().configured) return false;
-  const decision = await fireworkIntent.classify(raw);
+  if (!userId || unavailableReason(hashUserId(userId), Date.now())) return false;
+  if (!parseDanmaku(raw, { loose: true }).ok) return false;
+  const decision = await fireworkIntent.classify(raw, danmakuMode === 'official' ? 1600 : undefined);
   return Boolean(decision.ok && decision.accepted);
 }
 
@@ -215,13 +248,28 @@ state.warmup = loadWarmup();
 function publicRequest(request) {
   if (!request) return null;
   const { id, user, text, createdAt, index, startedAt } = request;
-  return { id, user, text, createdAt, index, ...(startedAt ? { startedAt } : {}) };
+  return {
+    id, user, text, createdAt, index,
+    ...(request.members ? { members: request.members.map(publicRequest) } : {}),
+    ...(startedAt ? { startedAt, timing: request.timing } : {}),
+  };
+}
+
+function lastLaunchDelay() {
+  if (!state.queue.length) return 0;
+  const count = (state.queue.length - 1) % batchSize() + 1;
+  const { bursts } = showTiming(count);
+  return bursts.at(-1) - bursts[0];
 }
 
 function statePayload() {
   return {
     type: 'state',
     ...state,
+    batchSize: Math.min(MAX_QUEUE, batchSize()),
+    capacity: capacity(),
+    fullShowSeconds: showTiming(Math.min(MAX_QUEUE, batchSize())).seconds,
+    lastLaunchDelay: lastLaunchDelay(),
     nowPlaying: publicRequest(state.nowPlaying),
     queue: state.queue.map(publicRequest),
     cities: CITIES,
@@ -251,15 +299,8 @@ function addMessage(userValue, textValue, userIdValue, options) {
   const userKey = hashUserId(userIdValue) || user.toLocaleLowerCase('zh-CN');
   const now = Date.now();
 
-  if (state.queue.length >= MAX_QUEUE) {
-    return { ok: false, reason: '排队的人有点多，稍后再来' };
-  }
-
-  const pending = state.queue.find((item) => item.userKey === userKey);
-  if (pending || state.nowPlaying?.userKey === userKey) {
-    return { ok: false, reason: '你已经在排队啦，等这发放完再来' };
-  }
-
+  const reason = unavailableReason(userKey, now);
+  if (reason) return { ok: false, reason };
   const request = {
     id: randomUUID(),
     user,
@@ -270,7 +311,7 @@ function addMessage(userValue, textValue, userIdValue, options) {
   };
   state.queue.push(request);
   broadcastState();
-  return { ok: true, request };
+  return { ok: true, request: publicRequest(request) };
 }
 
 function claimNext() {
@@ -284,17 +325,23 @@ function claimNext() {
     state.nowPlaying = null;
   }
 
-  const request = state.queue.shift();
+  const members = state.queue.splice(0, batchSize());
+  const request = members[0];
   if (!request) {
     broadcastState();
     return null;
   }
 
+  const startedAt = Date.now();
+  for (const [key, time] of lastPlayed) {
+    if (startedAt - time >= 300000) lastPlayed.delete(key);
+  }
+  for (const member of members) lastPlayed.set(member.userKey, startedAt);
   state.playedCount += 1;
   state.nowPlaying = {
     ...request,
     index: state.playedCount,
-    startedAt: Date.now(),
+    members, startedAt, timing: showTiming(members.length),
   };
   broadcastState();
   return state.nowPlaying;
@@ -319,6 +366,23 @@ function skipShow() {
 function applyControl(body) {
   const action = String(body.action || '');
   switch (action) {
+    case 'settings': {
+      const next = { ...settings, ...body.settings };
+      if (typeof next.together !== 'boolean' || Object.keys(next).length !== Object.keys(settings).length ||
+          Object.entries(limits).some(([key, [min, max]]) => {
+            const value = next[key];
+            return !Number.isFinite(value) || value < min || value > max ||
+              (key !== 'gap' && !Number.isInteger(value));
+          })) return { ok: false, reason: '播放参数超出范围' };
+      Object.assign(settings, next);
+      fireworkIntent.configure(settings.jevSize, settings.jevWindow);
+      break;
+    }
+    case 'play':
+      if (state.nowPlaying || !state.queue.length) return { ok: false, reason: '只能在空闲时立即开播待播批次' };
+      state.paused = false;
+      broadcast({ type: 'play' });
+      break;
     case 'pause':
       state.paused = true;
       break;
@@ -765,7 +829,7 @@ async function handleApi(req, res, url) {
       res.writeHead(204, { 'cache-control': 'no-store' }).end();
       return;
     }
-    respondJson(res, 200, request);
+    respondJson(res, 200, { ...publicRequest(request), resumed: request.resumed });
     return;
   }
 

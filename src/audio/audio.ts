@@ -127,7 +127,7 @@ export class ShowAudio {
     return this.enabled;
   }
 
-  playShow(burstTime = BURST_TIME, satelliteDelays: number[] = [], coastTime = 0): void {
+  playShow(burstTime = BURST_TIME, satelliteDelays: number[] = [], coastTime = 0, followUps: number[] = []): void {
     if (!this.enabled) return;
     const ctx = this.ensure();
     if (!ctx) return;
@@ -151,6 +151,10 @@ export class ShowAudio {
     this.scheduleChimes(music, start, burst, satelliteDelays);
     this.scheduleLaunch(ctx, showGain, start, burst - coastTime);
     this.scheduleBurst(ctx, showGain, burst, 1);
+    for (const delay of followUps) {
+      this.scheduleLaunch(ctx, showGain, start + delay, burst + delay - coastTime);
+      this.scheduleBurst(ctx, showGain, burst + delay, 0.85);
+    }
     for (const delay of satelliteDelays) {
       this.scheduleBurst(ctx, showGain, burst + delay, 0.5);
     }

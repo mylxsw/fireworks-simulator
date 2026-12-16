@@ -468,7 +468,7 @@ export function createDouyinService({
     const matches = await Promise.all(
       pending.map(async (item) => {
         try {
-          return Boolean(await matchesCommand(item.text));
+          return Boolean(await matchesCommand(item.text, item.openId ? `douyin:${item.openId}` : ''));
         } catch {
           return false;
         }

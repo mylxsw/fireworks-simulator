@@ -28,8 +28,7 @@ export class BurstLights {
       positions[i * 2 + 1] += v * power;
       for (let c = 0; c < 3; c++) colors[i * 3 + c] += rgb[c] * power;
     };
-    const shell = sim.shell;
-    if (shell) add(shell.x, shell.y, shell.z, shell.rgb, shell.intensity * 0.007);
+    for (const shell of sim.shells) add(shell.x, shell.y, shell.z, shell.rgb, shell.intensity * 0.007);
     const scale = 0.75 / Math.max(90, sim.spec?.stars.length ?? 0);
     for (const star of sim.stars) {
       if (star.active) add(star.x, star.y, star.z, star.rgb, star.intensity * scale * (star.hold ? 1 : sim.spec?.burstY !== undefined ? 0.72 : 0.26));

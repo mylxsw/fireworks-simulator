@@ -373,3 +373,42 @@ export function compileFirework(
     colorCount: rankedColors.length,
   };
 }
+
+// Keep a separate launch point for each inscription, on one shared show clock.
+export function combineLiveShows(
+  parts: FireworkSpec[], aspect: number, timing?: { bursts: number[]; seconds: number },
+): FireworkSpec {
+  if (!parts.length) throw new Error('empty-show');
+  if (parts.length === 1 || !timing) return parts[0];
+  const count = parts.length;
+  const portrait = aspect < 0.9;
+  // Alternate high and low so a fading word never occupies the next one's centre.
+  const sweep = Math.min(1, aspect / 0.56);
+  const positions = portrait
+    ? [[-0.85, 2.95], [0.95, -0.95], [0.35, 2.55], [-0.9, -1.2], [0.85, 3.1], [0, -0.65]]
+    : [[-3.4, 2.4], [3, 0], [-1.8, 3], [2.25, -0.9], [-3.3, 1.9], [2, 3]];
+  const burstTime = timing.bursts[0];
+  const centers = parts.map((_, i) => ({
+    x: positions[i][0] * sweep, y: positions[i][1], delay: timing.bursts[i] - burstTime,
+  }));
+  const stars = parts.flatMap((part, i) => {
+    const { x, y } = centers[i];
+    const dots = part.stars.filter(star => star.hold);
+    const xs = dots.map(dot => dot.x);
+    const ys = dots.map(dot => dot.y);
+    const cx = (Math.min(...xs) + Math.max(...xs)) / 2;
+    const cy = (Math.min(...ys) + Math.max(...ys)) / 2;
+    const scale = Math.min(1, 2.65 * sweep / Math.max(0.1, Math.max(...xs) - cx),
+      1.5 / Math.max(0.1, Math.max(...ys) - cy));
+    return part.stars.map(star => {
+      const v = star.hold ? textVelocity((star.x - cx) * scale, (star.y - cy) * scale)
+        : { x: star.vx * 0.82, y: star.vy * 0.82 };
+      return { ...star, x, y, vx: v.x, vy: v.y, size: star.size * Math.max(0.56, scale),
+        life: star.hold ? 2.1 + 0.52 * star.seed : star.life, delay: star.delay + centers[i].delay };
+    });
+  });
+  return {
+    ...parts[0], centers, stars, burstTime, coastTime: 0.12, duration: timing.seconds + 0.55,
+    sourceCount: count, colorCount: count,
+  };
+}

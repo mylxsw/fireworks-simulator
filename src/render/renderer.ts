@@ -625,20 +625,20 @@ export class ShowRenderer {
       count += 1;
     };
 
-    if (sim.shell) {
+    for (const shell of sim.shells) {
       push(
-        sim.shell.x,
-        sim.shell.y,
-        sim.shell.z,
-        sim.shell.vx,
-        sim.shell.vy,
-        sim.shell.vz,
-        sim.shell.rgb,
-        sim.shell.size,
-        sim.shell.intensity,
-        sim.shell.trail,
+        shell.x,
+        shell.y,
+        shell.z,
+        shell.vx,
+        shell.vy,
+        shell.vz,
+        shell.rgb,
+        shell.size,
+        shell.intensity,
+        shell.trail,
         0,
-        sim.shell.seed,
+        shell.seed,
       );
     }
     const live = sim.spec?.burstY !== undefined;

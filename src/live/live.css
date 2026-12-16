@@ -480,3 +480,16 @@ button {
   background: rgba(4, 7, 13, 0.46);
   backdrop-filter: none;
 }
+
+.live-now-user, .live-now-meta, .live-next {
+  overflow-wrap: anywhere;
+  max-width: 100%;
+  line-height: 1.5;
+}
+
+.live-now-user, .live-now-meta {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}

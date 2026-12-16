@@ -379,6 +379,34 @@ test('default firework commands accept Chinese and English separators in full an
   );
   const status = await (await fetch(`${base}/api/live/danmaku/status`)).json();
   assert.equal(status.intent.configured, false);
+
+  const post = async (path, body = {}) => (await fetch(base + '/api/live/' + path, {
+    method: 'POST', body: JSON.stringify(body),
+  })).json();
+  const settings = values => post('control', { action: 'settings', settings: values });
+  const show = await post('next');
+  assert.deepEqual(show.members.map(m => m.text), cases.slice(0, 5).map(([_, text]) => text));
+  assert.equal(JSON.stringify(show).includes('userKey'), false);
+  const { bursts, seconds } = show.timing;
+  assert.equal(bursts.length, 5);
+  for (let i = 1; i < bursts.length; i++) {
+    const spacing = bursts[i] - bursts[i - 1];
+    assert.ok(spacing > 1 && spacing < 2, 'each burst overlaps the previous fading inscription');
+  }
+  assert.ok(seconds - bursts.at(-1) >= 2.5);
+  assert.ok(seconds + state.settings.gap <= 10);
+  assert.equal((await settings({ size: 7 })).ok, false);
+  assert.equal((await settings({ size: 1, batches: 1 })).ok, true);
+  assert.equal((await post('next')).members.length, 5);
+  assert.equal((await post('messages', { user: '路人', text: '烟花 测试' })).ok, false);
+  assert.equal((await post('done', { id: show.id })).ok, true);
+  const sixth = await post('next');
+  assert.equal(sixth.text, cases[5][1]);
+  assert.equal(sixth.members.length, 1);
+  await post('control', { action: 'skip' });
+  assert.equal((await post('next')).text, cases[6][1]);
+  const repeat = await post('messages', { userId: 'dyhub:u-default-2', text: '烟花 再来' });
+  assert.match(repeat.reason, /稍后再来/);
 });
 
 test('live server classifies arbitrary danmaku with Jev and keeps legacy commands as a shortcut', async (t) => {
@@ -532,4 +560,53 @@ test('live server classifies arbitrary danmaku with Jev and keeps legacy command
   assert.equal(JSON.stringify(after).includes(SECRET_KEY), false);
   assert.equal(output.includes(SECRET_KEY), false);
   assert.equal(output.includes(pushSecret), false);
+});
+
+test('Jev shares duplicate decisions, correlates answers by key and isolates missing scores', async () => {
+  let time = 0;
+  const calls = [];
+  const classifier = createFireworkIntentClassifier({
+    env: { TYPESAFE_API_KEY: SECRET_KEY },
+    now: () => time,
+    fetchImpl: async (_, options) => {
+      calls.push(JSON.parse(options.body));
+      return jsonResponse({ answers: {
+        comment_1: { noul: 0.1 }, comment_0: { noul: 0.9 }, firework_request: { noul: 1 },
+      } });
+    },
+  });
+  const results = await Promise.all(['放个星星', '晚上好', '放个星星', '来个爱心'].map(t => classifier.classify(t)));
+  assert.deepEqual(results.map(r => r.accepted), [true, false, true, false]);
+  assert.equal(results[3].ok, false);
+  assert.equal(calls.length, 1);
+  assert.deepEqual(Object.values(JSON.parse(calls[0].state).comments), ['放个星星', '晚上好', '来个爱心']);
+  assert.equal((await classifier.classify('晚上好')).accepted, false);
+  assert.equal(classifier.status().metrics.reused, 2);
+  time += 31000;
+  classifier.configure(1, 0);
+  await classifier.classify('放个星星');
+  assert.equal(calls.length, 2);
+});
+
+test('Jev handles bursts with bounded concurrency and stops dispatching when the show queue fills', async () => {
+  let busy = 0, peak = 0, full = false;
+  const classifier = createFireworkIntentClassifier({
+    env: { TYPESAFE_API_KEY: SECRET_KEY },
+    canSend: () => !full,
+    fetchImpl: async (_, options) => {
+      peak = Math.max(peak, ++busy);
+      await delay(10);
+      busy--;
+      const keys = Object.keys(JSON.parse(options.body).questions);
+      assert.equal(keys.length, 8);
+      return jsonResponse({ answers: Object.fromEntries(keys.map(k => [k, { noul: 0.8 }])) });
+    },
+  });
+  const results = await Promise.all(Array.from({ length: 80 }, (_, i) => classifier.classify('放个' + i % 40)));
+  assert.equal(peak, 2);
+  assert.equal(results.filter(r => r.accepted).length, 80);
+  assert.equal(classifier.status().metrics.requests, 5);
+  full = true;
+  assert.equal((await classifier.classify('新弹幕')).skipped, true);
+  assert.equal(classifier.status().metrics.requests, 5);
 });
