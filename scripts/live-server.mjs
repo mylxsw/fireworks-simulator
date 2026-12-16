@@ -1,8 +1,8 @@
 import { createServer } from 'node:http';
-import { createReadStream, existsSync, readFileSync } from 'node:fs';
+import { createReadStream, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { createHash, randomUUID } from 'node:crypto';
-import { extname, resolve, sep } from 'node:path';
+import { dirname, extname, resolve, sep } from 'node:path';
 import { parseEnv } from 'node:util';
 import { DOUYIN_CALLBACK_PATH, DouyinError, createDouyinService } from './douyin.mjs';
 import { DYHUB_CALLBACK_PATH, DyhubError, createDyhubService } from './dyhub.mjs';
@@ -48,6 +48,22 @@ const CITIES = [
   { id: 'victoria', name: '香港 · 维港' },
 ];
 
+const WARMUP_FILE = resolve(ROOT, 'data', 'warmup.json');
+const WARMUP_MAX_EFFECTS = 20;
+const WARMUP_IDLE_MIN = 5;
+const WARMUP_IDLE_MAX = 120;
+const WARMUP_IDLE_DEFAULT = 15;
+const WARMUP_COLORS = new Set(['red', 'orange', 'yellow', 'green', 'blue', 'violet', 'white', 'gold']);
+const WARMUP_DEFAULT_EFFECTS = ['新年快乐', '生日快乐', '平安喜乐', '心想事成'];
+
+function defaultWarmup() {
+  return {
+    enabled: true,
+    idleSeconds: WARMUP_IDLE_DEFAULT,
+    effects: WARMUP_DEFAULT_EFFECTS.map((text) => ({ text, color: '' })),
+  };
+}
+
 const state = {
   paused: false,
   showNickname: true,
@@ -56,6 +72,7 @@ const state = {
   nowPlaying: null,
   queue: [],
   playedCount: 0,
+  warmup: defaultWarmup(),
 };
 
 const sseClients = new Set();
@@ -136,6 +153,64 @@ function parseDanmaku(value, { loose = false } = {}) {
   }
   return { ok: true, content };
 }
+
+function normalizeWarmupEffects(value) {
+  if (!Array.isArray(value)) return { ok: false, reason: '效果列表格式不对' };
+  if (value.length > WARMUP_MAX_EFFECTS) {
+    return { ok: false, reason: `最多 ${WARMUP_MAX_EFFECTS} 个效果` };
+  }
+
+  const effects = [];
+  const seen = new Set();
+  for (const [index, item] of value.entries()) {
+    const parsed = parseDanmaku(`烟花 ${String(item?.text ?? '')}`);
+    if (!parsed.ok) return { ok: false, reason: `第 ${index + 1} 个效果：${parsed.reason}` };
+    const color = String(item?.color ?? '').trim();
+    if (color && !WARMUP_COLORS.has(color)) {
+      return { ok: false, reason: `第 ${index + 1} 个效果：未知颜色` };
+    }
+    const key = `${parsed.content}|${color}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    effects.push({ text: parsed.content, color });
+  }
+  return { ok: true, effects };
+}
+
+function loadWarmup() {
+  if (!existsSync(WARMUP_FILE)) return defaultWarmup();
+  try {
+    const raw = JSON.parse(readFileSync(WARMUP_FILE, 'utf8'));
+    const effects = normalizeWarmupEffects(raw.effects);
+    if (!effects.ok) throw new Error(effects.reason);
+    const idleSeconds = Number(raw.idleSeconds);
+    return {
+      enabled: raw.enabled !== false,
+      idleSeconds: Number.isFinite(idleSeconds)
+        ? Math.min(WARMUP_IDLE_MAX, Math.max(WARMUP_IDLE_MIN, Math.round(idleSeconds)))
+        : WARMUP_IDLE_DEFAULT,
+      effects: effects.effects,
+    };
+  } catch (error) {
+    console.warn(`  暖场配置读取失败，已使用默认值：${error.message}`);
+    return defaultWarmup();
+  }
+}
+
+function saveWarmup(warmup) {
+  try {
+    mkdirSync(dirname(WARMUP_FILE), { recursive: true });
+    const temp = `${WARMUP_FILE}.tmp`;
+    writeFileSync(temp, `${JSON.stringify(warmup, null, 2)}\n`);
+    renameSync(temp, WARMUP_FILE);
+  } catch (error) {
+    console.warn(`  暖场配置保存失败：${error.message}`);
+  }
+}
+
+// Loaded here rather than in the state literal: validation reuses parseDanmaku,
+// whose regex constants are only initialized at this point in the module.
+state.warmup = loadWarmup();
 
 function publicRequest(request) {
   if (!request) return null;
@@ -278,6 +353,26 @@ function applyControl(body) {
     case 'reset':
       state.playedCount = 0;
       break;
+    case 'warmup':
+      state.warmup.enabled = Boolean(body.value);
+      saveWarmup(state.warmup);
+      break;
+    case 'warmupIdle': {
+      const seconds = Number(body.value);
+      if (!Number.isFinite(seconds) || seconds < WARMUP_IDLE_MIN || seconds > WARMUP_IDLE_MAX) {
+        return { ok: false, reason: `空闲秒数需在 ${WARMUP_IDLE_MIN}-${WARMUP_IDLE_MAX} 之间` };
+      }
+      state.warmup.idleSeconds = Math.round(seconds);
+      saveWarmup(state.warmup);
+      break;
+    }
+    case 'warmupEffects': {
+      const result = normalizeWarmupEffects(body.effects);
+      if (!result.ok) return result;
+      state.warmup.effects = result.effects;
+      saveWarmup(state.warmup);
+      break;
+    }
     default:
       return { ok: false, reason: '未知操作' };
   }
@@ -735,6 +830,11 @@ server.listen(PORT, HOST, () => {
   console.log(`  OBS 浏览器源使用上面的直播画面地址，建议 1920×1080。`);
   console.log(
     `  弹幕来源  ${danmakuMode === 'dyhub' ? 'DyHub 中台 Webhook' : '抖音开放平台官方回调'}（可在 .env 的 LIVE_DANMAKU_MODE 或操作台切换）`,
+  );
+  console.log(
+    state.warmup.enabled
+      ? `  无人暖场  已开启，队列空闲 ${state.warmup.idleSeconds} 秒后开始，${state.warmup.effects.length} 个效果（可在操作台调整）`
+      : '  无人暖场  已关闭（可在操作台开启）',
   );
   if (TOKEN) {
     console.log(`  已启用访问令牌：请在地址后追加 ?token=...`);

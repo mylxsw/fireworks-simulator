@@ -494,6 +494,66 @@
         grid-column: 1 / -1;
       }
 
+      .warmup-card {
+        grid-column: 1 / -1;
+      }
+
+      .warmup-bar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 12px 28px;
+        margin-bottom: 14px;
+      }
+
+      .warmup-bar .row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        color: var(--muted);
+        font-size: 12px;
+      }
+
+      .warmup-bar select {
+        width: auto;
+        min-width: 150px;
+      }
+
+      .warmup-list {
+        display: grid;
+        gap: 8px;
+        margin-bottom: 12px;
+      }
+
+      .warmup-row {
+        display: grid;
+        grid-template-columns: 1fr 140px auto;
+        gap: 8px;
+        align-items: center;
+      }
+
+      .warmup-row button {
+        height: 40px;
+        padding: 0 12px;
+        border: 1px solid var(--line);
+        border-radius: 9px;
+        background: rgba(255, 255, 255, 0.025);
+        color: var(--muted);
+        font-size: 11px;
+        cursor: pointer;
+        transition: 0.18s ease;
+      }
+
+      .warmup-row button:hover {
+        border-color: rgba(255, 128, 117, 0.2);
+        color: var(--red);
+      }
+
+      .warmup-row button:disabled {
+        opacity: 0.4;
+        cursor: not-allowed;
+      }
+
       .queue-list {
         display: grid;
         gap: 0;
@@ -721,6 +781,36 @@
           <p class="feedback" id="douyinFeedback" role="status"></p>
         </section>
 
+        <section class="card warmup-card">
+          <h2>无人暖场 <small id="warmupSummary">已关闭</small></h2>
+          <p class="hint">
+            没有人排队时，直播画面会从下面的效果里随机播放：同一轮里每个效果只放一次，也不会连续两次相同。真实弹幕入队后，当前这发放完立刻接上。暖场不计入排队数和已放数。
+          </p>
+          <div class="warmup-bar">
+            <label class="toggle">
+              <span>开启暖场</span>
+              <input type="checkbox" id="warmupToggle" />
+            </label>
+            <label class="row">
+              <span>队列空闲</span>
+              <select id="warmupIdleSelect" aria-label="队列空闲多久后开始暖场">
+                <option value="5">5 秒后开始</option>
+                <option value="10">10 秒后开始</option>
+                <option value="15">15 秒后开始</option>
+                <option value="30">30 秒后开始</option>
+                <option value="60">60 秒后开始</option>
+              </select>
+            </label>
+          </div>
+          <div class="warmup-list" id="warmupList"></div>
+          <p class="empty" id="warmupEmpty">还没有效果，添加后才会暖场</p>
+          <div class="controls">
+            <button id="warmupAddBtn" type="button">添加效果</button>
+            <button class="accent" id="warmupSaveBtn" type="button">保存效果</button>
+          </div>
+          <p class="feedback" id="warmupFeedback" role="status"></p>
+        </section>
+
         <section class="card queue-card">
           <h2>排队列表 <small id="queueCount">0 人</small></h2>
           <ol class="queue-list" id="queueList"></ol>
@@ -774,6 +864,27 @@
         const douyinStartBtn = $('douyinStartBtn');
         const douyinStopBtn = $('douyinStopBtn');
         const douyinSyncBtn = $('douyinSyncBtn');
+        const warmupToggle = $('warmupToggle');
+        const warmupIdleSelect = $('warmupIdleSelect');
+        const warmupList = $('warmupList');
+        const warmupEmpty = $('warmupEmpty');
+        const warmupAddBtn = $('warmupAddBtn');
+        const warmupSaveBtn = $('warmupSaveBtn');
+        const warmupFeedback = $('warmupFeedback');
+        const warmupSummary = $('warmupSummary');
+
+        const WARMUP_MAX_EFFECTS = 20;
+        const WARMUP_COLORS = [
+          ['', '自动配色'],
+          ['gold', '暖金'],
+          ['white', '月白'],
+          ['yellow', '流金'],
+          ['blue', '星蓝'],
+          ['red', '绯红'],
+          ['violet', '暮紫'],
+          ['orange', '琥珀'],
+          ['green', '青翠'],
+        ];
 
         let state = {
           paused: false,
@@ -784,6 +895,7 @@
           nowPlaying: null,
           queue: [],
           playedCount: 0,
+          warmup: { enabled: false, idleSeconds: 15, effects: [] },
         };
         let connected = false;
         let eventSource = null;
@@ -791,6 +903,10 @@
         let danmakuState = null;
         let danmakuBusy = false;
         let danmakuFeedbackTimer = 0;
+        let warmupDraft = [];
+        let warmupDirty = false;
+        let warmupSynced = '';
+        let warmupFeedbackTimer = 0;
 
         function rememberRoom(roomId) {
           try {
@@ -1217,6 +1333,96 @@
           queueList.appendChild(fragment);
         }
 
+        function setWarmupFeedback(message, kind = '') {
+          warmupFeedback.textContent = message || '';
+          warmupFeedback.className = `feedback${kind ? ` ${kind}` : ''}`;
+          clearTimeout(warmupFeedbackTimer);
+          if (message) {
+            warmupFeedbackTimer = setTimeout(() => {
+              warmupFeedback.textContent = '';
+              warmupFeedback.className = 'feedback';
+            }, 4200);
+          }
+        }
+
+        function markWarmupDirty() {
+          warmupDirty = true;
+          setWarmupFeedback('有未保存的修改');
+        }
+
+        function renderWarmupRows() {
+          warmupList.textContent = '';
+          warmupEmpty.hidden = warmupDraft.length > 0;
+          warmupDraft.forEach((effect, index) => {
+            const row = document.createElement('div');
+            row.className = 'warmup-row';
+
+            const text = document.createElement('input');
+            text.className = 'input';
+            text.placeholder = '新年快乐';
+            text.autocomplete = 'off';
+            text.value = effect.text;
+            text.addEventListener('input', () => {
+              effect.text = text.value;
+              markWarmupDirty();
+            });
+
+            const color = document.createElement('select');
+            for (const [value, name] of WARMUP_COLORS) {
+              const option = document.createElement('option');
+              option.value = value;
+              option.textContent = name;
+              color.appendChild(option);
+            }
+            color.value = effect.color || '';
+            color.addEventListener('change', () => {
+              effect.color = color.value;
+              markWarmupDirty();
+            });
+
+            const remove = document.createElement('button');
+            remove.type = 'button';
+            remove.textContent = '移除';
+            remove.addEventListener('click', () => {
+              warmupDraft.splice(index, 1);
+              markWarmupDirty();
+              renderWarmupRows();
+            });
+
+            row.append(text, color, remove);
+            warmupList.appendChild(row);
+          });
+          warmupAddBtn.disabled = warmupDraft.length >= WARMUP_MAX_EFFECTS;
+        }
+
+        function renderWarmup() {
+          const warmup = state.warmup || { enabled: false, idleSeconds: 15, effects: [] };
+          warmupToggle.checked = Boolean(warmup.enabled);
+
+          const idle = String(warmup.idleSeconds);
+          if (![...warmupIdleSelect.options].some((option) => option.value === idle)) {
+            const option = document.createElement('option');
+            option.value = idle;
+            option.textContent = `${idle} 秒后开始`;
+            warmupIdleSelect.appendChild(option);
+          }
+          warmupIdleSelect.value = idle;
+
+          warmupSummary.textContent = warmup.enabled
+            ? `空闲 ${warmup.idleSeconds} 秒后开始 · ${warmup.effects.length} 个效果`
+            : '已关闭';
+
+          const signature = JSON.stringify(warmup.effects);
+          if (!warmupDirty && signature !== warmupSynced) {
+            warmupSynced = signature;
+            warmupDraft = warmup.effects.map((effect) => ({
+              text: effect.text,
+              color: effect.color || '',
+            }));
+            renderWarmupRows();
+          }
+        }
+
         function render() {
           pauseBtn.textContent = state.paused ? '继续连播' : '暂停连播';
           nicknameToggle.checked = Boolean(state.showNickname);
@@ -1225,6 +1431,7 @@
           citySelect.value = state.city;
           renderNow();
           renderQueue();
+          renderWarmup();
         }
 
         function applyState(next) {
@@ -1339,6 +1546,41 @@
           control('sound', { value: soundToggle.checked }),
         );
         citySelect.addEventListener('change', () => control('city', { city: citySelect.value }));
+        warmupToggle.addEventListener('change', () =>
+          control('warmup', { value: warmupToggle.checked }),
+        );
+        warmupIdleSelect.addEventListener('change', () =>
+          control('warmupIdle', { value: Number(warmupIdleSelect.value) }),
+        );
+        warmupAddBtn.addEventListener('click', () => {
+          if (warmupDraft.length >= WARMUP_MAX_EFFECTS) return;
+          warmupDraft.push({ text: '', color: '' });
+          markWarmupDirty();
+          renderWarmupRows();
+          warmupList.querySelector('.warmup-row:last-child input')?.focus();
+        });
+        warmupSaveBtn.addEventListener('click', async () => {
+          warmupSaveBtn.disabled = true;
+          setWarmupFeedback('正在保存…');
+          try {
+            const response = await api('/api/live/control', {
+              method: 'POST',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({ action: 'warmupEffects', effects: warmupDraft }),
+            });
+            const data = await response.json().catch(() => ({}));
+            if (!response.ok || data.ok === false) {
+              throw new Error(data.reason || `保存失败（HTTP ${response.status}）`);
+            }
+            warmupDirty = false;
+            setWarmupFeedback('效果已保存', 'ok');
+            setTimeout(loadState, 120);
+          } catch (error) {
+            setWarmupFeedback(error.message || '保存失败', 'error');
+          } finally {
+            warmupSaveBtn.disabled = false;
+          }
+        });
         refreshBtn.addEventListener('click', () => {
           void loadState();
           void loadDanmaku();

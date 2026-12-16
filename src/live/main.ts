@@ -26,6 +26,12 @@ interface LiveCity {
   name: string;
 }
 
+interface WarmupEffect {
+  text: string;
+  /** Empty means the palette rotates automatically. */
+  color: ColorId | '';
+}
+
 interface LiveState {
   paused: boolean;
   showNickname: boolean;
@@ -35,6 +41,11 @@ interface LiveState {
   nowPlaying: LiveRequest | null;
   queue: LiveRequest[];
   playedCount: number;
+  warmup: {
+    enabled: boolean;
+    idleSeconds: number;
+    effects: WarmupEffect[];
+  };
 }
 
 type StateEvent = LiveState & { type: 'state' };
@@ -66,6 +77,8 @@ const token = urlToken ?? sessionStorage.getItem('hanabi-live-token') ?? '';
 
 const LIVE_COLORS: ColorId[] = ['gold', 'white', 'yellow', 'blue', 'red', 'violet'];
 const LIVE_KIND: StarKind = 'botan';
+const WARMUP_GAP_MS = 5000;
+const WARMUP_IDLE_DEFAULT_SECONDS = 15;
 
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 const audio = new ShowAudio();
@@ -81,11 +94,13 @@ let state: LiveState = {
   nowPlaying: null,
   queue: [],
   playedCount: 0,
+  warmup: { enabled: false, idleSeconds: WARMUP_IDLE_DEFAULT_SECONDS, effects: [] },
 };
 
 let renderer: ShowRenderer | null = null;
 let rendererPromise: Promise<ShowRenderer | null> | null = null;
 let livePlaying: LiveRequest | null = null;
+let warmupPlaying = false;
 let currentSpec: FireworkSpec | null = null;
 let currentColor: ColorId = 'gold';
 let idleCity: BackdropSpec | null = null;
@@ -98,6 +113,12 @@ let noticeTimer = 0;
 let connected = false;
 let audioUnlocked = false;
 let eventSource: EventSource | null = null;
+let warmupTimer = 0;
+let warmupBag: WarmupEffect[] = [];
+let warmupBagSource = '';
+let lastWarmupKey = '';
+let warmupColorStep = 0;
+let lastActivityAt = Date.now();
 
 function api(path: string, init: RequestInit = {}): Promise<Response> {
   const headers = new Headers(init.headers);
@@ -172,11 +193,90 @@ function colorFor(index: number): ColorId {
   return LIVE_COLORS[(safe - 1) % LIVE_COLORS.length];
 }
 
-function setNowCard(request: LiveRequest, color: ColorId): void {
+function warmupKey(effect: WarmupEffect): string {
+  return `${effect.text}|${effect.color}`;
+}
+
+// Random order, every effect once per round, and never the same effect twice in a row.
+function nextWarmupEffect(effects: WarmupEffect[]): WarmupEffect {
+  const source = effects.map(warmupKey).join('\n');
+  if (source !== warmupBagSource) {
+    warmupBag = [];
+    warmupBagSource = source;
+  }
+  if (!warmupBag.length) {
+    warmupBag = [...effects];
+    for (let i = warmupBag.length - 1; i > 0; i -= 1) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [warmupBag[i], warmupBag[j]] = [warmupBag[j], warmupBag[i]];
+    }
+    if (warmupBag.length > 1 && warmupKey(warmupBag[0]) === lastWarmupKey) {
+      const swap = 1 + Math.floor(Math.random() * (warmupBag.length - 1));
+      [warmupBag[0], warmupBag[swap]] = [warmupBag[swap], warmupBag[0]];
+    }
+  }
+  const effect = warmupBag.shift() as WarmupEffect;
+  lastWarmupKey = warmupKey(effect);
+  return effect;
+}
+
+function hasRealWork(): boolean {
+  return state.paused || state.queue.length > 0 || Boolean(state.nowPlaying);
+}
+
+function warmupAllowed(): boolean {
+  return Boolean(state.warmup?.enabled)
+    && state.warmup.effects.length > 0
+    && !livePlaying
+    && !nextPending
+    && !hasRealWork();
+}
+
+function cancelWarmup(): void {
+  window.clearTimeout(warmupTimer);
+  warmupTimer = 0;
+}
+
+function scheduleWarmup(delay: number): void {
+  cancelWarmup();
+  if (!warmupAllowed()) return;
+  warmupTimer = window.setTimeout(() => {
+    warmupTimer = 0;
+    void startWarmup();
+  }, delay);
+}
+
+// Start once the queue has been quiet for the configured idle time.
+function syncWarmup(): void {
+  if (!warmupAllowed()) {
+    cancelWarmup();
+    return;
+  }
+  if (warmupTimer) return;
+  const idleMs = (state.warmup.idleSeconds || WARMUP_IDLE_DEFAULT_SECONDS) * 1000;
+  scheduleWarmup(Math.max(0, idleMs - (Date.now() - lastActivityAt)));
+}
+
+async function startWarmup(): Promise<void> {
+  if (!warmupAllowed()) return;
+  const effect = nextWarmupEffect(state.warmup.effects);
+  await startShow(
+    { id: `warmup-${Date.now()}`, user: '', text: effect.text, createdAt: Date.now(), index: 0 },
+    effect,
+  );
+}
+
+function setNowCard(request: LiveRequest, color: ColorId, warmup: boolean): void {
   currentColor = color;
-  liveNowUser.textContent = state.showNickname ? `来自 @${request.user}` : '来自一位观众';
-  liveNowText.textContent = request.text;
-  liveNowMeta.textContent = `第 ${request.index} 发 · 排队 ${state.queue.length} 人`;
+  if (warmup) {
+    liveNowUser.textContent = '发弹幕「烟花 新年快乐」放你自己的烟花';
+    liveNowText.textContent = request.text;
+    liveNowMeta.textContent = '轮到你的弹幕时，会立刻接上这一发';
+  } else {
+    liveNowUser.textContent = state.showNickname ? `来自 @${request.user}` : '来自一位观众';
+    liveNowText.textContent = request.text;
+    liveNowMeta.textContent = `第 ${request.index} 发 · 排队 ${state.queue.length} 人`;
+  }
   liveNow.style.setProperty('--now-accent', COLOR_BY_ID[color].hex);
 }
 
@@ -194,8 +294,14 @@ function updateChrome(): void {
   }
 
   if (livePlaying) {
-    liveNowUser.textContent = state.showNickname ? `来自 @${livePlaying.user}` : '来自一位观众';
-    liveNowMeta.textContent = `第 ${livePlaying.index} 发 · 排队 ${state.queue.length} 人`;
+    if (warmupPlaying) {
+      liveNowMeta.textContent = state.queue.length
+        ? `已有 ${state.queue.length} 人排队，这一发放完就轮到你`
+        : '轮到你的弹幕时，会立刻接上这一发';
+    } else {
+      liveNowUser.textContent = state.showNickname ? `来自 @${livePlaying.user}` : '来自一位观众';
+      liveNowMeta.textContent = `第 ${livePlaying.index} 发 · 排队 ${state.queue.length} 人`;
+    }
     liveNow.style.setProperty('--now-accent', COLOR_BY_ID[currentColor].hex);
   }
 
@@ -214,9 +320,11 @@ function applyState(next: LiveState): void {
   }
   applyIdleCity(state.city);
   updateChrome();
+  if (hasRealWork()) lastActivityAt = Date.now();
   if (!nextPending && !livePlaying && !state.paused && (state.queue.length || state.nowPlaying)) {
     scheduleNext(120);
   }
+  syncWarmup();
 }
 
 function ensureRenderer(): Promise<ShowRenderer | null> {
@@ -271,6 +379,18 @@ function tick(now: number): void {
 }
 
 function failShow(request: LiveRequest, message: string): void {
+  if (warmupPlaying) {
+    console.warn(`[warmup] ${message}`);
+    warmupPlaying = false;
+    livePlaying = null;
+    currentSpec = null;
+    app.dataset.playing = '0';
+    void resumeIdle();
+    audio.stopShow(0.2);
+    updateChrome();
+    scheduleWarmup(WARMUP_GAP_MS);
+    return;
+  }
   showNotice(message);
   if (livePlaying?.id === request.id) livePlaying = null;
   if (state.nowPlaying?.id === request.id) state.nowPlaying = null;
@@ -284,12 +404,13 @@ function failShow(request: LiveRequest, message: string): void {
   scheduleNext(1000);
 }
 
-async function startShow(request: LiveRequest): Promise<void> {
+async function startShow(request: LiveRequest, warmup: WarmupEffect | null = null): Promise<void> {
   if (livePlaying) return;
   livePlaying = request;
-  state.nowPlaying = request;
+  warmupPlaying = Boolean(warmup);
+  if (!warmup) state.nowPlaying = request;
 
-  const color = colorFor(request.index);
+  const color = warmup ? warmup.color || colorFor((warmupColorStep += 1)) : colorFor(request.index);
   const dotLimit = Math.min(720, 240 + Array.from(request.text).length * 100);
   const strokes = buildTextPreset(request.text, 'song', 'row', color, LIVE_KIND, dotLimit);
   if (!strokes.length) {
@@ -306,8 +427,8 @@ async function startShow(request: LiveRequest): Promise<void> {
     return;
   }
 
-  setNowCard(request, color);
-  showNotice('正在准备这一发…');
+  setNowCard(request, color, warmupPlaying);
+  if (!warmup) showNotice('正在准备这一发…');
 
   const instance = await ensureRenderer();
   if (livePlaying?.id !== request.id) return;
@@ -348,6 +469,19 @@ async function startShow(request: LiveRequest): Promise<void> {
 
 function finishShow(): void {
   if (!livePlaying) return;
+  if (warmupPlaying) {
+    warmupPlaying = false;
+    livePlaying = null;
+    currentSpec = null;
+    void resumeIdle();
+    app.dataset.playing = '0';
+    audio.stopShow(0.7);
+    nextAllowedAt = Date.now() + 600;
+    updateChrome();
+    if (hasRealWork()) scheduleNext(600);
+    else scheduleWarmup(WARMUP_GAP_MS);
+    return;
+  }
   const request = livePlaying;
   livePlaying = null;
   currentSpec = null;
@@ -356,6 +490,7 @@ function finishShow(): void {
   audio.stopShow(0.7);
   state.nowPlaying = null;
   nextAllowedAt = Date.now() + 1300;
+  lastActivityAt = Date.now();
   updateChrome();
   void postJSON('/api/live/done', { id: request.id });
   scheduleNext(1300);
@@ -466,6 +601,7 @@ async function bootstrap(): Promise<void> {
     if (!livePlaying && !state.paused && (state.queue.length || state.nowPlaying)) {
       void maybeStartNext();
     }
+    syncWarmup();
   }, 3500);
 }
 
