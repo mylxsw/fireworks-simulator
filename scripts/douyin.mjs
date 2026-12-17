@@ -481,15 +481,9 @@ export function createDouyinService({
         continue;
       }
       const { text, nickname, openId } = pending[index];
-      if (!openId) {
-        result.rejected += 1;
-        metrics.lastReason = '弹幕缺少观众标识，无法去重';
-        continue;
-      }
-
       let outcome;
       try {
-        outcome = await onComment({ user: nickname, text, userId: `douyin:${openId}` });
+        outcome = await onComment({ user: nickname, text, userId: openId ? `douyin:${openId}` : '' });
       } catch (error) {
         console.error('[douyin] 弹幕入队异常', error);
         outcome = { ok: false, reason: '弹幕入队失败' };

@@ -67,14 +67,15 @@ export interface SmokePuff {
   rotationSpeed: number;
   opacity: number;
   baseOpacity: number;
-  warm: number;
   variant: number;
+  phase: number;
   wisp?: boolean;
-  active: boolean;
 }
 
+export const MAX_SMOKE = 1024;
 const GROUND_Y = -3.35;
 const DT = 1 / 120;
+const IDLE_CAMERA_Z = 20.6;
 
 function mkRng(seed: number): () => number {
   let a = seed >>> 0;
@@ -112,11 +113,13 @@ export class ShowSimulation {
   flashY = 0;
   justBurst = false;
   reducedMotion = false;
-  cameraZ = 20.6;
+  cameraZ = IDLE_CAMERA_Z;
   shakeX = 0;
   shakeY = 0;
 
   private rng: () => number = Math.random;
+  private smokeRng: () => number = Math.random;
+  private launchCameraZ = IDLE_CAMERA_Z;
   private accumulator = 0;
   private shellTrailTimer = 0;
   private burstIndex = 0;
@@ -127,14 +130,14 @@ export class ShowSimulation {
 
   launchY = GROUND_Y;
 
-  start(spec: FireworkSpec, reducedMotion: boolean, groundY = GROUND_Y): void {
+  start(spec: FireworkSpec, reducedMotion: boolean, groundY = GROUND_Y, keepSmoke = false): void {
     this.launchY = groundY;
     this.spec = spec;
     this.reducedMotion = reducedMotion;
     this.time = 0;
     this.stars = [];
     this.sparks = [];
-    this.smoke = [];
+    if (!keepSmoke) this.smoke = [];
     this.shells = [];
     this.flash = 0;
     this.flashAge = 0;
@@ -149,7 +152,9 @@ export class ShowSimulation {
     this.satellites = spec.satellites.map((sat) => ({ spec: sat, fired: false }));
     this.pending = [];
     this.rng = mkRng((spec.seed ^ 0x9e3779b9) >>> 0);
-    this.cameraZ = 20.6;
+    this.smokeRng = mkRng((spec.seed ^ 0xc4ceb9fe) >>> 0);
+    this.launchCameraZ = keepSmoke ? this.cameraZ : IDLE_CAMERA_Z;
+    this.cameraZ = this.launchCameraZ;
     this.shakeX = 0;
     this.shakeY = 0;
 
@@ -179,9 +184,27 @@ export class ShowSimulation {
     this.shells = spec.centers?.map(center => ({ ...shell, intensity: 0, x: center.x * 0.55 })) ?? [shell];
   }
 
+  end(keepSmoke = false): void {
+    this.spec = null;
+    this.stars = [];
+    this.sparks = [];
+    this.shells = [];
+    this.flash = 0;
+    this.shakeX = 0;
+    this.shakeY = 0;
+    if (!keepSmoke) this.smoke = [];
+  }
+
   update(delta: number): void {
-    if (!this.spec) return;
     const dt = Math.min(0.05, Math.max(0, delta));
+    if (!this.spec) {
+      this.updateSmoke(dt);
+      // Keep the visible plume in the same framing until it has dispersed.
+      if (!this.smoke.length) {
+        this.cameraZ += (IDLE_CAMERA_Z - this.cameraZ) * (1 - Math.exp(-dt * 2.8));
+      }
+      return;
+    }
     this.accumulator += dt;
     let steps = 0;
     while (this.accumulator >= DT && steps < 8) {
@@ -202,8 +225,8 @@ export class ShowSimulation {
     if (this.time >= spec.burstTime) {
       this.spawnPending();
       this.updateStars(dt);
-      this.updateSmoke(dt);
     }
+    this.updateSmoke(dt);
     this.updateSparks(dt);
 
     this.checkSatellites();
@@ -309,7 +332,7 @@ export class ShowSimulation {
     }
 
     const live = spec.burstY !== undefined;
-    this.addSmoke(this.flashX, center, this.reducedMotion || live ? 6 : 14, live ? 0.45 : 1, live ? 0.62 : 1);
+    this.addSmoke(this.flashX, center, this.reducedMotion ? 4 : 10, live ? 0.68 : 1, live ? 0.72 : 1);
     // All later inscriptions already have absolute spawn times in the same queue.
     if (index > 0) return;
     for (const star of spec.stars) {
@@ -324,20 +347,23 @@ export class ShowSimulation {
   }
 
   private shedSmoke(star: FireworkStar): void {
+    // Leave room for the next burst's core even during a full live batch.
+    if (this.smoke.length >= MAX_SMOKE - 24) return;
     // Sample by distance so the wisps stay continuous as the embers slow.
     const speed = Math.hypot(star.vx, star.vy, star.vz);
     star.smokeDistance = (star.smokeDistance ?? 0) + speed * DT;
-    if (star.smokeDistance < 0.105) return;
-    star.smokeDistance -= 0.105;
-    const curl = 0.105 * Math.sin(19 * star.age + star.seed * 42);
-    const baseOpacity = 0.09 + this.rng() * 0.09;
+    if (star.smokeDistance < 0.16) return;
+    star.smokeDistance -= 0.16;
+    const curl = 0.12 * Math.sin(19 * star.age + star.seed * 42);
+    const rand = this.smokeRng;
     this.smoke.push({
       x: star.x, y: star.y, z: star.z,
-      vx: star.vx * 0.05 + curl, vy: star.vy * 0.05 + 0.04 - curl, vz: star.vz * 0.05,
-      age: 0, life: 1.75 + this.rng() * 0.75, size: 0.18 + this.rng() * 0.11,
-      rotation: this.rng() * Math.PI * 2, rotationSpeed: curl * 4,
-      opacity: 0, baseOpacity, warm: 1, variant: this.smokeVariant++ % 4,
-      active: true, wisp: true,
+      vx: star.vx * 0.09 + curl, vy: star.vy * 0.08 - curl, vz: star.vz * 0.06,
+      age: 0, life: 2.7 + rand() * 1.5, size: 0.23 + rand() * 0.16,
+      rotation: rand() * Math.PI * 2, rotationSpeed: curl * 3,
+      opacity: 0, baseOpacity: 0.13 + rand() * 0.13, variant: this.smokeVariant++ % 4,
+      phase: star.seed * Math.PI * 2,
+      wisp: true,
     });
   }
 
@@ -377,28 +403,30 @@ export class ShowSimulation {
   }
 
   private addSmoke(cx: number, cy: number, count: number, spread: number, sizeScale: number): void {
+    const rand = this.smokeRng;
+    const overflow = this.smoke.length + count - MAX_SMOKE;
+    if (overflow > 0) this.smoke.splice(0, overflow);
     for (let i = 0; i < count; i += 1) {
-      const angle = this.rng() * Math.PI * 2;
-      const radius = this.rng() * 1.25 * spread;
-      const life = 2.2 + this.rng() * 1.3;
-      const baseOpacity = 0.016 + this.rng() * 0.026;
+      const angle = rand() * Math.PI * 2;
+      const radius = rand() * 0.86 * spread;
+      const directionX = Math.cos(angle);
+      const directionY = Math.sin(angle);
       this.smoke.push({
-        x: cx + Math.cos(angle) * radius,
-        y: cy + Math.sin(angle) * radius * 0.7,
-        z: (this.rng() - 0.5) * 2.2,
-        vx: Math.cos(angle) * (0.1 + this.rng() * 0.22) * spread,
-        vy: Math.sin(angle) * (0.1 + this.rng() * 0.2) * spread + 0.06,
-        vz: (this.rng() - 0.5) * 0.08,
+        x: cx + directionX * radius,
+        y: cy + directionY * radius * 0.7,
+        z: (rand() - 0.5) * 2.2,
+        vx: directionX * (0.3 + rand() * 0.65) * spread,
+        vy: directionY * (0.2 + rand() * 0.62) * spread,
+        vz: (rand() - 0.5) * 0.32,
         age: 0,
-        life,
-        size: (1.5 + this.rng() * 2.1) * sizeScale,
-        rotation: this.rng() * Math.PI * 2,
-        rotationSpeed: (this.rng() - 0.5) * 0.18,
-        opacity: baseOpacity,
-        baseOpacity,
-        warm: 0.8,
+        life: 4.1 + rand() * 1.6,
+        size: (0.95 + rand() * 1.7) * sizeScale,
+        rotation: rand() * Math.PI * 2,
+        rotationSpeed: (rand() - 0.5) * 0.48,
+        opacity: 0,
+        baseOpacity: 0.18 + rand() * 0.18,
         variant: this.smokeVariant++ % 4,
-        active: true,
+        phase: angle,
       });
     }
   }
@@ -505,8 +533,10 @@ export class ShowSimulation {
       }
       star.intensity = star.baseIntensity * this.starFade(star);
 
+      if (!this.reducedMotion && !star.hold && star.age < 0.82 && star.seed < (live ? 0.44 : 0.16)) {
+        this.shedSmoke(star);
+      }
       if (live && !star.hold && !this.reducedMotion) {
-        if (star.seed < 0.52 && star.age < 0.94) this.shedSmoke(star);
         // Record real positions along each arc. Shed sparks lose momentum
         // quickly, so the tail follows the turn and keeps falling on its own.
         star.shedTimer -= dt;
@@ -654,30 +684,30 @@ export class ShowSimulation {
   }
 
   private updateSmoke(dt: number): void {
+    let kept = 0;
+    const drag = Math.exp(-dt * 1.42);
     for (const puff of this.smoke) {
-      if (!puff.active) continue;
       puff.age += dt;
-      if (puff.age >= puff.life) {
-        puff.active = false;
-        continue;
-      }
+      if (puff.age >= puff.life) continue;
+      this.smoke[kept++] = puff;
       const t = puff.age / puff.life;
-      puff.x += (puff.vx + 0.24 + 0.07 * Math.sin(puff.y + puff.age)) * dt;
-      puff.y += puff.vy * dt;
+      const wind = 0.36 + 0.16 * Math.sin(puff.y * 0.9 + puff.z * 1.2);
+      const eddy = puff.phase + puff.age * 1.25;
+      puff.x += (puff.vx + wind + 0.13 * Math.sin(eddy)) * dt;
+      puff.y += (puff.vy + 0.17 + 0.08 * Math.cos(eddy)) * dt;
       puff.z += puff.vz * dt;
-      const drag = Math.exp(-dt * 1.42);
       puff.vx *= drag;
       puff.vy *= drag;
       puff.vz *= drag;
-      puff.size += dt * (puff.wisp ? 0.094 : 0.72);
-      puff.rotation += puff.rotationSpeed * dt;
-      puff.warm = Math.max(0, 1 - t * 3.2);
+      puff.size += dt * (puff.wisp ? 0.22 : 0.68) * Math.exp(-puff.age * 0.3);
+      puff.rotation += puff.rotationSpeed * Math.exp(-puff.age * 0.8) * dt;
+      const dilution = 1 + puff.age * (0.42 + 0.16 * puff.age);
       puff.opacity =
         puff.baseOpacity *
-        smoothstep(0, 0.06, t) *
-        (1 - smoothstep(0.58, 1, t)) *
-        (1 + puff.warm * 0.2);
+        smoothstep(0, 0.12, puff.age) *
+        (1 - smoothstep(0.53, 1, t)) / dilution;
     }
+    this.smoke.length = kept;
   }
 
   private updateCamera(): void {
@@ -686,7 +716,7 @@ export class ShowSimulation {
     const t = this.time;
     const intro = smoothstep(0, spec.burstTime + 0.25, t);
     const settle = smoothstep(spec.burstTime, spec.burstTime + 2.2, t);
-    this.cameraZ = 20.6 - intro * 2.6 - settle * 0.35;
+    this.cameraZ = this.launchCameraZ + (IDLE_CAMERA_Z - 2.6 - this.launchCameraZ) * intro - settle * 0.35;
 
     if (this.reducedMotion) {
       this.shakeX = 0;

@@ -640,7 +640,7 @@ function tick(now: number): void {
     if (!resultShown && sim.time >= currentSpec.duration - RESULT_REVEAL_AT) {
       showResult();
     }
-    if (resultShown && sim.time >= currentSpec.duration - RESULT_REVEAL_AT + 0.25) {
+    if (resultShown && sim.time >= currentSpec.duration - RESULT_REVEAL_AT + 0.25 && !sim.smoke.length) {
       rafId = 0;
       lastFrame = 0;
       return;

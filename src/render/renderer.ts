@@ -22,12 +22,11 @@ import {
 } from './shaders';
 import { CAMERA_FOV } from '../firework/types';
 import { DEFAULT_BACKDROP, type BackdropSpec } from '../backdrops';
-import type { ShowSimulation } from '../firework/simulation';
+import { MAX_SMOKE, type ShowSimulation } from '../firework/simulation';
 
 const MAX_STARS = 5200;
-const MAX_SMOKE = 1024;
 const STAR_FLOATS = 13;
-const SMOKE_FLOATS = 10;
+const SMOKE_FLOATS = 13;
 const BLOOM_LEVELS = 5;
 
 // The camera sits low over the water while fireworks burst well above it, so
@@ -262,7 +261,7 @@ export class ShowRenderer {
     gl.vertexAttribDivisor(7, 1);
     gl.bindVertexArray(null);
 
-    // Smoke instancing: pos(3), size(1), rotation(1), opacity(1), layer(1), color(3)
+    // Smoke instancing: pos(3), size(1), rotation(1), opacity(1), layer(1), color(3), evolution(3)
     gl.bindVertexArray(vaoSmoke);
     gl.bindBuffer(gl.ARRAY_BUFFER, smokeCorners);
     gl.enableVertexAttribArray(0);
@@ -289,6 +288,9 @@ export class ShowRenderer {
     gl.enableVertexAttribArray(6);
     gl.vertexAttribPointer(6, 3, gl.FLOAT, false, strideSmoke, 28);
     gl.vertexAttribDivisor(6, 1);
+    gl.enableVertexAttribArray(7);
+    gl.vertexAttribPointer(7, 3, gl.FLOAT, false, strideSmoke, 40);
+    gl.vertexAttribDivisor(7, 1);
     gl.bindVertexArray(null);
 
     this.ready = true;
@@ -515,7 +517,7 @@ export class ShowRenderer {
     const focal = sceneRT.height / (2 * Math.tan((CAMERA_FOV * Math.PI) / 360));
 
     this.burstLights.update(sim, viewProj.m);
-    if (!sim.spec) {
+    if (!sim.spec && !sim.smoke.length) {
       this.renderComposite(sim, camera, aspect);
       return;
     }
@@ -527,9 +529,9 @@ export class ShowRenderer {
     gl.disable(gl.DEPTH_TEST);
     gl.disable(gl.CULL_FACE);
     gl.enable(gl.BLEND);
-    gl.blendFunc(gl.ONE, gl.ONE);
-
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     this.renderSmoke(viewProj.m, sceneRT.width, sceneRT.height, focal);
+    gl.blendFunc(gl.ONE, gl.ONE);
     this.renderStars(viewProj.m, sceneRT.width, sceneRT.height, focal, sim.time);
 
     this.renderBloom();
@@ -690,11 +692,14 @@ export class ShowRenderer {
     const aspect = this.canvas.width / this.canvas.height;
     const data = this.smokeData;
     let count = 0;
-    const cool: [number, number, number] = [0.085, 0.1, 0.125];
+    const ambient = [0.042, 0.046, 0.051];
     for (const puff of sim.smoke) {
-      if (!puff.active || puff.opacity <= 0.001 || count >= MAX_SMOKE) continue;
+      if (puff.opacity <= 0.001 || count >= MAX_SMOKE) continue;
+      const center = projectPoint(viewProj, puff.x, puff.y, puff.z);
+      if (center.w <= 0) continue;
+      const u = 0.5 + center.x / (2 * center.w);
+      const v = 0.5 + center.y / (2 * center.w);
       const base = count * SMOKE_FLOATS;
-      const w = puff.warm;
       data[base] = puff.x;
       data[base + 1] = puff.y;
       data[base + 2] = puff.z;
@@ -702,14 +707,16 @@ export class ShowRenderer {
       data[base + 4] = puff.rotation;
       data[base + 5] = puff.opacity;
       data[base + 6] = puff.variant;
-      const center = projectPoint(viewProj, puff.x, puff.y, puff.z);
-      for (let c = 0; c < 3; c++) data[base + 7 + c] = cool[c] * 0.16;
+      for (let c = 0; c < 3; c++) data[base + 7 + c] = ambient[c];
       for (let i = 0; i < 6; i++) {
-        const dx = (0.5 + center.x / (2 * center.w) - positions[2 * i]) * aspect;
-        const dy = 0.5 + center.y / (2 * center.w) - positions[2 * i + 1];
-        const scatter = (0.11 + w * 0.14) / (1 + 72 * (dx * dx + dy * dy));
+        const dx = (u - positions[2 * i]) * aspect;
+        const dy = v - positions[2 * i + 1];
+        const scatter = 0.48 / (1 + 150 * (dx * dx + dy * dy));
         for (let c = 0; c < 3; c++) data[base + 7 + c] += colors[i * 3 + c] * scatter;
       }
+      data[base + 10] = puff.age;
+      data[base + 11] = puff.age / puff.life;
+      data[base + 12] = puff.phase;
       count += 1;
     }
     return count;
@@ -794,7 +801,7 @@ export class ShowRenderer {
     set2f('uResolution', this.canvas.width, this.canvas.height);
     const spec = this.backdrop;
     gl.uniform1i(gl.getUniformLocation(program, 'uBeach'), Number(spec.id === 'harbor'));
-    gl.uniform1i(gl.getUniformLocation(program, 'uIdle'), Number(!sim.spec));
+    gl.uniform1i(gl.getUniformLocation(program, 'uIdle'), Number(!sim.spec && !sim.smoke.length));
     gl.uniform2fv(gl.getUniformLocation(program, 'uLightPos[0]'), this.burstLights.positions);
     gl.uniform3fv(gl.getUniformLocation(program, 'uLightRGB[0]'), this.burstLights.colors);
     set1f('uTime', performance.now() / 1000);

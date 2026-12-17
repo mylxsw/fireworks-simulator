@@ -87,7 +87,6 @@ const WARMUP_IDLE_DEFAULT_SECONDS = 15;
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 const audio = new ShowAudio();
 const sim = new ShowSimulation();
-const idleScene = new ShowSimulation();
 
 let state: LiveState = {
   paused: false,
@@ -108,6 +107,7 @@ let warmupPlaying = false;
 let currentSpec: FireworkSpec | null = null;
 let currentColor: ColorId = 'gold';
 let idleCity: BackdropSpec | null = null;
+let sceneCity: BackdropSpec | null = null;
 let rafId = 0;
 let lastFrame = 0;
 let nextPending = false;
@@ -187,7 +187,9 @@ async function resumeIdle(): Promise<void> {
     return;
   }
   if (!(await instance.setBackdrop(city)) || livePlaying || city !== idleCity) return;
-  instance.render(idleScene);
+  if (sceneCity !== city) sim.smoke = [];
+  sceneCity = city;
+  instance.render(sim);
   app.dataset.rendered = '1';
   startLoop();
 }
@@ -273,7 +275,7 @@ async function startWarmup(): Promise<void> {
 let featured = 0;
 
 function updateChrome(): void {
-  queueCountEl.textContent = `排队 ${state.queue.length} 人`;
+  queueCountEl.textContent = `排队 ${state.queue.length} 条`;
   playedCountEl.textContent = `已放 ${state.playedCount} 轮`;
 
   if (state.paused) {
@@ -292,7 +294,7 @@ function updateChrome(): void {
       liveNowUser.textContent = '发弹幕「烟花 新年快乐」放你自己的烟花';
       liveNowText.textContent = livePlaying.text;
       liveNowMeta.textContent = state.queue.length
-        ? `已有 ${state.queue.length} 人排队，这一发放完就轮到你`
+        ? `已有 ${state.queue.length} 条弹幕等待播放`
         : '轮到你的弹幕时，会立刻接上这一发';
     } else {
       const group = livePlaying.members ?? [livePlaying];
@@ -364,7 +366,8 @@ function tick(now: number): void {
   if (!currentSpec) {
     if (!lastFrame || delta >= 1 / 30 - 0.001) {
       lastFrame = now;
-      renderer?.render(idleScene);
+      sim.update(delta);
+      renderer?.render(sim);
     }
     rafId = requestAnimationFrame(tick);
     return;
@@ -391,6 +394,7 @@ function failShow(request: LiveRequest, message: string): void {
     warmupPlaying = false;
     livePlaying = null;
     currentSpec = null;
+    sim.end();
     app.dataset.playing = '0';
     void resumeIdle();
     audio.stopShow(0.2);
@@ -402,6 +406,7 @@ function failShow(request: LiveRequest, message: string): void {
   if (livePlaying?.id === request.id) livePlaying = null;
   if (state.nowPlaying?.id === request.id) state.nowPlaying = null;
   currentSpec = null;
+  sim.end();
   app.dataset.playing = '0';
   void resumeIdle();
   audio.stopShow(0.2);
@@ -457,7 +462,8 @@ async function startShow(request: LiveRequest, warmup: WarmupEffect | null = nul
   currentSpec = spec;
   hideNotice();
   instance.resize();
-  sim.start(spec, reducedMotion, citySpec.launchY);
+  sim.start(spec, reducedMotion, citySpec.launchY, sceneCity === citySpec);
+  sceneCity = citySpec;
   instance.render(sim);
   app.dataset.playing = '1';
   startLoop();
@@ -472,6 +478,7 @@ async function startShow(request: LiveRequest, warmup: WarmupEffect | null = nul
         spec.satellites.map((satellite) => satellite.delay),
         spec.coastTime,
         spec.centers?.slice(1).map(center => center.delay),
+        false,
       );
     }
   });
@@ -483,6 +490,7 @@ function finishShow(): void {
     warmupPlaying = false;
     livePlaying = null;
     currentSpec = null;
+    sim.end(true);
     void resumeIdle();
     app.dataset.playing = '0';
     audio.stopShow(0.7);
@@ -495,6 +503,7 @@ function finishShow(): void {
   const request = livePlaying;
   livePlaying = null;
   currentSpec = null;
+  sim.end(true);
   void resumeIdle();
   app.dataset.playing = '0';
   audio.stopShow(0.7);
@@ -515,6 +524,7 @@ function abortShow(): void {
   if (!livePlaying) return;
   livePlaying = null;
   currentSpec = null;
+  sim.end();
   void resumeIdle();
   app.dataset.playing = '0';
   audio.stopShow(0.3);

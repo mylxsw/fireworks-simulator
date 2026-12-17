@@ -682,8 +682,7 @@
           <h2>手动发一条弹幕 <small>本地测试 / 补发</small></h2>
           <p class="hint">
             用于本地演示或手动补发。真实直播弹幕由下方「直播弹幕接入」接收；外部服务也可以调用
-            <code>POST /api/live/messages</code>，参数为 <code>{ user, userId, text }</code>，其中
-            <code>userId</code> 用于排队去重。
+            <code>POST /api/live/messages</code>，参数为 <code>{ user, text }</code>。
           </p>
           <form id="sendForm">
             <label class="field">
@@ -715,7 +714,7 @@
         </section>
 
         <section class="card">
-          <h2>当前演出 <small id="queueSummary">排队 0 人</small></h2>
+          <h2>当前演出 <small id="queueSummary">排队 0 条</small></h2>
           <div class="now-box" id="nowBox">
             <span class="now-empty">暂无演出</span>
           </div>
@@ -749,11 +748,10 @@
         <form id="batchSettings" class="card settings">
           <h2>多人合放 <small id="saveStatus" role="status"></small></h2>
           <label class="toggle">合并下一轮弹幕<input name="together" type="checkbox" /></label>
-          <label class="toggle">每轮人数上限<input class="input" type="number" name="size" min="1" max="6" step="1" required /></label>
+          <label class="toggle">每轮弹幕上限<input class="input" type="number" name="size" min="1" max="6" step="1" required /></label>
           <label class="toggle">最多待播批次<input class="input" type="number" name="batches" min="1" max="10" step="1" required /></label>
           <label class="toggle">等待提醒（秒）<input class="input" type="number" name="target" min="1" max="120" step="1" required /></label>
           <label class="toggle">轮次间隔（秒）<input class="input" type="number" name="gap" min="0" max="10" step="0.1" required /></label>
-          <label class="toggle">同一观众冷却（秒）<input class="input" type="number" name="cooldown" min="0" max="300" step="1" required /></label>
           <label class="toggle">Jev 每次最多判断（条）<input class="input" type="number" name="jevSize" min="1" max="16" step="1" required /></label>
           <label class="toggle">Jev 收集时间（毫秒）<input class="input" type="number" name="jevWindow" min="0" max="500" step="1" required /></label>
           <p class="hint">设置对后续批次生效，重启服务后恢复默认。Jev 每次设为 1 条可切回逐条判断。</p>
@@ -830,15 +828,15 @@
         </section>
 
         <section class="card queue-card">
-          <h2>排队列表 <small id="queueCount">0 人</small></h2>
+          <h2>排队列表 <small id="queueCount">0 条</small></h2>
           <p class="hint" id="waitInfo"></p>
           <ol class="queue-list" id="queueList"></ol>
-          <p class="empty" id="queueEmpty">还没有人排队</p>
+          <p class="empty" id="queueEmpty">暂无待播弹幕</p>
         </section>
       </main>
 
       <footer class="footer">
-        <span>发送格式：<code>烟花 内容</code>、<code>烟花：内容</code> 或 <code>烟花，内容</code>（兼容全角/半角的中英文空格、冒号、逗号）；启用 Jev 意图识别后可直接评论自然语言请求。最多 12 个字符，同一观众同时只能排一单。</span>
+        <span>发送格式：<code>烟花 内容</code>、<code>烟花：内容</code> 或 <code>烟花，内容</code>（兼容全角/半角的中英文空格、冒号、逗号）；启用 Jev 意图识别后可直接评论自然语言请求。展示内容最多 12 个字符。</span>
         <span>直播画面供 OBS 浏览器源使用；操作台不要放进直播画面。真实弹幕支持官方回调或 DyHub 中台，可在操作台切换。</span>
       </footer>
     </div>
@@ -857,7 +855,6 @@
         const sendForm = $('sendForm');
         const userInput = $('userInput');
         const contentInput = $('contentInput');
-        const sendBtn = $('sendBtn');
         const feedback = $('feedback');
         const quick = $('quick');
         const nowBox = $('nowBox');
@@ -1366,8 +1363,8 @@
           }
           queueList.textContent = '';
           queueEmpty.hidden = state.queue.length > 0;
-          queueCount.textContent = `${state.queue.length} 人`;
-          queueSummary.textContent = `排队 ${state.queue.length} 人 · 已放 ${state.playedCount} 轮`;
+          queueCount.textContent = `${state.queue.length} 条`;
+          queueSummary.textContent = `排队 ${state.queue.length} 条 · 已放 ${state.playedCount} 轮`;
           clearBtn.disabled = state.queue.length === 0;
 
           const fragment = document.createDocumentFragment();
@@ -1561,6 +1558,7 @@
           };
         }
 
+        let latestSubmission = 0;
         sendForm.addEventListener('submit', async (event) => {
           event.preventDefault();
           const user = userInput.value.trim() || '测试观众';
@@ -1571,7 +1569,9 @@
             return;
           }
 
-          sendBtn.disabled = true;
+          const submission = ++latestSubmission;
+          contentInput.value = '';
+          contentInput.focus();
           setFeedback('正在加入队列…');
           try {
             const response = await api('/api/live/messages', {
@@ -1581,16 +1581,13 @@
             });
             const data = await response.json().catch(() => ({}));
             if (!response.ok || !data.ok) {
-              throw new Error(data.reason || '加入失败');
+              throw new Error(data.reason || '请重试');
             }
-            contentInput.value = '';
-            setFeedback(`已加入队列：烟花 ${content}`, 'ok');
-            contentInput.focus();
+            if (submission === latestSubmission) setFeedback(`已加入队列：烟花 ${content}`, 'ok');
           } catch (error) {
             console.error(error);
-            setFeedback(error.message || '加入失败', 'error');
-          } finally {
-            sendBtn.disabled = false;
+            if (submission === latestSubmission && !contentInput.value) contentInput.value = content;
+            setFeedback(`「烟花 ${content}」加入失败：${error.message || '请重试'}`, 'error');
           }
         });
 

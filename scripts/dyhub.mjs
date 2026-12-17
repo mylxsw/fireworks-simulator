@@ -418,12 +418,13 @@ export function createDyhubService({
     const text = extractChatText(data);
     const nickname = typeof user.nickname === 'string' ? user.nickname : '';
     const userIdRaw = String(user.id ?? user.secUid ?? '').trim();
+    const userId = userIdRaw ? `dyhub:${userIdRaw}` : '';
     metrics.lastCommentAt = receivedAt;
 
     let matched = false;
     if (text) {
       try {
-        matched = Boolean(await matchesCommand(text, userIdRaw ? `dyhub:${userIdRaw}` : ''));
+        matched = Boolean(await matchesCommand(text, userId));
       } catch {
         matched = false;
       }
@@ -431,13 +432,10 @@ export function createDyhubService({
 
     if (!matched) {
       result.ignored += 1;
-    } else if (!userIdRaw) {
-      result.rejected += 1;
-      metrics.lastReason = '弹幕缺少观众标识，无法去重';
     } else {
       let outcome;
       try {
-        outcome = await onComment({ user: nickname, text, userId: `dyhub:${userIdRaw}` });
+        outcome = await onComment({ user: nickname, text, userId });
       } catch (error) {
         console.error('[dyhub] 弹幕入队异常', error);
         outcome = { ok: false, reason: '弹幕入队失败' };

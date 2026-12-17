@@ -219,7 +219,7 @@ test('task errors from dyhub and network failures are mapped clearly', async () 
 
 test('signed chat callbacks filter, deduplicate and report counts', async () => {
   const { service, comments, outcomes } = createHarness();
-  outcomes.push({ ok: true }, { ok: false, reason: '排队的人有点多，稍后再来' });
+  outcomes.push({ ok: true }, { ok: true }, { ok: false, reason: '待播队列已满，稍后再来' });
 
   const send = (payload, secret = BASE_ENV.DYHUB_WEBHOOK_SECRET) => {
     const rawBody = JSON.stringify(payload);
@@ -238,9 +238,8 @@ test('signed chat callbacks filter, deduplicate and report counts', async () => 
   assert.deepEqual((await send(first)).body, { ok: true, accepted: 0, duplicates: 1, ignored: 0, rejected: 0 });
   assert.deepEqual(
     (await send(event({ id: 'e3', user: { nickname: '匿名' }, data: { content: '烟花 平安喜乐' } }))).body,
-    { ok: true, accepted: 0, duplicates: 0, ignored: 0, rejected: 1 },
+    { ok: true, accepted: 1, duplicates: 0, ignored: 0, rejected: 0 },
   );
-  assert.equal(service.status().metrics.lastReason, '弹幕缺少观众标识，无法去重');
   assert.deepEqual(
     (await send(event({ id: 'e4', user: { id: 'u3', nickname: '小红' }, data: { content: '烟花 心想事成' } }))).body,
     { ok: true, accepted: 0, duplicates: 0, ignored: 0, rejected: 1 },
@@ -252,16 +251,17 @@ test('signed chat callbacks filter, deduplicate and report counts', async () => 
 
   assert.deepEqual(comments, [
     { user: '小明', text: '烟花 新年快乐', userId: 'dyhub:u1' },
+    { user: '匿名', text: '烟花 平安喜乐', userId: '' },
     { user: '小红', text: '烟花 心想事成', userId: 'dyhub:u3' },
   ]);
   const status = service.status();
-  assert.equal(status.metrics.accepted, 1);
+  assert.equal(status.metrics.accepted, 2);
   assert.equal(status.metrics.duplicates, 1);
   assert.equal(status.metrics.ignored, 2);
-  assert.equal(status.metrics.rejected, 2);
+  assert.equal(status.metrics.rejected, 1);
   assert.equal(status.metrics.lastCommentAt, NOW);
   assert.equal(status.metrics.lastAcceptedAt, NOW);
-  assert.equal(status.metrics.lastReason, '排队的人有点多，稍后再来');
+  assert.equal(status.metrics.lastReason, '待播队列已满，稍后再来');
 });
 
 test('chat callbacks translate Douyin emoji placeholders and rich parts', async () => {
@@ -572,7 +572,7 @@ test('live server switches modes and ingests signed dyhub webhooks end to end', 
     user: { id: 'open-a', nickname: '小明' },
     data: { content: '烟花 新年快乐' },
   });
-  const second = event({ id: 'e2e-3', user: { id: 'open-b', nickname: '小红' }, data: { content: '烟花：平安喜乐' } });
+  const second = event({ id: 'e2e-3', user: first.user, data: { content: '烟花：平安喜乐' } });
 
   const firstResponse = await sendEvent(first);
   assert.equal(firstResponse.status, 200);
@@ -645,7 +645,7 @@ test('live server switches modes and ingests signed dyhub webhooks end to end', 
     liveState.queue.map((item) => [item.user, item.text]),
     [
       ['小明', '新年快乐'],
-      ['小红', '平安喜乐'],
+      ['小明', '平安喜乐'],
       ['小晴', '🫰'],
       ['阿乐😀', '🫰'],
       ['手动观众', '🫰🌹'],

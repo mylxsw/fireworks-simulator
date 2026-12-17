@@ -1,7 +1,7 @@
 import { createServer } from 'node:http';
 import { createReadStream, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { stat } from 'node:fs/promises';
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { dirname, extname, resolve, sep } from 'node:path';
 import { parseEnv } from 'node:util';
 import { DOUYIN_CALLBACK_PATH, DouyinError, createDouyinService } from './douyin.mjs';
@@ -39,8 +39,6 @@ const BLOCKLIST = (process.env.LIVE_BLOCKLIST || '')
   .map((word) => word.trim())
   .filter(Boolean);
 
-const fireworkIntent = createFireworkIntentClassifier({ canSend: () => state.queue.length < capacity() });
-
 const CITIES = [
   { id: 'harbor', name: '夜海' },
   { id: 'hongyadong', name: '重庆 · 洪崖洞' },
@@ -65,14 +63,13 @@ function defaultWarmup() {
 }
 
 const settings = {
-  together: true, size: 5, batches: 2, target: 10, gap: 1.3, cooldown: 15,
+  together: true, size: 5, batches: 2, target: 10, gap: 1.3,
   jevSize: 8, jevWindow: 120,
 };
 const limits = {
   size: [1, 6], batches: [1, 10], target: [1, 120], gap: [0, 10],
-  cooldown: [0, 300], jevSize: [1, 16], jevWindow: [0, 500],
+  jevSize: [1, 16], jevWindow: [0, 500],
 };
-const lastPlayed = new Map();
 const batchSize = () => settings.together ? settings.size : 1;
 const capacity = () => Math.min(MAX_QUEUE, batchSize() * settings.batches);
 // Seconds from launch. Vary the beat slightly and leave the last inscription time to fade.
@@ -94,6 +91,8 @@ const state = {
   playedCount: 0,
   warmup: defaultWarmup(),
 };
+const hasQueueSpace = () => state.queue.length < capacity();
+const fireworkIntent = createFireworkIntentClassifier({ canSend: hasQueueSpace });
 
 const sseClients = new Set();
 
@@ -105,15 +104,6 @@ function sanitizeUser(value) {
     .replace(/\s+/g, ' ')
     .trim();
   return truncateGraphemes(raw, 24) || '匿名观众';
-}
-
-function hashUserId(value) {
-  const raw = String(value ?? '')
-    .normalize('NFKC')
-    .replace(/[\u0000-\u001f\u007f]/g, '')
-    .trim();
-  if (!raw) return '';
-  return `id:${createHash('sha256').update(raw).digest('hex').slice(0, 24)}`;
 }
 
 const DANMAKU_COMMAND_RE = /^#?\s*烟花\s*[:：,，]?\s*(.*)$/u;
@@ -128,23 +118,11 @@ function normalizeDanmakuInput(value) {
   return replaceDouyinEmojiPlaceholders(normalized);
 }
 
-function unavailableReason(userKey, now) {
-  if (state.queue.length >= capacity()) return '排队的人有点多，稍后再来';
-  if (state.queue.some(item => item.userKey === userKey) ||
-      state.nowPlaying?.members.some(item => item.userKey === userKey)) {
-    return '你已经在排队啦，等这发放完再来';
-  }
-  if (now - (lastPlayed.get(userKey) ?? 0) < settings.cooldown * 1000) {
-    return '刚放过烟花，稍后再来';
-  }
-  return '';
-}
-
-async function matchesDanmaku(value, userId) {
+async function matchesDanmaku(value) {
   const raw = normalizeDanmakuInput(value);
   if (!raw) return false;
   if (DANMAKU_COMMAND_RE.test(raw)) return true;
-  if (!userId || unavailableReason(hashUserId(userId), Date.now())) return false;
+  if (!hasQueueSpace()) return false;
   if (!parseDanmaku(raw, { loose: true }).ok) return false;
   const decision = await fireworkIntent.classify(raw, danmakuMode === 'official' ? 1600 : undefined);
   return Boolean(decision.ok && decision.accepted);
@@ -291,22 +269,15 @@ function broadcastState() {
   broadcast(statePayload());
 }
 
-function addMessage(userValue, textValue, userIdValue, options) {
+function addMessage(userValue, textValue, options) {
   const parsed = parseDanmaku(textValue, options);
   if (!parsed.ok) return parsed;
-
-  const user = sanitizeUser(userValue);
-  const userKey = hashUserId(userIdValue) || user.toLocaleLowerCase('zh-CN');
-  const now = Date.now();
-
-  const reason = unavailableReason(userKey, now);
-  if (reason) return { ok: false, reason };
+  if (!hasQueueSpace()) return { ok: false, reason: '待播队列已满，稍后再来' };
   const request = {
     id: randomUUID(),
-    user,
-    userKey,
+    user: sanitizeUser(userValue),
     text: parsed.content,
-    createdAt: now,
+    createdAt: Date.now(),
     index: 0,
   };
   state.queue.push(request);
@@ -333,10 +304,6 @@ function claimNext() {
   }
 
   const startedAt = Date.now();
-  for (const [key, time] of lastPlayed) {
-    if (startedAt - time >= 300000) lastPlayed.delete(key);
-  }
-  for (const member of members) lastPlayed.set(member.userKey, startedAt);
   state.playedCount += 1;
   state.nowPlaying = {
     ...request,
@@ -367,7 +334,9 @@ function applyControl(body) {
   const action = String(body.action || '');
   switch (action) {
     case 'settings': {
-      const next = { ...settings, ...body.settings };
+      // Older clients may still send cooldown alongside current playback settings.
+      const { cooldown: _cooldown, ...updates } = body.settings ?? {};
+      const next = { ...settings, ...updates };
       if (typeof next.together !== 'boolean' || Object.keys(next).length !== Object.keys(settings).length ||
           Object.entries(limits).some(([key, [min, max]]) => {
             const value = next[key];
@@ -446,13 +415,13 @@ function applyControl(body) {
 
 const douyin = createDouyinService({
   env: process.env,
-  onComment: ({ user, text, userId }) => addMessage(user, text, userId, { loose: true }),
+  onComment: ({ user, text }) => addMessage(user, text, { loose: true }),
   matchesCommand: matchesDanmaku,
 });
 
 const dyhub = createDyhubService({
   env: process.env,
-  onComment: ({ user, text, userId }) => addMessage(user, text, userId, { loose: true }),
+  onComment: ({ user, text }) => addMessage(user, text, { loose: true }),
   matchesCommand: matchesDanmaku,
 });
 
@@ -815,7 +784,7 @@ async function handleApi(req, res, url) {
   if (pathname === '/api/live/messages' && req.method === 'POST') {
     try {
       const body = await readJson(req);
-      const result = addMessage(body.user, body.text, body.userId);
+      const result = addMessage(body.user, body.text);
       respondJson(res, 200, result);
     } catch {
       respondJson(res, 400, { ok: false, reason: '请求内容无法解析' });

@@ -1,4 +1,5 @@
 import { BURST_TIME, TARGET_TIME } from '../firework/types';
+import { makeFireworkSounds } from './fireworks';
 
 type AudioFactory = () => AudioContext;
 
@@ -85,6 +86,9 @@ export class ShowAudio {
   private chimeDelaySend: GainNode | null = null;
   private ambientNodes: AudioScheduledSourceNode[] = [];
   private noise: AudioBuffer | null = null;
+  private fireworks: ReturnType<typeof makeFireworkSounds> | null = null;
+  private liftVariant = 0;
+  private burstVariant = 0;
   private createContext: AudioFactory;
 
   constructor(createContext?: AudioFactory) {
@@ -127,7 +131,7 @@ export class ShowAudio {
     return this.enabled;
   }
 
-  playShow(burstTime = BURST_TIME, satelliteDelays: number[] = [], coastTime = 0, followUps: number[] = []): void {
+  playShow(burstTime = BURST_TIME, satelliteDelays: number[] = [], coastTime = 0, followUps: number[] = [], withMusic = true): void {
     if (!this.enabled) return;
     const ctx = this.ensure();
     if (!ctx) return;
@@ -135,20 +139,19 @@ export class ShowAudio {
       void ctx.resume();
     }
     this.stopShow(0.05);
+    this.fireworks ??= makeFireworkSounds(ctx);
 
     const start = ctx.currentTime + 0.08;
     const burst = start + burstTime;
     const showGain = ctx.createGain();
     showGain.gain.value = 1;
     showGain.connect(this.master!);
-    const reverbSend = ctx.createGain();
-    reverbSend.gain.value = 0.2;
-    showGain.connect(reverbSend);
-    reverbSend.connect(this.reverb!);
     this.showGain = showGain;
 
-    const music = this.scheduleMusic(showGain, start);
-    this.scheduleChimes(music, start, burst, satelliteDelays);
+    if (withMusic) {
+      const music = this.scheduleMusic(showGain, start);
+      this.scheduleChimes(music, start, burst);
+    }
     this.scheduleLaunch(ctx, showGain, start, burst - coastTime);
     this.scheduleBurst(ctx, showGain, burst, 1);
     for (const delay of followUps) {
@@ -197,6 +200,7 @@ export class ShowAudio {
     this.reverb = null;
     this.delay = null;
     this.noise = null;
+    this.fireworks = null;
   }
 
   private ensure(): AudioContext | null {
@@ -280,7 +284,7 @@ export class ShowAudio {
   private scheduleMusic(destination: AudioNode, start: number): AudioNode {
     const ctx = this.ctx!;
     const music = ctx.createGain();
-    music.gain.value = 1;
+    music.gain.value = 0.62;
     music.connect(destination);
     const reverbSend = ctx.createGain();
     reverbSend.gain.value = 0.3;
@@ -307,15 +311,8 @@ export class ShowAudio {
     music: AudioNode,
     start: number,
     burst: number,
-    satelliteDelays: number[],
   ): void {
     const send = this.chimeDelaySend;
-    this.playBell(music, send, burst + 0.2, 86, 0.04, 0);
-    const satelliteNotes = [81, 83, 78];
-    satelliteDelays.forEach((delay, index) => {
-      const pan = ((index % 2) * 2 - 1) * 0.4;
-      this.playBell(music, send, burst + delay + 0.07, satelliteNotes[index % 3], 0.028, pan);
-    });
     const lock = burst + TARGET_TIME;
     [74, 81, 83, 86, 90].forEach((midi, index) => {
       this.playBell(music, send, lock + index * 0.11, midi, 0.018 + index * 0.003, (index - 2) * 0.26);
@@ -522,174 +519,39 @@ export class ShowAudio {
     ctx: AudioContext,
     destination: AudioNode,
     start: number,
-    burst: number,
+    cutoff: number,
   ): void {
-    const duration = Math.max(0.3, burst - start);
-    const whistle = ctx.createOscillator();
-    whistle.type = 'triangle';
-    whistle.frequency.setValueAtTime(180, start);
-    whistle.frequency.exponentialRampToValueAtTime(760, burst - 0.02);
-    const filter = ctx.createBiquadFilter();
-    filter.type = 'bandpass';
-    filter.Q.value = 0.85;
-    filter.frequency.setValueAtTime(820, start);
-    filter.frequency.exponentialRampToValueAtTime(2300, burst - 0.02);
+    const lifts = this.fireworks!.lifts;
+    const buffer = lifts[this.liftVariant++ % lifts.length];
+    const time = start + 0.035;
+    const duration = Math.min(buffer.duration, cutoff - time);
+    if (duration <= 0) return;
+
+    const source = ctx.createBufferSource();
+    source.buffer = buffer;
     const gain = ctx.createGain();
-    gain.gain.setValueAtTime(0.0001, start);
-    gain.gain.exponentialRampToValueAtTime(0.045, start + Math.min(0.18, duration * 0.4));
-    gain.gain.setValueAtTime(0.045, Math.max(start + 0.2, burst - 0.18));
-    gain.gain.exponentialRampToValueAtTime(0.0001, burst + 0.03);
-    whistle.connect(filter);
-    filter.connect(gain);
+    gain.gain.setValueAtTime(0.75, time);
+    gain.gain.setValueAtTime(0.75, time + Math.max(0, duration - 0.065));
+    gain.gain.linearRampToValueAtTime(0, time + duration);
+    source.connect(gain);
     gain.connect(destination);
-    whistle.start(start);
-    whistle.stop(burst + 0.05);
-
-    const sub = ctx.createOscillator();
-    sub.type = 'sine';
-    sub.frequency.setValueAtTime(62, start);
-    sub.frequency.linearRampToValueAtTime(118, burst);
-    const subGain = ctx.createGain();
-    subGain.gain.setValueAtTime(0.0001, start);
-    subGain.gain.exponentialRampToValueAtTime(0.04, start + 0.2);
-    subGain.gain.exponentialRampToValueAtTime(0.0001, burst + 0.04);
-    sub.connect(subGain);
-    subGain.connect(destination);
-    sub.start(start);
-    sub.stop(burst + 0.06);
-
-    if (!this.noise) return;
-    const whoosh = ctx.createBufferSource();
-    whoosh.buffer = this.noise;
-    const band = ctx.createBiquadFilter();
-    band.type = 'bandpass';
-    band.Q.value = 0.7;
-    band.frequency.setValueAtTime(480, start);
-    band.frequency.exponentialRampToValueAtTime(1700, burst);
-    const whooshGain = ctx.createGain();
-    whooshGain.gain.setValueAtTime(0.0001, start);
-    whooshGain.gain.linearRampToValueAtTime(0.04, start + duration * 0.8);
-    whooshGain.gain.exponentialRampToValueAtTime(0.0001, burst + 0.05);
-    whoosh.connect(band);
-    band.connect(whooshGain);
-    whooshGain.connect(destination);
-    whoosh.start(start);
-    whoosh.stop(burst + 0.08);
+    source.start(time, 0, duration);
   }
 
   private scheduleBurst(
     ctx: AudioContext,
     destination: AudioNode,
     burst: number,
-    scale = 1,
+    scale: number,
   ): void {
-    const bus = ctx.createGain();
-    bus.gain.value = scale;
-    bus.connect(destination);
-
-    const boom = ctx.createOscillator();
-    boom.type = 'sine';
-    boom.frequency.setValueAtTime(126, burst);
-    boom.frequency.exponentialRampToValueAtTime(33, burst + 0.7);
-    const boomGain = ctx.createGain();
-    boomGain.gain.setValueAtTime(0.0001, burst);
-    boomGain.gain.exponentialRampToValueAtTime(0.55, burst + 0.012);
-    boomGain.gain.exponentialRampToValueAtTime(0.0001, burst + 1.05);
-    boom.connect(boomGain);
-    boomGain.connect(bus);
-    boom.start(burst);
-    boom.stop(burst + 1.1);
-
-    if (this.noise) {
-      const crack = ctx.createBufferSource();
-      crack.buffer = this.noise;
-      const crackFilter = ctx.createBiquadFilter();
-      crackFilter.type = 'highpass';
-      crackFilter.frequency.value = 900;
-      const crackGain = ctx.createGain();
-      crackGain.gain.setValueAtTime(0.0001, burst);
-      crackGain.gain.exponentialRampToValueAtTime(0.14, burst + 0.006);
-      crackGain.gain.exponentialRampToValueAtTime(0.0001, burst + 0.11);
-      crack.connect(crackFilter);
-      crackFilter.connect(crackGain);
-      crackGain.connect(bus);
-      crack.start(burst);
-      crack.stop(burst + 0.13);
-
-      const body = ctx.createBufferSource();
-      body.buffer = this.noise;
-      const lowpass = ctx.createBiquadFilter();
-      lowpass.type = 'lowpass';
-      lowpass.frequency.setValueAtTime(2200, burst);
-      lowpass.frequency.exponentialRampToValueAtTime(160, burst + 0.7);
-      lowpass.Q.value = 0.9;
-      const bodyGain = ctx.createGain();
-      bodyGain.gain.setValueAtTime(0.0001, burst);
-      bodyGain.gain.exponentialRampToValueAtTime(0.34, burst + 0.015);
-      bodyGain.gain.exponentialRampToValueAtTime(0.0001, burst + 1);
-      body.connect(lowpass);
-      lowpass.connect(bodyGain);
-      bodyGain.connect(bus);
-      body.start(burst);
-      body.stop(burst + 1.1);
-
-      const sizzle = ctx.createBufferSource();
-      sizzle.buffer = this.noise;
-      const highpass = ctx.createBiquadFilter();
-      highpass.type = 'highpass';
-      highpass.frequency.value = 4800;
-      const sizzleGain = ctx.createGain();
-      sizzleGain.gain.setValueAtTime(0.0001, burst);
-      sizzleGain.gain.exponentialRampToValueAtTime(0.035, burst + 0.055);
-      sizzleGain.gain.exponentialRampToValueAtTime(0.0001, burst + 1.5);
-      sizzle.connect(highpass);
-      highpass.connect(sizzleGain);
-      sizzleGain.connect(bus);
-      sizzle.start(burst);
-      sizzle.stop(burst + 1.6);
-    }
-
-    const grains = Math.round(18 * Math.min(1.1, scale + 0.2));
-    for (let i = 0; i < grains; i += 1) {
-      const time = burst + 0.12 + Math.random() * 1.9;
-      this.scheduleCrackle(ctx, bus, time);
-    }
-    const chimes = scale >= 0.9 ? 5 : 3;
-    for (let i = 0; i < chimes; i += 1) {
-      const time = burst + 0.15 + Math.random() * 1.25;
-      this.scheduleChimeNote(ctx, bus, time);
-    }
-  }
-
-  private scheduleCrackle(ctx: AudioContext, destination: AudioNode, time: number): void {
-    if (!this.noise) return;
-    const length = 0.018 + Math.random() * 0.05;
+    const bursts = this.fireworks!.bursts;
     const source = ctx.createBufferSource();
-    source.buffer = this.noise;
-    const band = ctx.createBiquadFilter();
-    band.type = 'bandpass';
-    band.frequency.value = 2000 + Math.random() * 3600;
-    band.Q.value = 3 + Math.random() * 3;
+    source.buffer = bursts[this.burstVariant++ % bursts.length];
     const gain = ctx.createGain();
-    const peak = 0.008 + Math.random() * 0.028;
-    gain.gain.setValueAtTime(0.0001, time);
-    gain.gain.exponentialRampToValueAtTime(peak, time + 0.004);
-    gain.gain.exponentialRampToValueAtTime(0.0001, time + length);
-    const panner = ctx.createStereoPanner();
-    panner.pan.value = Math.random() * 1.4 - 0.7;
-    source.connect(band);
-    band.connect(gain);
-    gain.connect(panner);
-    panner.connect(destination);
-    source.start(time);
-    source.stop(time + length + 0.01);
-  }
-
-  private scheduleChimeNote(ctx: AudioContext, destination: AudioNode, time: number): void {
-    const notes = [74, 76, 78, 81, 83, 86];
-    const midi = notes[Math.floor(Math.random() * notes.length)];
-    const level = 0.012 + Math.random() * 0.02;
-    const pan = Math.random() * 1.2 - 0.6;
-    this.playBell(destination, this.chimeDelaySend, time, midi, level, pan);
+    gain.gain.value = scale;
+    source.connect(gain);
+    gain.connect(destination);
+    // The flash reaches the viewer first. The quieter satellites feel farther away.
+    source.start(burst + 0.075 + (1 - scale) * 0.09);
   }
 }

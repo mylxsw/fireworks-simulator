@@ -398,15 +398,30 @@ test('default firework commands accept Chinese and English separators in full an
   assert.equal((await settings({ size: 7 })).ok, false);
   assert.equal((await settings({ size: 1, batches: 1 })).ok, true);
   assert.equal((await post('next')).members.length, 5);
-  assert.equal((await post('messages', { user: '路人', text: '烟花 测试' })).ok, false);
+  assert.deepEqual(await post('messages', { user: '路人', text: '烟花 测试' }), {
+    ok: false, reason: '待播队列已满，稍后再来',
+  });
   assert.equal((await post('done', { id: show.id })).ok, true);
   const sixth = await post('next');
   assert.equal(sixth.text, cases[5][1]);
   assert.equal(sixth.members.length, 1);
   await post('control', { action: 'skip' });
-  assert.equal((await post('next')).text, cases[6][1]);
-  const repeat = await post('messages', { userId: 'dyhub:u-default-2', text: '烟花 再来' });
-  assert.match(repeat.reason, /稍后再来/);
+  const seventh = await post('next');
+  assert.equal(seventh.text, cases[6][1]);
+  assert.equal((await post('done', { id: seventh.id })).ok, true);
+
+  assert.equal((await settings({ size: 3, batches: 1, cooldown: 300 })).ok, true);
+  const updated = await (await fetch(`${base}/api/live/state`)).json();
+  assert.equal('cooldown' in updated.settings, false);
+  const manual = { user: '观众2', text: '烟花 再来' };
+  const afterPlaying = await post('messages', { ...manual, userId: 'dyhub:u-default-2' });
+  assert.equal(afterPlaying.ok, true);
+  const submissions = await Promise.all([post('messages', manual), post('messages', manual)]);
+  assert.ok(submissions.every(result => result.ok));
+  const encore = await post('next');
+  assert.deepEqual(encore.members.map(item => item.text), ['再来', '再来', '再来']);
+  assert.equal(new Set(encore.members.map(item => item.id)).size, 3);
+  assert.equal((await post('messages', manual)).ok, true);
 });
 
 test('live server classifies arbitrary danmaku with Jev and keeps legacy commands as a shortcut', async (t) => {
@@ -512,6 +527,10 @@ test('live server classifies arbitrary danmaku with Jev and keeps legacy command
   assert.equal(typeSafe.requests[0].body.state, '帮我放个新年快乐');
   assert.equal(typeSafe.requests[0].body.questions.firework_request.type, 'noul');
 
+  const repeat = await sendEvent({ ...natural, id: 'intent-repeat' });
+  assert.deepEqual(repeat.body, { ok: true, accepted: 1, duplicates: 0, ignored: 0, rejected: 0 });
+  assert.equal(typeSafe.requests.length, 1, 'new messages can reuse the same intent decision');
+
   const chatResult = await sendEvent(
     event({ id: 'intent-2', user: { id: 'u-chat', nickname: '闲聊观众' }, data: { content: '大家晚上好' } }),
   );
@@ -545,6 +564,7 @@ test('live server classifies arbitrary danmaku with Jev and keeps legacy command
   assert.deepEqual(
     liveState.queue.map((item) => [item.user, item.text]),
     [
+      ['自然语言观众', '新年快乐'],
       ['自然语言观众', '新年快乐'],
       ['老格式观众', '平安喜乐'],
       ['比心观众', '🫰'],

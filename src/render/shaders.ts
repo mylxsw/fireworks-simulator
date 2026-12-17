@@ -189,6 +189,7 @@ layout(location = 3) in float aRotation;
 layout(location = 4) in float aOpacity;
 layout(location = 5) in float aLayer;
 layout(location = 6) in vec3 aColor;
+layout(location = 7) in vec3 aEvolution;
 
 uniform mat4 uViewProj;
 uniform vec2 uResolution;
@@ -198,6 +199,7 @@ out vec2 vUv;
 out float vLayer;
 out float vOpacity;
 out vec3 vColor;
+flat out vec3 vEvolution;
 
 void main() {
   vec4 clip = uViewProj * vec4(aPos, 1.0);
@@ -219,6 +221,7 @@ void main() {
   vLayer = aLayer;
   vOpacity = aOpacity;
   vColor = aColor;
+  vEvolution = aEvolution;
 }
 `;
 
@@ -230,12 +233,41 @@ in vec2 vUv;
 in float vLayer;
 in float vOpacity;
 in vec3 vColor;
+flat in vec3 vEvolution;
 out vec4 outColor;
 
+float smokeHash(vec2 cell) {
+  vec3 p = fract(vec3(cell.xyx) * 0.1031);
+  p += dot(p, p.yzx + 33.33);
+  return fract((p.x + p.y) * p.z);
+}
+
+float smokeNoise(vec2 uv) {
+  vec2 cell = floor(uv);
+  vec2 f = fract(uv);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(
+    mix(smokeHash(cell), smokeHash(cell + vec2(1.0, 0.0)), f.x),
+    mix(smokeHash(cell + vec2(0.0, 1.0)), smokeHash(cell + 1.0), f.x), f.y
+  );
+}
+
 void main() {
-  vec4 texel = texture(uSmoke, vec3(vUv, vLayer));
-  float alpha = texel.a * vOpacity * (1.0 - smoothstep(0.31, 0.5, length(vUv - 0.5)));
-  outColor = vec4(vColor * alpha, 0.0);
+  float age = vEvolution.x;
+  float loosen = smoothstep(0.18, 2.6, age);
+  vec2 seed = vEvolution.z * vec2(2.3, 4.1);
+  vec2 flow = vUv * 3.7 + seed - age * vec2(0.29, 0.17);
+  vec2 curl = vec2(smokeNoise(flow), smokeNoise(flow + 13.4)) - 0.5;
+  vec2 uv = vUv + loosen * (curl * 0.39 + vec2((vUv.y - 0.5) * 0.17, 0.0));
+  float density = pow(texture(uSmoke, vec3(uv, vLayer)).a, 0.84);
+
+  // Moving air thins the edges and cuts through less dense parts of the plume first.
+  float air = smokeNoise(vUv * 7.1 + seed * 0.72 - age * vec2(0.51, 0.34));
+  float breakup = smoothstep(0.31, 0.94, vEvolution.y);
+  float diluted = max(0.0, density - breakup * mix(0.12, 0.65, air));
+  float edge = 1.0 - smoothstep(0.35, 0.5, length(vUv - 0.5));
+  float alpha = diluted * vOpacity * edge;
+  outColor = vec4(vColor * alpha, alpha);
 }
 `;
 
