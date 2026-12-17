@@ -152,8 +152,9 @@ export class ShowSimulation {
     return this.ambient || this.spec !== null || this.smoke.length > 0;
   }
 
-  start(spec: FireworkSpec, reducedMotion: boolean, groundY = GROUND_Y, keepSmoke = false): void {
+  start(spec: FireworkSpec, reducedMotion: boolean, groundY = GROUND_Y, keepSmoke = false, cameraZ?: number): void {
     this.reset(spec.seed, reducedMotion, groundY, keepSmoke);
+    if (cameraZ !== undefined) this.launchCameraZ = this.cameraZ = cameraZ;
     this.spec = spec;
     this.satellites = spec.satellites.map((sat) => ({ spec: sat, fired: false }));
 

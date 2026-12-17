@@ -800,7 +800,7 @@
         <section class="card warmup-card">
           <h2>无人暖场 <small id="warmupSummary">已关闭</small></h2>
           <p class="hint">
-            没有人排队时，可以用当前夜景连续升空多发小烟花，或从下面的文字效果里随机播放。两项都勾选时优先播放小烟花。暖场不计入排队数和已放数。
+            文字暖场在队列空闲时随机播放。连续小烟花可与文字暖场和观众点播同时播放。暖场不计入排队数和已放数。
           </p>
           <div class="warmup-bar">
             <label class="toggle">
@@ -1478,9 +1478,10 @@
           }
           warmupIdleSelect.value = idle;
 
-          if (warmup.ambient) warmupSummary.textContent = '待播时连续小烟花';
-          else if (warmup.enabled) warmupSummary.textContent = `空闲 ${warmup.idleSeconds} 秒后开始 · ${warmup.effects.length} 个效果`;
-          else warmupSummary.textContent = '已关闭';
+          const activeModes = [];
+          if (warmup.enabled) activeModes.push(`文字暖场 · 空闲 ${warmup.idleSeconds} 秒后开始 · ${warmup.effects.length} 个效果`);
+          if (warmup.ambient) activeModes.push('连续小烟花');
+          warmupSummary.textContent = activeModes.join(' / ') || '已关闭';
 
           const signature = JSON.stringify(warmup.effects);
           if (!warmupDirty && signature !== warmupSynced) {

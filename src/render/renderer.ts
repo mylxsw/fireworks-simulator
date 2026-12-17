@@ -496,14 +496,14 @@ export class ShowRenderer {
     };
   }
 
-  render(sim: ShowSimulation): void {
-    this.currentSim = sim;
+  render(sim: ShowSimulation, background?: ShowSimulation): void {
     this.resize();
     const gl = this.gl;
     const sceneRT = this.sceneRT;
     if (!sceneRT) return;
 
-    const { aspect, camera } = this.cameraState(sim);
+    const foreground = sim.hasEffects;
+    const { aspect, camera } = this.cameraState(foreground ? sim : background ?? sim);
     const projection = perspective(CAMERA_FOV, aspect, 0.1, 200);
     const view = lookAt(
       camera.eye[0],
@@ -516,9 +516,9 @@ export class ShowRenderer {
     const viewProj = multiply(projection, view);
     const focal = sceneRT.height / (2 * Math.tan((CAMERA_FOV * Math.PI) / 360));
 
-    this.burstLights.update(sim, viewProj.m);
-    if (!sim.hasEffects) {
-      this.renderComposite(sim, camera, aspect);
+    this.burstLights.update(sim, viewProj.m, background);
+    if (!foreground && !background) {
+      this.renderComposite(camera, aspect, true);
       return;
     }
 
@@ -530,12 +530,14 @@ export class ShowRenderer {
     gl.disable(gl.CULL_FACE);
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-    this.renderSmoke(viewProj.m, sceneRT.width, sceneRT.height, focal);
+    if (background) this.renderSmoke(background, viewProj.m, sceneRT.width, sceneRT.height, focal);
+    if (foreground) this.renderSmoke(sim, viewProj.m, sceneRT.width, sceneRT.height, focal);
     gl.blendFunc(gl.ONE, gl.ONE);
-    this.renderStars(viewProj.m, sceneRT.width, sceneRT.height, focal, sim.time);
+    if (background) this.renderStars(background, viewProj.m, sceneRT.width, sceneRT.height, focal);
+    if (foreground) this.renderStars(sim, viewProj.m, sceneRT.width, sceneRT.height, focal);
 
     this.renderBloom();
-    this.renderComposite(sim, camera, aspect);
+    this.renderComposite(camera, aspect, false);
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.bindTexture(gl.TEXTURE_2D, null);
@@ -544,14 +546,14 @@ export class ShowRenderer {
   }
 
   private renderStars(
+    sim: ShowSimulation,
     viewProj: Float32Array,
     width: number,
     height: number,
     focal: number,
-    time: number,
   ): void {
     const gl = this.gl;
-    const count = this.buildStarData();
+    const count = this.buildStarData(sim);
     if (!count) return;
     gl.bindBuffer(gl.ARRAY_BUFFER, this.starBuffer);
     gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.starData.subarray(0, count * STAR_FLOATS));
@@ -561,21 +563,21 @@ export class ShowRenderer {
     gl.uniformMatrix4fv(gl.getUniformLocation(this.progStarGlow, 'uViewProj'), false, viewProj);
     gl.uniform2f(gl.getUniformLocation(this.progStarGlow, 'uResolution'), width, height);
     gl.uniform1f(gl.getUniformLocation(this.progStarGlow, 'uFocal'), focal);
-    gl.uniform1f(gl.getUniformLocation(this.progStarGlow, 'uTime'), time);
+    gl.uniform1f(gl.getUniformLocation(this.progStarGlow, 'uTime'), sim.time);
     gl.drawElementsInstanced(gl.TRIANGLES, 6, gl.UNSIGNED_SHORT, 0, count);
 
     gl.useProgram(this.progStar);
     gl.uniformMatrix4fv(gl.getUniformLocation(this.progStar, 'uViewProj'), false, viewProj);
     gl.uniform2f(gl.getUniformLocation(this.progStar, 'uResolution'), width, height);
     gl.uniform1f(gl.getUniformLocation(this.progStar, 'uFocal'), focal);
-    gl.uniform1f(gl.getUniformLocation(this.progStar, 'uTime'), time);
+    gl.uniform1f(gl.getUniformLocation(this.progStar, 'uTime'), sim.time);
     gl.drawElementsInstanced(gl.TRIANGLES, 6, gl.UNSIGNED_SHORT, 0, count);
   }
 
-  private renderSmoke(viewProj: Float32Array, width: number, height: number, focal: number): void {
+  private renderSmoke(sim: ShowSimulation, viewProj: Float32Array, width: number, height: number, focal: number): void {
     if (!this.smokeTex) return;
     const gl = this.gl;
-    const count = this.buildSmokeData(viewProj);
+    const count = this.buildSmokeData(sim, viewProj);
     if (!count) return;
     gl.bindBuffer(gl.ARRAY_BUFFER, this.smokeBuffer);
     gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.smokeData.subarray(0, count * SMOKE_FLOATS));
@@ -590,9 +592,7 @@ export class ShowRenderer {
     gl.drawElementsInstanced(gl.TRIANGLES, 6, gl.UNSIGNED_SHORT, 0, count);
   }
 
-  private buildStarData(): number {
-    const sim = this.currentSim;
-    if (!sim) return 0;
+  private buildStarData(sim: ShowSimulation): number {
     const data = this.starData;
     let count = 0;
     const push = (
@@ -685,9 +685,7 @@ export class ShowRenderer {
     return count;
   }
 
-  private buildSmokeData(viewProj: Float32Array): number {
-    const sim = this.currentSim;
-    if (!sim) return 0;
+  private buildSmokeData(sim: ShowSimulation, viewProj: Float32Array): number {
     const { positions, colors } = this.burstLights;
     const aspect = this.canvas.width / this.canvas.height;
     const data = this.smokeData;
@@ -720,12 +718,6 @@ export class ShowRenderer {
       count += 1;
     }
     return count;
-  }
-
-  private currentSim: ShowSimulation | null = null;
-
-  setSimulation(sim: ShowSimulation): void {
-    this.currentSim = sim;
   }
 
   private renderBloom(): void {
@@ -766,7 +758,7 @@ export class ShowRenderer {
     gl.disable(gl.BLEND);
   }
 
-  private renderComposite(sim: ShowSimulation, camera: CameraState, aspect: number): void {
+  private renderComposite(camera: CameraState, aspect: number, idle: boolean): void {
     const gl = this.gl;
     const sceneRT = this.sceneRT;
     const bloom = this.bloomRTs[0];
@@ -801,7 +793,7 @@ export class ShowRenderer {
     set2f('uResolution', this.canvas.width, this.canvas.height);
     const spec = this.backdrop;
     gl.uniform1i(gl.getUniformLocation(program, 'uBeach'), Number(spec.id === 'harbor'));
-    gl.uniform1i(gl.getUniformLocation(program, 'uIdle'), Number(!sim.hasEffects));
+    gl.uniform1i(gl.getUniformLocation(program, 'uIdle'), Number(idle));
     gl.uniform2fv(gl.getUniformLocation(program, 'uLightPos[0]'), this.burstLights.positions);
     gl.uniform3fv(gl.getUniformLocation(program, 'uLightRGB[0]'), this.burstLights.colors);
     set1f('uTime', performance.now() / 1000);

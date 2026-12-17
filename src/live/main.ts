@@ -88,6 +88,7 @@ const WARMUP_IDLE_DEFAULT_SECONDS = 15;
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 const audio = new ShowAudio();
 const sim = new ShowSimulation();
+const ambientSim = new ShowSimulation();
 const ambient = new AmbientFireworks();
 
 let state: LiveState = {
@@ -169,8 +170,8 @@ async function unlockAudio(): Promise<void> {
   updateSoundHint();
 }
 
-function resumeIdle(): void {
-  if (sim.smoke.length) {
+function syncRenderLoop(): void {
+  if (sim.hasEffects || ambientSim.hasEffects) {
     startLoop();
   } else {
     stopLoop();
@@ -224,36 +225,45 @@ function selectedCity(): BackdropSpec {
 
 function syncAmbient(): void {
   const enabled = state.warmup?.ambient === true;
-  if (!enabled || !idleForWarmup()) {
+  if (!enabled || state.paused) {
     ambientLoad = null;
-    if (sim.ambient) {
-      sim.end(enabled);
+    if (ambientSim.ambient) {
+      ambientSim.end(enabled);
       delete app.dataset.ambient;
-      resumeIdle();
+      syncRenderLoop();
     }
     return;
   }
 
-  const city = selectedCity();
-  if (ambientLoad?.city === city || (!ambientLoad && sim.ambient && sceneCity === city)) return;
+  // An in-flight show owns the backdrop until it finishes.
+  const city = livePlaying ? sceneCity : selectedCity();
+  if (!city) return;
+  if (sceneCity === city) {
+    ambientLoad = null;
+    if (!ambientSim.ambient || ambientSim.launchY !== city.launchY) {
+      ambientSim.startAmbient(reducedMotion, city.launchY, ambientSim.launchY === city.launchY);
+      ambient.reset();
+      app.dataset.ambient = '1';
+      app.dataset.rendered = '1';
+      startLoop();
+    }
+    return;
+  }
+
+  if (ambientLoad?.city === city) return;
   const load = { city };
   ambientLoad = load;
-  void startAmbient(load);
+  void loadAmbientBackdrop(load);
 }
 
-async function startAmbient(load: { city: BackdropSpec }): Promise<void> {
+async function loadAmbientBackdrop(load: { city: BackdropSpec }): Promise<void> {
   try {
     const instance = await ensureRenderer();
     if (!instance || ambientLoad !== load) return;
     if (!(await instance.setBackdrop(load.city, () => ambientLoad === load)) || ambientLoad !== load) return;
-    if (sim.ambient && sceneCity === load.city) return;
-    sim.startAmbient(reducedMotion, load.city.launchY, sceneCity === load.city && sim.smoke.length > 0);
+    sim.end();
     sceneCity = load.city;
-    ambient.reset();
-    app.dataset.ambient = '1';
-    app.dataset.rendered = '1';
-    instance.render(sim);
-    startLoop();
+    syncAmbient();
   } catch (error) {
     console.error('[warmup]', error);
   } finally {
@@ -263,7 +273,6 @@ async function startAmbient(load: { city: BackdropSpec }): Promise<void> {
 
 function warmupAllowed(): boolean {
   return Boolean(state.warmup?.enabled)
-    && !state.warmup.ambient
     && state.warmup.effects.length > 0
     && idleForWarmup();
 }
@@ -380,9 +389,7 @@ function ensureRenderer(): Promise<ShowRenderer | null> {
 }
 
 function startLoop(): void {
-  if (rafId) cancelAnimationFrame(rafId);
-  lastFrame = 0;
-  rafId = requestAnimationFrame(tick);
+  if (!rafId) rafId = requestAnimationFrame(tick);
 }
 
 function stopLoop(): void {
@@ -392,36 +399,30 @@ function stopLoop(): void {
 }
 
 function tick(now: number): void {
+  rafId = 0;
   const delta = lastFrame ? (now - lastFrame) / 1000 : 1 / 60;
-  if (!currentSpec) {
-    if (!lastFrame || delta >= 1 / 30 - 0.001) {
-      lastFrame = now;
-      sim.update(delta);
-      if (sim.ambient) ambient.update(sim, window.innerWidth / Math.max(1, window.innerHeight));
-      renderer?.render(sim);
-      if (!sim.hasEffects) {
-        resumeIdle();
-        syncAmbient();
-        return;
-      }
-    }
-    rafId = requestAnimationFrame(tick);
+  if (!currentSpec && lastFrame && delta < 1 / 30 - 0.001) {
+    startLoop();
     return;
   }
   lastFrame = now;
   sim.update(delta);
-  const next = currentSpec.centers?.[featured + 1];
-  if (next && sim.time >= currentSpec.burstTime + next.delay) {
+  if (ambientSim.hasEffects) ambientSim.update(delta);
+  if (ambientSim.ambient) {
+    ambient.update(ambientSim, window.innerWidth / Math.max(1, window.innerHeight));
+  }
+  const next = currentSpec?.centers?.[featured + 1];
+  if (currentSpec && next && sim.time >= currentSpec.burstTime + next.delay) {
     featured++;
     updateChrome();
   }
-  renderer?.render(sim);
+  renderer?.render(sim, ambientSim.hasEffects ? ambientSim : undefined);
 
-  if (sim.time >= currentSpec.duration - 0.55) {
+  if (currentSpec && sim.time >= currentSpec.duration - 0.55) {
     finishShow();
     return;
   }
-  rafId = requestAnimationFrame(tick);
+  syncRenderLoop();
 }
 
 function failShow(request: LiveRequest, message: string): void {
@@ -432,7 +433,8 @@ function failShow(request: LiveRequest, message: string): void {
     currentSpec = null;
     sim.end();
     app.dataset.playing = '0';
-    resumeIdle();
+    syncRenderLoop();
+    syncAmbient();
     audio.stopShow(0.2);
     updateChrome();
     scheduleWarmup(WARMUP_GAP_MS);
@@ -444,7 +446,8 @@ function failShow(request: LiveRequest, message: string): void {
   currentSpec = null;
   sim.end();
   app.dataset.playing = '0';
-  resumeIdle();
+  syncRenderLoop();
+  syncAmbient();
   audio.stopShow(0.2);
   updateChrome();
   void postJSON('/api/live/done', { id: request.id });
@@ -455,7 +458,7 @@ function failShow(request: LiveRequest, message: string): void {
 async function startShow(request: LiveRequest, warmup: WarmupEffect | null = null): Promise<void> {
   if (livePlaying) return;
   livePlaying = request;
-  syncAmbient();
+  ambientLoad = null;
   warmupPlaying = Boolean(warmup);
   if (!warmup) state.nowPlaying = request;
 
@@ -489,7 +492,7 @@ async function startShow(request: LiveRequest, warmup: WarmupEffect | null = nul
   }
 
   const citySpec = selectedCity();
-  const ready = await instance.setBackdrop(citySpec);
+  const ready = await instance.setBackdrop(citySpec, () => livePlaying?.id === request.id);
   if (livePlaying?.id !== request.id) return;
   if (!ready) {
     failShow(request, '夜景加载失败');
@@ -499,9 +502,11 @@ async function startShow(request: LiveRequest, warmup: WarmupEffect | null = nul
   currentSpec = spec;
   hideNotice();
   instance.resize();
-  sim.start(spec, reducedMotion, citySpec.launchY, sceneCity === citySpec && sim.smoke.length > 0);
+  const cameraZ = !sim.hasEffects && ambientSim.hasEffects ? ambientSim.cameraZ : undefined;
+  sim.start(spec, reducedMotion, citySpec.launchY, sceneCity === citySpec && sim.smoke.length > 0, cameraZ);
   sceneCity = citySpec;
-  instance.render(sim);
+  syncAmbient();
+  instance.render(sim, ambientSim.hasEffects ? ambientSim : undefined);
   app.dataset.playing = '1';
   startLoop();
   updateChrome();
@@ -528,7 +533,7 @@ function finishShow(): void {
     livePlaying = null;
     currentSpec = null;
     sim.end(true);
-    resumeIdle();
+    syncRenderLoop();
     app.dataset.playing = '0';
     audio.stopShow(0.7);
     nextAllowedAt = Date.now() + 600;
@@ -542,7 +547,7 @@ function finishShow(): void {
   livePlaying = null;
   currentSpec = null;
   sim.end(true);
-  resumeIdle();
+  syncRenderLoop();
   app.dataset.playing = '0';
   audio.stopShow(0.7);
   state.nowPlaying = null;
@@ -566,7 +571,7 @@ function abortShow(): void {
   sim.end();
   state.nowPlaying = null;
   app.dataset.playing = '0';
-  resumeIdle();
+  syncRenderLoop();
   audio.stopShow(0.3);
   nextAllowedAt = Date.now() + 900;
   updateChrome();

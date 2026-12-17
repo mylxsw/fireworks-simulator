@@ -8,19 +8,19 @@ export class BurstLights {
   readonly colors = new Float32Array(6 * 3);
   private weights = new Float32Array(5);
 
-  update(sim: ShowSimulation, matrix: Float32Array): void {
+  update(sim: ShowSimulation, matrix: Float32Array, background?: ShowSimulation): void {
     const { positions, colors, weights } = this;
     positions.fill(0);
     colors.fill(0);
     weights.fill(0);
-    const add = (x: number, y: number, z: number, rgb: number[], power: number) => {
+    const add = (x: number, y: number, z: number, rgb: number[], power: number, ground: number) => {
       if (power <= 0) return;
       const p = projectPoint(matrix, x, y, z);
       if (p.w <= 0) return;
       const u = 0.5 + 0.5 * p.x / p.w;
       const v = 0.5 + 0.5 * p.y / p.w;
       // Extinguished points below the waterline must not light up the town.
-      const visibility = Math.min(1, Math.max(0, (y - sim.launchY) * 2));
+      const visibility = Math.min(1, Math.max(0, (y - ground) * 2));
       power *= visibility;
       const i = Math.min(4, Math.max(0, Math.floor(2.5 + x * 0.73)));
       weights[i] += power;
@@ -28,20 +28,29 @@ export class BurstLights {
       positions[i * 2 + 1] += v * power;
       for (let c = 0; c < 3; c++) colors[i * 3 + c] += rgb[c] * power;
     };
-    for (const shell of sim.shells) add(shell.x, shell.y, shell.z, shell.rgb, shell.intensity * 0.007);
-    const scale = 0.75 / Math.max(90, sim.ambient ? 360 : sim.spec?.stars.length ?? 0);
-    for (const star of sim.stars) {
-      if (star.active) add(star.x, star.y, star.z, star.rgb, star.intensity * scale * (star.hold ? 1 : sim.isLive ? 0.72 : 0.26));
-    }
+    const addSimulation = (source: ShowSimulation) => {
+      for (const shell of source.shells) {
+        add(shell.x, shell.y, shell.z, shell.rgb, shell.intensity * 0.007, source.launchY);
+      }
+      const scale = 0.75 / Math.max(90, source.ambient ? 360 : source.spec?.stars.length ?? 0);
+      for (const star of source.stars) {
+        if (!star.active) continue;
+        const gain = star.hold ? 1 : source.isLive ? 0.72 : 0.26;
+        add(star.x, star.y, star.z, star.rgb, star.intensity * scale * gain, source.launchY);
+      }
+    };
+    addSimulation(sim);
+    if (background) addSimulation(background);
     for (let i = 0; i < 5; i++) {
       if (!weights[i]) continue;
       positions[2 * i] /= weights[i];
       positions[2 * i + 1] /= weights[i];
     }
-    const flash = projectPoint(matrix, sim.flashX, sim.flashY, 0);
+    const flashSource = background && sim.flash < 0.05 ? background : sim;
+    const flash = projectPoint(matrix, flashSource.flashX, flashSource.flashY, 0);
     positions[10] = 0.5 + 0.5 * flash.x / flash.w;
     positions[11] = 0.5 + 0.5 * flash.y / flash.w;
-    const intensity = sim.flash * (sim.reducedMotion ? 0.15 : 0.68);
+    const intensity = flashSource.flash * (flashSource.reducedMotion ? 0.15 : 0.68);
     colors.set([intensity, intensity * 0.82, intensity * 0.62], 15);
   }
 }
