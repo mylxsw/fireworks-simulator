@@ -88,7 +88,7 @@ const WARMUP_IDLE_DEFAULT_SECONDS = 15;
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 const audio = new ShowAudio();
 const sim = new ShowSimulation();
-const ambient = new AmbientFireworks(byId<HTMLCanvasElement>('liveAmbient'), reducedMotion);
+const ambient = new AmbientFireworks();
 
 let state: LiveState = {
   paused: false,
@@ -109,6 +109,7 @@ let warmupPlaying = false;
 let currentSpec: FireworkSpec | null = null;
 let currentColor: ColorId = 'gold';
 let sceneCity: BackdropSpec | null = null;
+let ambientLoad: { city: BackdropSpec } | null = null;
 let rafId = 0;
 let lastFrame = 0;
 let nextPending = false;
@@ -174,7 +175,6 @@ function resumeIdle(): void {
   } else {
     stopLoop();
     delete app.dataset.rendered;
-    syncAmbient();
   }
 }
 
@@ -218,8 +218,47 @@ function idleForWarmup(): boolean {
   return !livePlaying && !nextPending && !hasRealWork();
 }
 
+function selectedCity(): BackdropSpec {
+  return BACKDROPS.find((item) => item.id === state.city) ?? DEFAULT_BACKDROP;
+}
+
 function syncAmbient(): void {
-  ambient.setActive(state.warmup?.ambient === true && idleForWarmup() && !sim.smoke.length);
+  const enabled = state.warmup?.ambient === true;
+  if (!enabled || !idleForWarmup()) {
+    ambientLoad = null;
+    if (sim.ambient) {
+      sim.end(enabled);
+      delete app.dataset.ambient;
+      resumeIdle();
+    }
+    return;
+  }
+
+  const city = selectedCity();
+  if (ambientLoad?.city === city || (!ambientLoad && sim.ambient && sceneCity === city)) return;
+  const load = { city };
+  ambientLoad = load;
+  void startAmbient(load);
+}
+
+async function startAmbient(load: { city: BackdropSpec }): Promise<void> {
+  try {
+    const instance = await ensureRenderer();
+    if (!instance || ambientLoad !== load) return;
+    if (!(await instance.setBackdrop(load.city, () => ambientLoad === load)) || ambientLoad !== load) return;
+    if (sim.ambient && sceneCity === load.city) return;
+    sim.startAmbient(reducedMotion, load.city.launchY, sceneCity === load.city && sim.smoke.length > 0);
+    sceneCity = load.city;
+    ambient.reset();
+    app.dataset.ambient = '1';
+    app.dataset.rendered = '1';
+    instance.render(sim);
+    startLoop();
+  } catch (error) {
+    console.error('[warmup]', error);
+  } finally {
+    if (ambientLoad === load) ambientLoad = null;
+  }
 }
 
 function warmupAllowed(): boolean {
@@ -358,9 +397,11 @@ function tick(now: number): void {
     if (!lastFrame || delta >= 1 / 30 - 0.001) {
       lastFrame = now;
       sim.update(delta);
+      if (sim.ambient) ambient.update(sim, window.innerWidth / Math.max(1, window.innerHeight));
       renderer?.render(sim);
-      if (!sim.smoke.length) {
+      if (!sim.hasEffects) {
         resumeIdle();
+        syncAmbient();
         return;
       }
     }
@@ -414,7 +455,7 @@ function failShow(request: LiveRequest, message: string): void {
 async function startShow(request: LiveRequest, warmup: WarmupEffect | null = null): Promise<void> {
   if (livePlaying) return;
   livePlaying = request;
-  ambient.setActive(false);
+  syncAmbient();
   warmupPlaying = Boolean(warmup);
   if (!warmup) state.nowPlaying = request;
 
@@ -447,7 +488,7 @@ async function startShow(request: LiveRequest, warmup: WarmupEffect | null = nul
     return;
   }
 
-  const citySpec = BACKDROPS.find((item) => item.id === state.city) ?? DEFAULT_BACKDROP;
+  const citySpec = selectedCity();
   const ready = await instance.setBackdrop(citySpec);
   if (livePlaying?.id !== request.id) return;
   if (!ready) {
@@ -494,6 +535,7 @@ function finishShow(): void {
     updateChrome();
     if (hasRealWork()) scheduleNext(600);
     else scheduleWarmup(WARMUP_GAP_MS);
+    syncAmbient();
     return;
   }
   const request = livePlaying;
@@ -529,6 +571,7 @@ function abortShow(): void {
   nextAllowedAt = Date.now() + 900;
   updateChrome();
   scheduleNext(900);
+  syncAmbient();
 }
 
 function scheduleNext(delay: number): void {
@@ -651,7 +694,7 @@ document.addEventListener('visibilitychange', () => {
 
 window.addEventListener('beforeunload', () => {
   eventSource?.close();
-  ambient.setActive(false);
+  stopLoop();
   audio.dispose();
   renderer?.dispose();
 });

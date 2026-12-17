@@ -65,6 +65,14 @@ export interface SatelliteSpec {
   stars: SatelliteStarSpec[];
 }
 
+export interface AmbientShellSpec {
+  x: number;
+  y: number;
+  flightTime: number;
+  scale: number;
+  stars: StarSpec[];
+}
+
 export interface FireworkSpec {
   /** Shared centre of the rising shell, flash, smoke and expanding text. */
   burstY?: number;

@@ -4,6 +4,7 @@ import {
   GRAVITY,
   SHOW_DURATION,
   TARGET_TIME,
+  type AmbientShellSpec,
   type FireworkSpec,
   type SatelliteSpec,
   type StarKind,
@@ -34,6 +35,16 @@ export interface FireworkStar {
   smokeDistance?: number;
   hold: boolean;
   gravity: number;
+}
+
+interface FlyingShell extends FireworkStar {
+  targetX: number;
+  targetY: number;
+  launchAt: number;
+  flightTime: number;
+  coastTime: number;
+  trailCutoff: number;
+  ambientBurst?: AmbientShellSpec;
 }
 
 export interface Spark {
@@ -76,6 +87,8 @@ export const MAX_SMOKE = 1024;
 const GROUND_Y = -3.35;
 const DT = 1 / 120;
 const IDLE_CAMERA_Z = 20.6;
+const BURST_CAMERA_Z = IDLE_CAMERA_Z - 2.6;
+const CAMERA_SETTLE = 0.35;
 
 function mkRng(seed: number): () => number {
   let a = seed >>> 0;
@@ -102,11 +115,12 @@ function smoothstep(a: number, b: number, x: number): number {
 
 export class ShowSimulation {
   spec: FireworkSpec | null = null;
+  ambient = false;
   time = 0;
   stars: FireworkStar[] = [];
   sparks: Spark[] = [];
   smoke: SmokePuff[] = [];
-  shells: FireworkStar[] = [];
+  shells: FlyingShell[] = [];
   flash = 0;
   flashAge = 0;
   flashX = 0;
@@ -130,16 +144,65 @@ export class ShowSimulation {
 
   launchY = GROUND_Y;
 
+  get isLive(): boolean {
+    return this.ambient || this.spec?.burstY !== undefined;
+  }
+
+  get hasEffects(): boolean {
+    return this.ambient || this.spec !== null || this.smoke.length > 0;
+  }
+
   start(spec: FireworkSpec, reducedMotion: boolean, groundY = GROUND_Y, keepSmoke = false): void {
-    this.launchY = groundY;
+    this.reset(spec.seed, reducedMotion, groundY, keepSmoke);
     this.spec = spec;
+    this.satellites = spec.satellites.map((sat) => ({ spec: sat, fired: false }));
+
+    const initial = this.makeShell();
+    const centers = spec.centers ?? [{ x: 0, y: spec.burstY ?? 0, delay: 0 }];
+    this.shells = centers.map(center => ({
+      ...initial,
+      x: center.x * 0.55,
+      intensity: spec.centers ? 0 : initial.intensity,
+      targetX: center.x,
+      targetY: center.y,
+      launchAt: center.delay,
+      flightTime: spec.burstTime,
+      coastTime: spec.coastTime ?? 0,
+      trailCutoff: spec.centers ? 0.14 : 0.47,
+    }));
+  }
+
+  startAmbient(reducedMotion: boolean, groundY: number, keepSmoke = false): void {
+    this.reset(Math.floor(Math.random() * 0xffffffff), reducedMotion, groundY, keepSmoke);
+    this.ambient = true;
+    this.cameraZ = BURST_CAMERA_Z - CAMERA_SETTLE;
+  }
+
+  launchAmbient(spec: AmbientShellSpec, delay = 0): void {
+    if (!this.ambient) return;
+    const shell = this.makeShell();
+    const scale = 0.66 + spec.scale * 0.34;
+    this.shells.push({
+      ...shell,
+      x: spec.x * 0.55,
+      size: shell.size * scale,
+      baseIntensity: shell.baseIntensity * scale,
+      intensity: 0,
+      targetX: spec.x,
+      targetY: spec.y,
+      launchAt: this.time + delay,
+      flightTime: spec.flightTime,
+      coastTime: 0.12,
+      trailCutoff: 0.14,
+      ambientBurst: spec,
+    });
+  }
+
+  private reset(seed: number, reducedMotion: boolean, groundY: number, keepSmoke: boolean): void {
+    this.end(keepSmoke);
+    this.launchY = groundY;
     this.reducedMotion = reducedMotion;
     this.time = 0;
-    this.stars = [];
-    this.sparks = [];
-    if (!keepSmoke) this.smoke = [];
-    this.shells = [];
-    this.flash = 0;
     this.flashAge = 0;
     this.flashX = 0;
     this.flashY = 0;
@@ -149,16 +212,16 @@ export class ShowSimulation {
     this.burstIndex = 0;
     this.smokeVariant = 0;
     this.starIndex = 0;
-    this.satellites = spec.satellites.map((sat) => ({ spec: sat, fired: false }));
+    this.satellites = [];
     this.pending = [];
-    this.rng = mkRng((spec.seed ^ 0x9e3779b9) >>> 0);
-    this.smokeRng = mkRng((spec.seed ^ 0xc4ceb9fe) >>> 0);
+    this.rng = mkRng((seed ^ 0x9e3779b9) >>> 0);
+    this.smokeRng = mkRng((seed ^ 0xc4ceb9fe) >>> 0);
     this.launchCameraZ = keepSmoke ? this.cameraZ : IDLE_CAMERA_Z;
     this.cameraZ = this.launchCameraZ;
-    this.shakeX = 0;
-    this.shakeY = 0;
+  }
 
-    const shell: FireworkStar = {
+  private makeShell(): FireworkStar {
+    return {
       x: 0,
       y: this.launchY,
       z: 0,
@@ -181,11 +244,11 @@ export class ShowSimulation {
       hold: false,
       gravity: 1,
     };
-    this.shells = spec.centers?.map(center => ({ ...shell, intensity: 0, x: center.x * 0.55 })) ?? [shell];
   }
 
   end(keepSmoke = false): void {
     this.spec = null;
+    this.ambient = false;
     this.stars = [];
     this.sparks = [];
     this.shells = [];
@@ -197,7 +260,7 @@ export class ShowSimulation {
 
   update(delta: number): void {
     const dt = Math.min(0.05, Math.max(0, delta));
-    if (!this.spec) {
+    if (!this.spec && !this.ambient) {
       this.updateSmoke(dt);
       // Keep the visible plume in the same framing until it has dispersed.
       if (!this.smoke.length) {
@@ -217,12 +280,11 @@ export class ShowSimulation {
 
   private step(dt: number): void {
     const spec = this.spec;
-    if (!spec) return;
     this.time += dt;
     this.justBurst = false;
 
     if (this.burstIndex < this.shells.length) this.updateShell(dt);
-    if (this.time >= spec.burstTime) {
+    if (this.ambient || (spec && this.time >= spec.burstTime)) {
       this.spawnPending();
       this.updateStars(dt);
     }
@@ -237,44 +299,48 @@ export class ShowSimulation {
   }
 
   private updateShell(dt: number): void {
-    const spec = this.spec;
-    if (!spec) return;
     this.shellTrailTimer -= dt;
     const emit = this.shellTrailTimer <= 0;
     if (emit) this.shellTrailTimer = 0.014;
-    this.shells.forEach((shell, i) => {
-      if (i < this.burstIndex) return;
-      const center = spec.centers?.[i];
-      const age = this.time - (center?.delay ?? 0);
-      if (age < 0) return;
-      if (age >= spec.burstTime) {
+    let flying = 0;
+    for (let i = this.burstIndex; i < this.shells.length; i++) {
+      const shell = this.shells[i];
+      const age = this.time - shell.launchAt;
+      if (age >= shell.flightTime) {
         shell.intensity = 0;
-        this.burst(i);
-        this.burstIndex++;
-        return;
+        if (shell.ambientBurst) {
+          this.burstCore(shell.targetX, shell.targetY, shell.ambientBurst.scale);
+          for (const star of shell.ambientBurst.stars) this.spawnStar(star);
+        } else {
+          this.burst(i);
+          this.burstIndex++;
+        }
+        continue;
       }
-      this.moveShell(shell, spec, center?.x ?? 0, center?.y ?? spec.burstY ?? 0, emit, age);
-    });
+      if (age >= 0) this.moveShell(shell, emit, age);
+      if (this.ambient) this.shells[flying++] = shell;
+    }
+    if (this.ambient) this.shells.length = flying;
   }
 
-  private moveShell(shell: FireworkStar, spec: FireworkSpec, x: number, y: number, emit: boolean, age: number): void {
-    const t = Math.min(1, age / spec.burstTime);
+  private moveShell(shell: FlyingShell, emit: boolean, age: number): void {
+    const t = Math.min(1, age / shell.flightTime);
     const eased = t * (2 - t);
     const drift = Math.sin(t * Math.PI) * 0.095;
-    const height = y - this.launchY;
-    shell.x = drift + x * (0.55 + 0.45 * eased);
+    const height = shell.targetY - this.launchY;
+    shell.x = drift + shell.targetX * (0.55 + 0.45 * eased);
     shell.y = this.launchY + height * eased;
-    shell.vy = height * 2 * (1 - t) / spec.burstTime;
+    shell.vy = height * 2 * (1 - t) / shell.flightTime;
     shell.age = age;
     shell.intensity = shell.baseIntensity * (0.88 - 0.65 * smoothstep(0.72, 1, t));
 
-    if (spec.coastTime) {
-      const remaining = spec.burstTime - spec.coastTime - age;
+    if (shell.coastTime) {
+      const remaining = shell.flightTime - shell.coastTime - age;
       shell.intensity *= smoothstep(0, 0.45, remaining);
-      if (remaining < (spec.centers ? 0.14 : 0.47)) return;
+      if (remaining < shell.trailCutoff) return;
     }
     if (emit) {
-      const count = this.reducedMotion ? 2 : 3;
+      const count = this.reducedMotion || this.ambient ? 2 : 3;
       for (let i = 0; i < count; i += 1) {
         this.addSpark(
           shell.x + (this.rng() - 0.5) * 0.05,
@@ -297,27 +363,41 @@ export class ShowSimulation {
     const spec = this.spec;
     if (!spec) return;
     const origin = spec.centers?.[index];
-    this.flash = 2.0;
+    this.burstCore(origin?.x ?? 0, origin?.y ?? spec.burstY ?? 0);
+    // All later inscriptions already have absolute spawn times in the same queue.
+    if (index > 0) return;
+    for (const star of spec.stars) {
+      if (star.delay > 0) {
+        this.pending.push({ at: spec.burstTime + star.delay, star });
+      } else {
+        this.spawnStar(star);
+      }
+    }
+    this.pending.sort((a, b) => a.at - b.at);
+    this.starIndex = 0;
+  }
+
+  private burstCore(x: number, y: number, scale = 1): void {
+    this.flash = 2.0 * scale;
     this.flashAge = 0;
-    this.flashX = origin?.x ?? 0;
-    const center = origin?.y ?? spec.burstY ?? 0;
-    this.flashY = center;
+    this.flashX = x;
+    this.flashY = y;
     this.justBurst = true;
 
     const coreRgb: [number, number, number] = [1.0, 0.82, 0.58];
     for (let i = 0; i < 4; i += 1) {
       this.stars.push({
-        x: this.flashX + (this.rng() - 0.5) * 0.25,
-        y: center + (this.rng() - 0.5) * 0.25,
+        x: x + (this.rng() - 0.5) * 0.25 * scale,
+        y: y + (this.rng() - 0.5) * 0.25 * scale,
         z: 0,
         vx: (this.rng() - 0.5) * 0.2,
         vy: (this.rng() - 0.5) * 0.2,
         vz: 0,
         age: 0,
         life: 0.16 + this.rng() * 0.12,
-        size: 0.2 + this.rng() * 0.12,
-        baseIntensity: 6 + this.rng() * 2.5,
-        intensity: 6,
+        size: (0.2 + this.rng() * 0.12) * scale,
+        baseIntensity: (6 + this.rng() * 2.5) * scale,
+        intensity: 6 * scale,
         trail: 0.02,
         rgb: coreRgb,
         kind: 'botan',
@@ -331,19 +411,9 @@ export class ShowSimulation {
       });
     }
 
-    const live = spec.burstY !== undefined;
-    this.addSmoke(this.flashX, center, this.reducedMotion ? 4 : 10, live ? 0.68 : 1, live ? 0.72 : 1);
-    // All later inscriptions already have absolute spawn times in the same queue.
-    if (index > 0) return;
-    for (const star of spec.stars) {
-      if (star.delay > 0) {
-        this.pending.push({ at: spec.burstTime + star.delay, star });
-      } else {
-        this.spawnStar(star);
-      }
-    }
-    this.pending.sort((a, b) => a.at - b.at);
-    this.starIndex = 0;
+    const live = this.isLive;
+    const count = Math.max(3, Math.round((this.reducedMotion ? 4 : 10) * scale));
+    this.addSmoke(x, y, count, (live ? 0.68 : 1) * scale, (live ? 0.72 : 1) * scale);
   }
 
   private shedSmoke(star: FireworkStar): void {
@@ -475,10 +545,12 @@ export class ShowSimulation {
   }
 
   private updateStars(dt: number): void {
-    const live = this.spec?.burstY !== undefined;
+    const live = this.isLive;
     const drag = Math.exp(-TEXT_DRAG * dt);
     const travel = (1 - drag) / TEXT_DRAG;
     const crownDrag = Math.exp(-1.65 * dt);
+    const smokeShare = this.ambient ? 0.15 : live ? 0.44 : 0.16;
+    let alive = 0;
     for (let i = 0; i < this.stars.length; i += 1) {
       const star = this.stars[i];
       if (!star.active) continue;
@@ -506,6 +578,7 @@ export class ShowSimulation {
         }
         continue;
       }
+      if (this.ambient) this.stars[alive++] = star;
       if (live && star.hold) {
         const drift = smoothstep(TARGET_TIME - 0.1, TARGET_TIME + 0.95, star.age);
         const wind = drift * (0.22 + 0.56 * (star.seed - 0.5));
@@ -533,7 +606,7 @@ export class ShowSimulation {
       }
       star.intensity = star.baseIntensity * this.starFade(star);
 
-      if (!this.reducedMotion && !star.hold && star.age < 0.82 && star.seed < (live ? 0.44 : 0.16)) {
+      if (!this.reducedMotion && !star.hold && star.age < 0.82 && star.seed < smokeShare) {
         this.shedSmoke(star);
       }
       if (live && !star.hold && !this.reducedMotion) {
@@ -541,7 +614,7 @@ export class ShowSimulation {
         // quickly, so the tail follows the turn and keeps falling on its own.
         star.shedTimer -= dt;
         if (star.shedTimer <= 0 && star.age < star.life * 0.82) {
-          star.shedTimer = 0.009 + this.rng() * 0.017 + star.age * 0.017;
+          star.shedTimer = (0.009 + this.rng() * 0.017 + star.age * 0.017) * (this.ambient ? 1.7 : 1);
           this.addSpark(star.x, star.y, star.z,
             star.vx * 0.12 + (this.rng() - 0.5) * 0.15,
             star.vy * 0.19, star.vz * 0.1, 0.18 + this.rng() * 0.36,
@@ -605,6 +678,7 @@ export class ShowSimulation {
         }
       }
     }
+    if (this.ambient) this.stars.length = alive;
     this.starIndex += dt;
   }
 
@@ -716,7 +790,7 @@ export class ShowSimulation {
     const t = this.time;
     const intro = smoothstep(0, spec.burstTime + 0.25, t);
     const settle = smoothstep(spec.burstTime, spec.burstTime + 2.2, t);
-    this.cameraZ = this.launchCameraZ + (IDLE_CAMERA_Z - 2.6 - this.launchCameraZ) * intro - settle * 0.35;
+    this.cameraZ = this.launchCameraZ + (BURST_CAMERA_Z - this.launchCameraZ) * intro - settle * CAMERA_SETTLE;
 
     if (this.reducedMotion) {
       this.shakeX = 0;

@@ -391,14 +391,14 @@ export class ShowRenderer {
     return texture;
   }
 
-  async setBackdrop(spec: BackdropSpec): Promise<boolean> {
+  async setBackdrop(spec: BackdropSpec, isCurrent?: () => boolean): Promise<boolean> {
     const token = ++this.backdropToken;
     if (spec.id === this.backdrop.id) return true;
     const [portrait, wide] = await Promise.all([
       this.loadPlateTexture(spec.plate),
       spec.plate === spec.plateWide ? null : this.loadPlateTexture(spec.plateWide),
     ]);
-    if (token !== this.backdropToken) return false;
+    if (token !== this.backdropToken || (isCurrent && !isCurrent())) return false;
     if (!portrait) return false;
     this.backdrop = spec;
     this.cityTexPortrait = portrait;
@@ -517,7 +517,7 @@ export class ShowRenderer {
     const focal = sceneRT.height / (2 * Math.tan((CAMERA_FOV * Math.PI) / 360));
 
     this.burstLights.update(sim, viewProj.m);
-    if (!sim.spec && !sim.smoke.length) {
+    if (!sim.hasEffects) {
       this.renderComposite(sim, camera, aspect);
       return;
     }
@@ -643,7 +643,7 @@ export class ShowRenderer {
         shell.seed,
       );
     }
-    const live = sim.spec?.burstY !== undefined;
+    const live = sim.isLive;
     for (const star of sim.stars) {
       if (!star.active) continue;
       // Boost individual text points without overexposing the city or the flash.
@@ -801,7 +801,7 @@ export class ShowRenderer {
     set2f('uResolution', this.canvas.width, this.canvas.height);
     const spec = this.backdrop;
     gl.uniform1i(gl.getUniformLocation(program, 'uBeach'), Number(spec.id === 'harbor'));
-    gl.uniform1i(gl.getUniformLocation(program, 'uIdle'), Number(!sim.spec && !sim.smoke.length));
+    gl.uniform1i(gl.getUniformLocation(program, 'uIdle'), Number(!sim.hasEffects));
     gl.uniform2fv(gl.getUniformLocation(program, 'uLightPos[0]'), this.burstLights.positions);
     gl.uniform3fv(gl.getUniformLocation(program, 'uLightRGB[0]'), this.burstLights.colors);
     set1f('uTime', performance.now() / 1000);

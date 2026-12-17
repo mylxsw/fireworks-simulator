@@ -46,21 +46,12 @@ button {
   background: #03050b;
 }
 
-.live-ambient,
 .live-fx {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
   display: block;
-}
-
-.live-ambient {
-  z-index: 0;
-  pointer-events: none;
-}
-
-.live-fx {
   z-index: 1;
   opacity: 0;
   transition: opacity 0.55s ease;
@@ -189,6 +180,10 @@ button {
   opacity: 0;
   visibility: hidden;
   transform: translateY(-12px);
+}
+
+#liveApp[data-ambient="1"] .live-idle {
+  background: radial-gradient(ellipse 48% 23% at 50% 49%, rgba(6, 9, 18, 0.45), transparent);
 }
 
 .live-kicker {

@@ -136,6 +136,34 @@ function buildHalo(colors: ColorId[], rng: () => number): StarSpec[] {
   return stars;
 }
 
+export function buildLiveCrown(
+  primaryColor: ColorId,
+  x: number,
+  y: number,
+  rng: () => number,
+  scale = 1,
+  kind: StarKind = 'willow',
+): StarSpec[] {
+  const count = 34 + Math.floor(rng() * 10);
+  const phase = rng() * Math.PI * 2;
+  const stars: StarSpec[] = [];
+  for (let i = 0; i < count; i++) {
+    const angle = phase + i * 2.39996;
+    const speed = (5.2 + rng() * 2.6) * scale;
+    const color = i % 3 === 0 ? 'gold' : primaryColor;
+    stars.push({
+      x, y, vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed,
+      kind, color, rgb: COLOR_BY_ID[color].rgb,
+      size: (0.034 + rng() * 0.018) * (0.6 + 0.4 * scale),
+      life: (0.68 + rng() * 0.78) * (0.8 + 0.2 * scale),
+      intensity: (1.5 + rng() * 1.6) * (0.7 + 0.3 * scale),
+      trail: kind === 'kiku' ? 0.078 : 0.056, delay: 0,
+      seed: rng(), hold: false, gravity: kind === 'willow' ? 0.19 : 0.11,
+    });
+  }
+  return stars;
+}
+
 function buildSatellite(
   delay: number,
   x: number,
@@ -329,20 +357,7 @@ export function compileFirework(
 
   if (live) {
     // A single shell sheds a sparse gold crown. All embers leave the same point.
-    const count = 34 + Math.floor(rng() * 10);
-    const phase = rng() * Math.PI * 2;
-    for (let i = 0; i < count; i++) {
-      const angle = phase + i * 2.39996;
-      const speed = 5.2 + rng() * 2.6;
-      const color = i % 3 === 0 ? 'gold' : primaryColor;
-      stars.push({
-        x: 0, y: burstY, vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed,
-        kind: 'willow', color, rgb: COLOR_BY_ID[color].rgb,
-        size: 0.034 + rng() * 0.018, life: 0.68 + rng() * 0.78,
-        intensity: 1.5 + rng() * 1.6, trail: 0.056, delay: 0,
-        seed: rng(), hold: false, gravity: 0.19,
-      });
-    }
+    stars.push(...buildLiveCrown(primaryColor, 0, burstY, rng));
     return {
       burstY, stars, satellites: [], seed, burstTime: 3.35, coastTime: 0.4, duration: SHOW_DURATION,
       sourceCount: usable.length, colorCount: rankedColors.length,
