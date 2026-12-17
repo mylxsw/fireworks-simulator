@@ -575,6 +575,32 @@ test('live server ingests signed Douyin callbacks end to end with a mock upstrea
   assert.equal(next.user, '小明');
   assert.equal(next.text, '新年快乐');
 
+  await t.test('pausing keeps the active batch and rejects completion from its old playback', async () => {
+    const post = async (path, body) => (await api(path, { method: 'POST', body: JSON.stringify(body) })).json();
+    const state = async () => (await api('/api/live/state')).json();
+    const { queue } = await state();
+    const oldPlayback = { id: next.id, startedAt: next.startedAt };
+
+    assert.equal((await post('/api/live/control', { action: 'pause' })).ok, true);
+    const paused = await state();
+    assert.equal(paused.paused, true);
+    assert.equal(paused.nowPlaying.restartPending, true);
+    assert.equal((await api('/api/live/next', { method: 'POST' })).status, 204);
+    assert.equal((await post('/api/live/done', oldPlayback)).ok, false);
+    assert.equal((await post('/api/live/control', { action: 'resume' })).ok, true);
+    assert.equal((await post('/api/live/done', oldPlayback)).ok, false);
+
+    const replay = await (await api('/api/live/next', { method: 'POST' })).json();
+    assert.equal(replay.id, next.id);
+    assert.deepEqual(replay.members, next.members);
+    assert.ok(replay.startedAt > next.startedAt);
+    const resumed = await state();
+    assert.equal(resumed.playedCount, liveState.playedCount + 1);
+    assert.deepEqual(resumed.queue, queue);
+    assert.equal((await post('/api/live/done', oldPlayback)).ok, false);
+    assert.equal((await post('/api/live/done', { id: replay.id, startedAt: replay.startedAt })).ok, true);
+  });
+
   const launchResponse = await api('/api/live/douyin/launch', {
     method: 'POST',
     body: JSON.stringify({ token: 'launch-token-e2e' }),

@@ -115,12 +115,13 @@ export class ShowAudio {
     }
   }
 
-  setEnabled(value: boolean): void {
+  setEnabled(value: boolean, fade = 0.04): void {
     this.enabled = value;
     if (!this.ctx || !this.master) return;
     const now = this.ctx.currentTime;
     this.master.gain.cancelScheduledValues(now);
-    this.master.gain.setTargetAtTime(value ? 1 : 0, now, 0.04);
+    if (fade > 0) this.master.gain.setTargetAtTime(value ? 1 : 0, now, fade);
+    else this.master.gain.setValueAtTime(value ? 1 : 0, now);
     if (value && this.ctx.state === 'suspended') {
       void this.ctx.resume();
     }

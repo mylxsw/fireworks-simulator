@@ -232,6 +232,7 @@ function publicRequest(request) {
     id, user, text, createdAt, index,
     ...(request.members ? { members: request.members.map(publicRequest) } : {}),
     ...(startedAt ? { startedAt, timing: request.timing } : {}),
+    ...(request.restartPending ? { restartPending: true } : {}),
   };
 }
 
@@ -291,6 +292,13 @@ function claimNext() {
   if (state.paused) return null;
 
   if (state.nowPlaying) {
+    if (state.nowPlaying.restartPending) {
+      // Start the clock when a display claims the round, even after a long pause.
+      state.nowPlaying.startedAt = Math.max(Date.now(), state.nowPlaying.startedAt + 1);
+      delete state.nowPlaying.restartPending;
+      broadcastState();
+      return { ...state.nowPlaying, resumed: true };
+    }
     const age = Date.now() - (state.nowPlaying.startedAt || 0);
     if (age < STALE_SHOW_MS) {
       return { ...state.nowPlaying, resumed: true };
@@ -316,8 +324,9 @@ function claimNext() {
   return state.nowPlaying;
 }
 
-function completeShow(id) {
-  if (!state.nowPlaying || state.nowPlaying.id !== id) return false;
+function completeShow(id, startedAt) {
+  if (state.paused || !state.nowPlaying || state.nowPlaying.id !== id || state.nowPlaying.restartPending) return false;
+  if (startedAt !== undefined && state.nowPlaying.startedAt !== startedAt) return false;
   state.nowPlaying = null;
   broadcastState();
   return true;
@@ -356,6 +365,7 @@ function applyControl(body) {
       break;
     case 'pause':
       state.paused = true;
+      if (state.nowPlaying) state.nowPlaying.restartPending = true;
       break;
     case 'resume':
       state.paused = false;
@@ -813,7 +823,7 @@ async function handleApi(req, res, url) {
     try {
       const body = await readJson(req);
       const id = String(body.id || '');
-      respondJson(res, 200, { ok: completeShow(id) });
+      respondJson(res, 200, { ok: completeShow(id, body.startedAt) });
     } catch {
       respondJson(res, 400, { ok: false, reason: '请求内容无法解析' });
     }

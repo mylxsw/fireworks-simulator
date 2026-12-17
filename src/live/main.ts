@@ -20,6 +20,7 @@ interface LiveRequest {
   createdAt: number;
   index: number;
   startedAt?: number;
+  restartPending?: boolean;
   members?: LiveRequest[];
   timing?: { bursts: number[]; seconds: number };
 }
@@ -114,6 +115,7 @@ let ambientLoad: { city: BackdropSpec } | null = null;
 let rafId = 0;
 let lastFrame = 0;
 let nextPending = false;
+let playbackRevision = 0;
 let nextTimer = 0;
 let nextAllowedAt = 0;
 let noticeTimer = 0;
@@ -161,7 +163,7 @@ function hideNotice(): void {
 }
 
 function updateSoundHint(): void {
-  liveAudioHint.classList.toggle('is-hidden', !state.soundEnabled || audioUnlocked);
+  liveAudioHint.classList.toggle('is-hidden', state.paused || !state.soundEnabled || audioUnlocked);
 }
 
 async function unlockAudio(): Promise<void> {
@@ -224,11 +226,11 @@ function selectedCity(): BackdropSpec {
 }
 
 function syncAmbient(): void {
-  const enabled = state.warmup?.ambient === true;
-  if (!enabled || state.paused) {
+  if (state.paused) return;
+  if (state.warmup?.ambient !== true) {
     ambientLoad = null;
     if (ambientSim.ambient) {
-      ambientSim.end(enabled);
+      ambientSim.end();
       delete app.dataset.ambient;
       syncRenderLoop();
     }
@@ -318,7 +320,7 @@ function updateChrome(): void {
   playedCountEl.textContent = `已放 ${state.playedCount} 轮`;
 
   if (state.paused) {
-    liveNext.textContent = '排队已暂停';
+    liveNext.textContent = '播放已暂停';
   } else if (state.queue.length) {
     const size = state.batchSize ?? 1;
     const next = state.queue.slice(0, size);
@@ -352,17 +354,23 @@ function updateChrome(): void {
 }
 
 function applyState(next: LiveState): void {
+  const wasPaused = state.paused;
   state = {
     ...state,
     ...next,
     cities: next.cities?.length ? next.cities : state.cities,
   };
-  audio.setEnabled(state.soundEnabled);
-  if (state.soundEnabled && !audioUnlocked) {
+  app.toggleAttribute('data-paused', state.paused);
+  audio.setEnabled(state.soundEnabled && !state.paused, state.paused ? 0 : undefined);
+  const playing = state.nowPlaying;
+  const superseded = livePlaying && !warmupPlaying && playing?.id === livePlaying.id &&
+    (playing.restartPending || playing.startedAt !== livePlaying.startedAt);
+  if ((state.paused && !wasPaused) || superseded) stopPlayback();
+  if (!state.paused && state.soundEnabled && !audioUnlocked) {
     void unlockAudio();
   }
   updateChrome();
-  if (hasRealWork()) lastActivityAt = Date.now();
+  if (hasRealWork() || wasPaused) lastActivityAt = Date.now();
   if (!nextPending && !livePlaying && !state.paused && (state.queue.length || state.nowPlaying)) {
     scheduleNext(120);
   }
@@ -396,6 +404,23 @@ function stopLoop(): void {
   if (rafId) cancelAnimationFrame(rafId);
   rafId = 0;
   lastFrame = 0;
+}
+
+function stopPlayback(): void {
+  playbackRevision++;
+  window.clearTimeout(nextTimer);
+  cancelWarmup();
+  ambientLoad = null;
+  livePlaying = null;
+  warmupPlaying = false;
+  currentSpec = null;
+  sim.end();
+  ambientSim.end();
+  app.dataset.playing = '0';
+  delete app.dataset.ambient;
+  syncRenderLoop();
+  audio.stopShow(0);
+  hideNotice();
 }
 
 function tick(now: number): void {
@@ -450,13 +475,13 @@ function failShow(request: LiveRequest, message: string): void {
   syncAmbient();
   audio.stopShow(0.2);
   updateChrome();
-  void postJSON('/api/live/done', { id: request.id });
+  void postJSON('/api/live/done', { id: request.id, startedAt: request.startedAt });
   nextAllowedAt = Date.now() + 1000;
   scheduleNext(1000);
 }
 
 async function startShow(request: LiveRequest, warmup: WarmupEffect | null = null): Promise<void> {
-  if (livePlaying) return;
+  if (state.paused || livePlaying) return;
   livePlaying = request;
   ambientLoad = null;
   warmupPlaying = Boolean(warmup);
@@ -485,15 +510,18 @@ async function startShow(request: LiveRequest, warmup: WarmupEffect | null = nul
   if (!warmup) showNotice('正在准备这一发…');
 
   const instance = await ensureRenderer();
-  if (livePlaying?.id !== request.id) return;
+  if (livePlaying !== request) return;
   if (!instance) {
     failShow(request, '这台设备暂时无法启动夜空');
     return;
   }
 
   const citySpec = selectedCity();
-  const ready = await instance.setBackdrop(citySpec, () => livePlaying?.id === request.id);
-  if (livePlaying?.id !== request.id) return;
+  const ready = await instance.setBackdrop(citySpec, () => livePlaying === request).catch((error: unknown) => {
+    console.error(error);
+    return false;
+  });
+  if (livePlaying !== request) return;
   if (!ready) {
     failShow(request, '夜景加载失败');
     return;
@@ -514,7 +542,7 @@ async function startShow(request: LiveRequest, warmup: WarmupEffect | null = nul
   void audio.unlock().then(() => {
     audioUnlocked = audio.running;
     updateSoundHint();
-    if (livePlaying?.id === request.id && state.soundEnabled) {
+    if (livePlaying === request && !state.paused && state.soundEnabled) {
       audio.playShow(
         spec.burstTime,
         spec.satellites.map((satellite) => satellite.delay),
@@ -556,7 +584,7 @@ function finishShow(): void {
   lastActivityAt = Date.now();
   updateChrome();
   nextPending = true;
-  void postJSON('/api/live/done', { id: request.id }).finally(() => {
+  void postJSON('/api/live/done', { id: request.id, startedAt: request.startedAt }).finally(() => {
     nextPending = false;
     scheduleNext(0);
     syncWarmup();
@@ -581,6 +609,7 @@ function abortShow(): void {
 
 function scheduleNext(delay: number): void {
   window.clearTimeout(nextTimer);
+  if (state.paused) return;
   const wait = Math.max(0, delay, nextAllowedAt - Date.now());
   nextTimer = window.setTimeout(() => {
     void maybeStartNext();
@@ -596,6 +625,7 @@ async function maybeStartNext(): Promise<void> {
   }
 
   nextPending = true;
+  const revision = playbackRevision;
   try {
     const response = await api('/api/live/next', { method: 'POST' });
     if (response.status === 204) {
@@ -606,14 +636,20 @@ async function maybeStartNext(): Promise<void> {
     }
     if (!response.ok) throw new Error(`next failed: ${response.status}`);
     const request = (await response.json()) as LiveRequest;
-    if (!request?.id) return;
-    await startShow(request);
+    if (!request?.id || revision !== playbackRevision || state.paused) return;
+    // startShow claims livePlaying before loading assets, so the next request needn't wait for them.
+    void startShow(request).catch((error: unknown) => {
+      console.error(error);
+      if (livePlaying === request) failShow(request, '这轮烟花暂时放不出来');
+    });
   } catch (error) {
+    if (revision !== playbackRevision || state.paused) return;
     console.error(error);
     showNotice('直播服务未响应，稍后重试', true);
     scheduleNext(3000);
   } finally {
     nextPending = false;
+    if (revision !== playbackRevision && !state.paused && (state.queue.length || state.nowPlaying)) scheduleNext(0);
     syncAmbient();
   }
 }

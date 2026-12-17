@@ -62,6 +62,12 @@ button {
   opacity: 1;
 }
 
+#liveApp[data-paused] .live-fx {
+  opacity: 0;
+  visibility: hidden;
+  transition: none;
+}
+
 .live-vignette {
   position: absolute;
   inset: 0;

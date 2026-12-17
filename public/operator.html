@@ -823,7 +823,7 @@
             </div>
             <div class="controls">
               <button class="accent" id="playBtn" type="button" disabled>立即开播</button>
-              <button id="pauseBtn" type="button">暂停连播</button>
+              <button id="pauseBtn" type="button">暂停播放</button>
               <button id="skipBtn" type="button" disabled>跳过当前</button>
             </div>
             <div class="queue-section">
@@ -1460,7 +1460,7 @@
           if (!now) {
             const empty = document.createElement('span');
             empty.className = 'now-empty';
-            empty.textContent = '暂无演出';
+            empty.textContent = state.paused ? '播放已暂停' : '暂无演出';
             nowBox.appendChild(empty);
             skipBtn.disabled = true;
             return;
@@ -1477,7 +1477,10 @@
           const meta = document.createElement('p');
           meta.className = 'now-meta';
           const time = now.startedAt ? new Date(now.startedAt).toLocaleTimeString() : '';
-          meta.textContent = `第 ${now.index} 轮${time ? ` · ${time}` : ''}`;
+          let status = time;
+          if (state.paused) status = '已暂停，恢复后重播本轮';
+          else if (now.restartPending) status = '等待重播';
+          meta.textContent = `第 ${now.index} 轮${status ? ` · ${status}` : ''}`;
           nowBox.append(user, text, meta);
         }
 
@@ -1654,7 +1657,7 @@
         }
 
         function render() {
-          pauseBtn.textContent = state.paused ? '继续连播' : '暂停连播';
+          pauseBtn.textContent = state.paused ? '恢复播放' : '暂停播放';
           nicknameToggle.checked = Boolean(state.showNickname);
           soundToggle.checked = Boolean(state.soundEnabled);
           renderCityOptions();
