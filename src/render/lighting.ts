@@ -29,10 +29,11 @@ export class BurstLights {
       for (let c = 0; c < 3; c++) colors[i * 3 + c] += rgb[c] * power;
     };
     const addSimulation = (source: ShowSimulation) => {
+      const lightGain = source.lightGain;
       for (const shell of source.shells) {
-        add(shell.x, shell.y, shell.z, shell.rgb, shell.intensity * 0.007, source.launchY);
+        add(shell.x, shell.y, shell.z, shell.rgb, shell.intensity * 0.007 * lightGain, source.launchY);
       }
-      const scale = 0.75 / Math.max(90, source.ambient ? 360 : source.spec?.stars.length ?? 0);
+      const scale = 0.75 * lightGain / Math.max(90, source.ambient ? 360 : source.spec?.stars.length ?? 0);
       for (const star of source.stars) {
         if (!star.active) continue;
         const gain = star.hold ? 1 : source.isLive ? 0.72 : 0.26;
@@ -50,7 +51,7 @@ export class BurstLights {
     const flash = projectPoint(matrix, flashSource.flashX, flashSource.flashY, 0);
     positions[10] = 0.5 + 0.5 * flash.x / flash.w;
     positions[11] = 0.5 + 0.5 * flash.y / flash.w;
-    const intensity = flashSource.flash * (flashSource.reducedMotion ? 0.15 : 0.68);
+    const intensity = flashSource.flash * (flashSource.reducedMotion ? 0.15 : 0.68) * flashSource.lightGain;
     colors.set([intensity, intensity * 0.82, intensity * 0.62], 15);
   }
 }

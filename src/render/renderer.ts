@@ -594,6 +594,7 @@ export class ShowRenderer {
 
   private buildStarData(sim: ShowSimulation): number {
     const data = this.starData;
+    const intensityScale = 1.5 * sim.lightGain;
     let count = 0;
     const push = (
       x: number,
@@ -621,7 +622,7 @@ export class ShowRenderer {
       data[base + 7] = rgb[1];
       data[base + 8] = rgb[2];
       data[base + 9] = size * 0.82;
-      data[base + 10] = intensity * 1.5;
+      data[base + 10] = intensity * intensityScale;
       data[base + 11] = age;
       data[base + 12] = seed;
       count += 1;

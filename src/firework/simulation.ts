@@ -89,6 +89,7 @@ const DT = 1 / 120;
 const IDLE_CAMERA_Z = 20.6;
 const BURST_CAMERA_Z = IDLE_CAMERA_Z - 2.6;
 const CAMERA_SETTLE = 0.35;
+const AMBIENT_ASCENT_GAIN = 0.36;
 
 function mkRng(seed: number): () => number {
   let a = seed >>> 0;
@@ -152,6 +153,10 @@ export class ShowSimulation {
     return this.ambient || this.spec !== null || this.smoke.length > 0;
   }
 
+  get lightGain(): number {
+    return this.ambient ? 0.78 : 1;
+  }
+
   start(spec: FireworkSpec, reducedMotion: boolean, groundY = GROUND_Y, keepSmoke = false, cameraZ?: number): void {
     this.reset(spec.seed, reducedMotion, groundY, keepSmoke);
     if (cameraZ !== undefined) this.launchCameraZ = this.cameraZ = cameraZ;
@@ -187,7 +192,7 @@ export class ShowSimulation {
       ...shell,
       x: spec.x * 0.55,
       size: shell.size * scale,
-      baseIntensity: shell.baseIntensity * scale,
+      baseIntensity: shell.baseIntensity * scale * AMBIENT_ASCENT_GAIN,
       intensity: 0,
       targetX: spec.x,
       targetY: spec.y,
@@ -342,6 +347,7 @@ export class ShowSimulation {
     }
     if (emit) {
       const count = this.reducedMotion || this.ambient ? 2 : 3;
+      const gain = this.ambient ? AMBIENT_ASCENT_GAIN : 1;
       for (let i = 0; i < count; i += 1) {
         this.addSpark(
           shell.x + (this.rng() - 0.5) * 0.05,
@@ -353,7 +359,7 @@ export class ShowSimulation {
           0.38 + this.rng() * 0.35,
           0.017 + this.rng() * 0.008,
           [1.0, 0.52 + this.rng() * 0.2, 0.2],
-          2.2 + this.rng() * 1.8,
+          (2.2 + this.rng() * 1.8) * gain,
           0.035,
         );
       }
