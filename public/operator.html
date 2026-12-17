@@ -800,12 +800,16 @@
         <section class="card warmup-card">
           <h2>无人暖场 <small id="warmupSummary">已关闭</small></h2>
           <p class="hint">
-            没有人排队时，直播画面会从下面的效果里随机播放：同一轮里每个效果只放一次，也不会连续两次相同。真实弹幕入队后，当前这发放完立刻接上。暖场不计入排队数和已放数。
+            没有人排队时，可以持续播放小烟花，或从下面的文字效果里随机播放。两项都勾选时优先播放小烟花。暖场不计入排队数和已放数。
           </p>
           <div class="warmup-bar">
             <label class="toggle">
-              <span>开启暖场</span>
+              <span>开启文字暖场</span>
               <input type="checkbox" id="warmupToggle" />
+            </label>
+            <label class="toggle">
+              <span>连续小烟花</span>
+              <input type="checkbox" id="warmupAmbientToggle" />
             </label>
             <label class="row">
               <span>队列空闲</span>
@@ -881,6 +885,7 @@
         const douyinStopBtn = $('douyinStopBtn');
         const douyinSyncBtn = $('douyinSyncBtn');
         const warmupToggle = $('warmupToggle');
+        const warmupAmbientToggle = $('warmupAmbientToggle');
         const warmupIdleSelect = $('warmupIdleSelect');
         const warmupList = $('warmupList');
         const warmupEmpty = $('warmupEmpty');
@@ -911,7 +916,7 @@
           nowPlaying: null,
           queue: [],
           playedCount: 0,
-          warmup: { enabled: false, idleSeconds: 15, effects: [] },
+          warmup: { enabled: false, ambient: false, idleSeconds: 15, effects: [] },
         };
         let connected = false;
         let eventSource = null;
@@ -1462,6 +1467,7 @@
         function renderWarmup() {
           const warmup = state.warmup || { enabled: false, idleSeconds: 15, effects: [] };
           warmupToggle.checked = Boolean(warmup.enabled);
+          warmupAmbientToggle.checked = warmup.ambient === true;
 
           const idle = String(warmup.idleSeconds);
           if (![...warmupIdleSelect.options].some((option) => option.value === idle)) {
@@ -1472,9 +1478,9 @@
           }
           warmupIdleSelect.value = idle;
 
-          warmupSummary.textContent = warmup.enabled
-            ? `空闲 ${warmup.idleSeconds} 秒后开始 · ${warmup.effects.length} 个效果`
-            : '已关闭';
+          if (warmup.ambient) warmupSummary.textContent = '待播时连续小烟花';
+          else if (warmup.enabled) warmupSummary.textContent = `空闲 ${warmup.idleSeconds} 秒后开始 · ${warmup.effects.length} 个效果`;
+          else warmupSummary.textContent = '已关闭';
 
           const signature = JSON.stringify(warmup.effects);
           if (!warmupDirty && signature !== warmupSynced) {
@@ -1614,6 +1620,15 @@
         warmupToggle.addEventListener('change', () =>
           control('warmup', { value: warmupToggle.checked }),
         );
+        warmupAmbientToggle.addEventListener('change', async () => {
+          warmupAmbientToggle.disabled = true;
+          const saved = await control('warmupAmbient', { value: warmupAmbientToggle.checked });
+          warmupAmbientToggle.disabled = false;
+          if (!saved) {
+            renderWarmup();
+            setWarmupFeedback('连续小烟花设置失败，请重试', 'error');
+          }
+        });
         warmupIdleSelect.addEventListener('change', () =>
           control('warmupIdle', { value: Number(warmupIdleSelect.value) }),
         );

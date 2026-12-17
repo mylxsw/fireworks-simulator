@@ -57,6 +57,7 @@ const WARMUP_DEFAULT_EFFECTS = ['新年快乐', '生日快乐', '平安喜乐', 
 function defaultWarmup() {
   return {
     enabled: true,
+    ambient: false,
     idleSeconds: WARMUP_IDLE_DEFAULT,
     effects: WARMUP_DEFAULT_EFFECTS.map((text) => ({ text, color: '' })),
   };
@@ -197,6 +198,7 @@ function loadWarmup() {
     const idleSeconds = Number(raw.idleSeconds);
     return {
       enabled: raw.enabled !== false,
+      ambient: raw.ambient === true,
       idleSeconds: Number.isFinite(idleSeconds)
         ? Math.min(WARMUP_IDLE_MAX, Math.max(WARMUP_IDLE_MIN, Math.round(idleSeconds)))
         : WARMUP_IDLE_DEFAULT,
@@ -388,6 +390,11 @@ function applyControl(body) {
       break;
     case 'warmup':
       state.warmup.enabled = Boolean(body.value);
+      saveWarmup(state.warmup);
+      break;
+    case 'warmupAmbient':
+      if (typeof body.value !== 'boolean') return { ok: false, reason: '请选择是否开启连续小烟花' };
+      state.warmup.ambient = body.value;
       saveWarmup(state.warmup);
       break;
     case 'warmupIdle': {

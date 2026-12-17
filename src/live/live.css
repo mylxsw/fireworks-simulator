@@ -46,32 +46,22 @@ button {
   background: #03050b;
 }
 
-.live-backdrop {
-  position: absolute;
-  inset: 0;
-  z-index: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  object-position: center 56%;
-  filter: brightness(0.84) saturate(1.08) contrast(1.02);
-  transform: scale(1.07);
-  transform-origin: 50% 58%;
-  animation: liveDrift 34s ease-in-out infinite alternate;
-  transition: opacity 0.8s ease;
-}
-
-.live-backdrop:not([src]) {
-  visibility: hidden;
-}
-
+.live-ambient,
 .live-fx {
   position: absolute;
   inset: 0;
-  z-index: 1;
   width: 100%;
   height: 100%;
   display: block;
+}
+
+.live-ambient {
+  z-index: 0;
+  pointer-events: none;
+}
+
+.live-fx {
+  z-index: 1;
   opacity: 0;
   transition: opacity 0.55s ease;
 }
@@ -79,12 +69,6 @@ button {
 #liveApp[data-rendered="1"] .live-fx,
 #liveApp[data-playing="1"] .live-fx {
   opacity: 1;
-}
-
-#liveApp[data-rendered="1"] .live-backdrop,
-#liveApp[data-playing="1"] .live-backdrop {
-  opacity: 0;
-  animation-play-state: paused;
 }
 
 .live-vignette {
@@ -386,15 +370,6 @@ button {
   pointer-events: none;
 }
 
-@keyframes liveDrift {
-  from {
-    transform: scale(1.07) translate3d(0, 0, 0);
-  }
-  to {
-    transform: scale(1.11) translate3d(-1.2%, 0.7%, 0);
-  }
-}
-
 @media (max-width: 900px) {
   .live-stats {
     padding: 7px 10px;
@@ -457,13 +432,8 @@ button {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .live-backdrop {
-    animation: none;
-  }
-
   .live-idle,
   .live-now,
-  .live-backdrop,
   .live-fx {
     transition-duration: 0.01ms;
   }

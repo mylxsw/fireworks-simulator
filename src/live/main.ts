@@ -1,4 +1,5 @@
 import './live.css';
+import { AmbientFireworks } from './ambient-fireworks';
 import { BACKDROPS, DEFAULT_BACKDROP, type BackdropSpec } from '../backdrops';
 import { ShowAudio } from '../audio/audio';
 import { combineLiveShows, compileFirework } from '../firework/compiler';
@@ -47,6 +48,7 @@ interface LiveState {
   playedCount: number;
   warmup: {
     enabled: boolean;
+    ambient?: boolean;
     idleSeconds: number;
     effects: WarmupEffect[];
   };
@@ -62,7 +64,6 @@ function byId<T extends HTMLElement>(id: string): T {
 }
 
 const app = byId<HTMLDivElement>('liveApp');
-const idleBackdrop = byId<HTMLImageElement>('liveBackdrop');
 const fx = byId<HTMLCanvasElement>('liveFx');
 const queueCountEl = byId<HTMLElement>('liveQueueCount');
 const playedCountEl = byId<HTMLElement>('livePlayedCount');
@@ -87,6 +88,7 @@ const WARMUP_IDLE_DEFAULT_SECONDS = 15;
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 const audio = new ShowAudio();
 const sim = new ShowSimulation();
+const ambient = new AmbientFireworks(byId<HTMLCanvasElement>('liveAmbient'), reducedMotion);
 
 let state: LiveState = {
   paused: false,
@@ -97,7 +99,7 @@ let state: LiveState = {
   nowPlaying: null,
   queue: [],
   playedCount: 0,
-  warmup: { enabled: false, idleSeconds: WARMUP_IDLE_DEFAULT_SECONDS, effects: [] },
+  warmup: { enabled: false, ambient: false, idleSeconds: WARMUP_IDLE_DEFAULT_SECONDS, effects: [] },
 };
 
 let renderer: ShowRenderer | null = null;
@@ -106,7 +108,6 @@ let livePlaying: LiveRequest | null = null;
 let warmupPlaying = false;
 let currentSpec: FireworkSpec | null = null;
 let currentColor: ColorId = 'gold';
-let idleCity: BackdropSpec | null = null;
 let sceneCity: BackdropSpec | null = null;
 let rafId = 0;
 let lastFrame = 0;
@@ -167,31 +168,14 @@ async function unlockAudio(): Promise<void> {
   updateSoundHint();
 }
 
-function applyIdleCity(id: string): void {
-  const spec = BACKDROPS.find((item) => item.id === id) ?? DEFAULT_BACKDROP;
-  if (idleCity === spec) return;
-  idleCity = spec;
-  if (!livePlaying) void resumeIdle();
-}
-
-// Keep the previous frame visible while a new skyline loads. A newer selection
-// or a launch supersedes this request, including when a show is skipped.
-async function resumeIdle(): Promise<void> {
-  stopLoop();
-  const city = idleCity ?? DEFAULT_BACKDROP;
-  const instance = await ensureRenderer();
-  if (livePlaying || city !== idleCity) return;
-  if (!instance) {
-    idleBackdrop.src = city.asset;
+function resumeIdle(): void {
+  if (sim.smoke.length) {
+    startLoop();
+  } else {
+    stopLoop();
     delete app.dataset.rendered;
-    return;
+    syncAmbient();
   }
-  if (!(await instance.setBackdrop(city)) || livePlaying || city !== idleCity) return;
-  if (sceneCity !== city) sim.smoke = [];
-  sceneCity = city;
-  instance.render(sim);
-  app.dataset.rendered = '1';
-  startLoop();
 }
 
 function colorFor(index: number): ColorId {
@@ -230,12 +214,19 @@ function hasRealWork(): boolean {
   return state.paused || state.queue.length > 0 || Boolean(state.nowPlaying);
 }
 
+function idleForWarmup(): boolean {
+  return !livePlaying && !nextPending && !hasRealWork();
+}
+
+function syncAmbient(): void {
+  ambient.setActive(state.warmup?.ambient === true && idleForWarmup() && !sim.smoke.length);
+}
+
 function warmupAllowed(): boolean {
   return Boolean(state.warmup?.enabled)
+    && !state.warmup.ambient
     && state.warmup.effects.length > 0
-    && !livePlaying
-    && !nextPending
-    && !hasRealWork();
+    && idleForWarmup();
 }
 
 function cancelWarmup(): void {
@@ -322,13 +313,13 @@ function applyState(next: LiveState): void {
   if (state.soundEnabled && !audioUnlocked) {
     void unlockAudio();
   }
-  applyIdleCity(state.city);
   updateChrome();
   if (hasRealWork()) lastActivityAt = Date.now();
   if (!nextPending && !livePlaying && !state.paused && (state.queue.length || state.nowPlaying)) {
     scheduleNext(120);
   }
   syncWarmup();
+  syncAmbient();
 }
 
 function ensureRenderer(): Promise<ShowRenderer | null> {
@@ -368,6 +359,10 @@ function tick(now: number): void {
       lastFrame = now;
       sim.update(delta);
       renderer?.render(sim);
+      if (!sim.smoke.length) {
+        resumeIdle();
+        return;
+      }
     }
     rafId = requestAnimationFrame(tick);
     return;
@@ -396,7 +391,7 @@ function failShow(request: LiveRequest, message: string): void {
     currentSpec = null;
     sim.end();
     app.dataset.playing = '0';
-    void resumeIdle();
+    resumeIdle();
     audio.stopShow(0.2);
     updateChrome();
     scheduleWarmup(WARMUP_GAP_MS);
@@ -408,7 +403,7 @@ function failShow(request: LiveRequest, message: string): void {
   currentSpec = null;
   sim.end();
   app.dataset.playing = '0';
-  void resumeIdle();
+  resumeIdle();
   audio.stopShow(0.2);
   updateChrome();
   void postJSON('/api/live/done', { id: request.id });
@@ -419,6 +414,7 @@ function failShow(request: LiveRequest, message: string): void {
 async function startShow(request: LiveRequest, warmup: WarmupEffect | null = null): Promise<void> {
   if (livePlaying) return;
   livePlaying = request;
+  ambient.setActive(false);
   warmupPlaying = Boolean(warmup);
   if (!warmup) state.nowPlaying = request;
 
@@ -462,7 +458,7 @@ async function startShow(request: LiveRequest, warmup: WarmupEffect | null = nul
   currentSpec = spec;
   hideNotice();
   instance.resize();
-  sim.start(spec, reducedMotion, citySpec.launchY, sceneCity === citySpec);
+  sim.start(spec, reducedMotion, citySpec.launchY, sceneCity === citySpec && sim.smoke.length > 0);
   sceneCity = citySpec;
   instance.render(sim);
   app.dataset.playing = '1';
@@ -491,7 +487,7 @@ function finishShow(): void {
     livePlaying = null;
     currentSpec = null;
     sim.end(true);
-    void resumeIdle();
+    resumeIdle();
     app.dataset.playing = '0';
     audio.stopShow(0.7);
     nextAllowedAt = Date.now() + 600;
@@ -504,7 +500,7 @@ function finishShow(): void {
   livePlaying = null;
   currentSpec = null;
   sim.end(true);
-  void resumeIdle();
+  resumeIdle();
   app.dataset.playing = '0';
   audio.stopShow(0.7);
   state.nowPlaying = null;
@@ -517,6 +513,7 @@ function finishShow(): void {
     nextPending = false;
     scheduleNext(0);
     syncWarmup();
+    syncAmbient();
   });
 }
 
@@ -525,10 +522,10 @@ function abortShow(): void {
   livePlaying = null;
   currentSpec = null;
   sim.end();
-  void resumeIdle();
-  app.dataset.playing = '0';
-  audio.stopShow(0.3);
   state.nowPlaying = null;
+  app.dataset.playing = '0';
+  resumeIdle();
+  audio.stopShow(0.3);
   nextAllowedAt = Date.now() + 900;
   updateChrome();
   scheduleNext(900);
@@ -569,6 +566,7 @@ async function maybeStartNext(): Promise<void> {
     scheduleNext(3000);
   } finally {
     nextPending = false;
+    syncAmbient();
   }
 }
 
@@ -617,7 +615,6 @@ function connectEvents(): void {
 }
 
 async function bootstrap(): Promise<void> {
-  applyIdleCity(state.city);
   updateChrome();
   showNotice('正在连接直播服务…');
   await refreshState();
@@ -654,6 +651,7 @@ document.addEventListener('visibilitychange', () => {
 
 window.addEventListener('beforeunload', () => {
   eventSource?.close();
+  ambient.setActive(false);
   audio.dispose();
   renderer?.dispose();
 });
