@@ -1,0 +1,10 @@
+.git
+.env
+.env.*
+node_modules
+dist
+data
+.vite
+vibe_images
+.DS_Store
+*.log
