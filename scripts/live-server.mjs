@@ -48,7 +48,10 @@ const CITIES = [
 
 const WARMUP_FILE = resolve(ROOT, 'data', 'warmup.json');
 const DISPLAY_FILE = resolve(ROOT, 'data', 'display.json');
-const TEXT_DENSITY = { min: 60, max: 200, step: 10, defaultValue: 140 };
+const DISPLAY_SETTINGS = {
+  textDensity: { min: 60, max: 200, step: 10, defaultValue: 140, label: '主烟花文字密度' },
+  ambientBrightness: { min: 25, max: 200, step: 5, defaultValue: 100, label: '小烟花亮度' },
+};
 const WARMUP_MAX_EFFECTS = 20;
 const WARMUP_IDLE_MIN = 5;
 const WARMUP_IDLE_MAX = 120;
@@ -89,7 +92,7 @@ const state = {
   showNickname: true,
   soundEnabled: true,
   city: CITIES[0].id,
-  textDensity: loadTextDensity(),
+  ...loadDisplaySettings(),
   nowPlaying: null,
   queue: [],
   playedCount: 0,
@@ -213,20 +216,21 @@ function loadWarmup() {
   }
 }
 
-function validTextDensity(value) {
-  return Number.isInteger(value) && value >= TEXT_DENSITY.min && value <= TEXT_DENSITY.max &&
-    (value - TEXT_DENSITY.min) % TEXT_DENSITY.step === 0;
+function validDisplayValue(value, { min, max, step }) {
+  return Number.isInteger(value) && value >= min && value <= max && (value - min) % step === 0;
 }
 
-function loadTextDensity() {
-  if (!existsSync(DISPLAY_FILE)) return TEXT_DENSITY.defaultValue;
+function loadDisplaySettings() {
+  let saved;
   try {
-    const { textDensity } = JSON.parse(readFileSync(DISPLAY_FILE, 'utf8'));
-    if (validTextDensity(textDensity)) return textDensity;
+    if (existsSync(DISPLAY_FILE)) saved = JSON.parse(readFileSync(DISPLAY_FILE, 'utf8'));
   } catch (error) {
     console.warn(`  直播画面设置读取失败，已使用默认值：${error.message}`);
   }
-  return TEXT_DENSITY.defaultValue;
+  return Object.fromEntries(Object.entries(DISPLAY_SETTINGS).map(([name, setting]) => {
+    const value = saved?.[name];
+    return [name, validDisplayValue(value, setting) ? value : setting.defaultValue];
+  }));
 }
 
 function saveConfig(file, config) {
@@ -418,15 +422,19 @@ function applyControl(body) {
       state.city = city;
       break;
     }
-    case 'textDensity': {
-      if (!validTextDensity(body.value)) return { ok: false, reason: '主烟花文字密度超出滑动范围' };
+    case 'textDensity':
+    case 'ambientBrightness': {
+      const setting = DISPLAY_SETTINGS[action];
+      if (!validDisplayValue(body.value, setting)) return { ok: false, reason: `${setting.label}超出滑动范围` };
+      const display = Object.fromEntries(Object.keys(DISPLAY_SETTINGS).map((key) => [key, state[key]]));
+      display[action] = body.value;
       try {
-        saveConfig(DISPLAY_FILE, { textDensity: body.value });
+        saveConfig(DISPLAY_FILE, display);
       } catch (error) {
         console.warn(`  直播画面设置保存失败：${error.message}`);
-        return { ok: false, reason: '主烟花文字密度保存失败，请重试' };
+        return { ok: false, reason: `${setting.label}保存失败，请重试` };
       }
-      state.textDensity = body.value;
+      state[action] = body.value;
       break;
     }
     case 'reset':

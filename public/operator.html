@@ -544,13 +544,13 @@
         gap: 7px;
       }
 
-      .density-setting {
+      .range-setting {
         margin: 13px 0 0;
         padding-top: 11px;
         border-top: 1px solid var(--line);
       }
 
-      .density-heading {
+      .range-heading {
         display: flex;
         align-items: baseline;
         justify-content: space-between;
@@ -559,19 +559,19 @@
         font-size: 12px;
       }
 
-      .density-heading output {
+      .range-heading output {
         color: var(--gold-soft);
         font-variant-numeric: tabular-nums;
       }
 
-      .density-setting input {
+      .range-setting input {
         display: block;
         width: 100%;
         margin: 6px 0 3px;
         accent-color: var(--gold);
       }
 
-      .density-setting .hint {
+      .range-setting .hint {
         margin: 0;
       }
 
@@ -985,8 +985,8 @@
                   <span>开启声音</span>
                 </label>
               </div>
-              <div class="density-setting">
-                <div class="density-heading">
+              <div class="range-setting">
+                <div class="range-heading">
                   <label for="textDensity">主烟花文字密度</label>
                   <output id="textDensityValue" for="textDensity">140%</output>
                 </div>
@@ -1016,6 +1016,14 @@
                     <option value="60">60 秒后开始</option>
                   </select>
                 </label>
+              </div>
+              <div class="range-setting">
+                <div class="range-heading">
+                  <label for="ambientBrightness">小烟花亮度</label>
+                  <output id="ambientBrightnessValue" for="ambientBrightness">100%</output>
+                </div>
+                <input id="ambientBrightness" type="range" min="25" max="200" step="5" value="100" aria-describedby="ambientBrightnessHint" aria-valuetext="100%" />
+                <p class="hint" id="ambientBrightnessHint">松手后即时生效，100% 为原亮度。</p>
               </div>
               <details class="disclosure">
                 <summary>编辑文字效果 <small id="warmupSummary"></small></summary>
@@ -1064,8 +1072,6 @@
         const nicknameToggle = $('nicknameToggle');
         const soundToggle = $('soundToggle');
         const citySelect = $('citySelect');
-        const textDensity = $('textDensity');
-        const textDensityValue = $('textDensityValue');
         const copyBtn = $('copyBtn');
         const refreshBtn = $('refreshBtn');
         const roomIdInput = $('roomIdInput');
@@ -1106,6 +1112,7 @@
           showNickname: true,
           soundEnabled: true,
           textDensity: 140,
+          ambientBrightness: 100,
           city: 'harbor',
           cities: [],
           nowPlaying: null,
@@ -1124,9 +1131,6 @@
         let warmupDirty = false;
         let warmupSynced = '';
         let warmupFeedbackTimer = 0;
-        let densityDraft = null;
-        let pendingDensity = null;
-        let savingDensity = false;
 
         function rememberRoom(roomId) {
           try {
@@ -1701,26 +1705,44 @@
           }
         }
 
-        function renderTextDensity() {
-          const density = densityDraft ?? state.textDensity;
-          if (textDensity.valueAsNumber !== density) textDensity.value = String(density);
-          const label = `${density}%`;
-          textDensityValue.value = label;
-          textDensity.setAttribute('aria-valuetext', label);
+        function bindDisplaySlider(name) {
+          const slider = $(name);
+          const output = $(`${name}Value`);
+          let draft = null;
+          let pending = null;
+          let saving = false;
+
+          function renderSlider() {
+            const value = draft ?? state[name];
+            if (slider.valueAsNumber !== value) slider.value = String(value);
+            const label = `${value}%`;
+            output.value = label;
+            slider.setAttribute('aria-valuetext', label);
+          }
+
+          slider.addEventListener('input', () => {
+            draft = slider.valueAsNumber;
+            renderSlider();
+          });
+          slider.addEventListener('change', async () => {
+            pending = slider.valueAsNumber;
+            if (saving) return;
+            saving = true;
+            while (pending !== null) {
+              const value = pending;
+              pending = null;
+              if (await control(name, { value })) state[name] = value;
+              if (draft === value && pending === null) draft = null;
+              renderSlider();
+            }
+            saving = false;
+          });
+
+          return renderSlider;
         }
 
-        async function saveTextDensity() {
-          if (savingDensity) return;
-          savingDensity = true;
-          while (pendingDensity !== null) {
-            const density = pendingDensity;
-            pendingDensity = null;
-            if (await control('textDensity', { value: density })) state.textDensity = density;
-            if (densityDraft === density && pendingDensity === null) densityDraft = null;
-            renderTextDensity();
-          }
-          savingDensity = false;
-        }
+        const renderTextDensity = bindDisplaySlider('textDensity');
+        const renderAmbientBrightness = bindDisplaySlider('ambientBrightness');
 
         function render() {
           pauseBtn.textContent = state.paused ? '恢复播放' : '暂停播放';
@@ -1729,6 +1751,7 @@
           renderCityOptions();
           citySelect.value = state.city;
           renderTextDensity();
+          renderAmbientBrightness();
           renderNow();
           renderQueue();
           renderWarmup();
@@ -1847,14 +1870,6 @@
           control('sound', { value: soundToggle.checked }),
         );
         citySelect.addEventListener('change', () => control('city', { city: citySelect.value }));
-        textDensity.addEventListener('input', () => {
-          densityDraft = textDensity.valueAsNumber;
-          renderTextDensity();
-        });
-        textDensity.addEventListener('change', () => {
-          pendingDensity = textDensity.valueAsNumber;
-          void saveTextDensity();
-        });
         warmupToggle.addEventListener('change', () =>
           control('warmup', { value: warmupToggle.checked }),
         );

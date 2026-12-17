@@ -90,6 +90,7 @@ const IDLE_CAMERA_Z = 20.6;
 const BURST_CAMERA_Z = IDLE_CAMERA_Z - 2.6;
 const CAMERA_SETTLE = 0.35;
 const AMBIENT_ASCENT_GAIN = 0.36;
+const AMBIENT_LIGHT_GAIN = 0.78;
 
 function mkRng(seed: number): () => number {
   let a = seed >>> 0;
@@ -117,6 +118,7 @@ function smoothstep(a: number, b: number, x: number): number {
 export class ShowSimulation {
   spec: FireworkSpec | null = null;
   ambient = false;
+  ambientBrightnessScale = 1;
   time = 0;
   stars: FireworkStar[] = [];
   sparks: Spark[] = [];
@@ -154,7 +156,7 @@ export class ShowSimulation {
   }
 
   get lightGain(): number {
-    return this.ambient ? 0.78 : 1;
+    return this.ambient ? AMBIENT_LIGHT_GAIN * this.ambientBrightnessScale : 1;
   }
 
   start(spec: FireworkSpec, reducedMotion: boolean, groundY = GROUND_Y, keepSmoke = false, cameraZ?: number): void {

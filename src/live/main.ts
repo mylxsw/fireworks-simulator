@@ -44,6 +44,7 @@ interface LiveState {
   showNickname: boolean;
   soundEnabled: boolean;
   textDensity: number;
+  ambientBrightness: number;
   city: string;
   cities: LiveCity[];
   nowPlaying: LiveRequest | null;
@@ -99,6 +100,7 @@ let state: LiveState = {
   showNickname: true,
   soundEnabled: true,
   textDensity: 140,
+  ambientBrightness: 100,
   city: DEFAULT_BACKDROP.id,
   cities: BACKDROPS.map((item) => ({ id: item.id, name: item.name })),
   nowPlaying: null,
@@ -363,6 +365,7 @@ function applyState(next: LiveState): void {
     ...next,
     cities: next.cities?.length ? next.cities : state.cities,
   };
+  ambientSim.ambientBrightnessScale = state.ambientBrightness / 100;
   app.toggleAttribute('data-paused', state.paused);
   audio.setEnabled(state.soundEnabled && !state.paused, state.paused ? 0 : undefined);
   const playing = state.nowPlaying;
