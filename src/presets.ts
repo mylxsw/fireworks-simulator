@@ -71,6 +71,7 @@ export const TEXT_LAYOUTS: TextLayoutOption[] = [
 const DOT_WIDTH = 0.013;
 const TEXT_W = 640;
 const TEXT_H = 960;
+const DOT_STEPS = [5, 6, 7, 8, 9, 10, 11, 12, 13, 15, 17, 19, 21];
 const graphemeSegmenter =
   typeof Intl.Segmenter === 'function'
     ? new Intl.Segmenter('zh', { granularity: 'grapheme' })
@@ -499,7 +500,7 @@ function drawText(
   });
 }
 
-function sampleDots(text: string, font: TextFont, layout: TextLayout, limit: number): StrokePoint[] {
+function sampleDots(text: string, font: TextFont, layout: TextLayout, limit: number, fillDotBudget: boolean): StrokePoint[] {
   const canvas = document.createElement('canvas');
   canvas.width = TEXT_W;
   canvas.height = TEXT_H;
@@ -509,8 +510,7 @@ function sampleDots(text: string, font: TextFont, layout: TextLayout, limit: num
   drawText(ctx, text, font, layout);
   const data = ctx.getImageData(0, 0, TEXT_W, TEXT_H).data;
 
-  let last: StrokePoint[] = [];
-  for (const step of [5, 6, 7, 8, 9, 10, 11, 12, 13, 15, 17, 19, 21]) {
+  const sampleGrid = (step: number): StrokePoint[] => {
     const points: StrokePoint[] = [];
     const half = step / 2;
     for (let y = half; y < TEXT_H; y += step) {
@@ -535,10 +535,23 @@ function sampleDots(text: string, font: TextFont, layout: TextLayout, limit: num
         );
       }
     }
+    return points;
+  };
+
+  let last: StrokePoint[] = [];
+  for (const step of fillDotBudget ? [2, 3, 4, ...DOT_STEPS] : DOT_STEPS) {
+    const points = sampleGrid(step);
+    if (points.length === limit || (!fillDotBudget && points.length < limit)) return points;
+    if (points.length < limit) {
+      // Use the closest denser grid so slider steps add points without duplicating them.
+      if (!last.length) last = sampleGrid(1);
+      break;
+    }
     last = points;
-    if (points.length <= limit) return points;
   }
-  return last;
+  if (!fillDotBudget || last.length <= limit) return last;
+  const spacing = last.length / limit;
+  return Array.from({ length: limit }, (_, index) => last[Math.floor((index + 0.5) * spacing)]);
 }
 
 export function buildTextPreset(
@@ -548,10 +561,11 @@ export function buildTextPreset(
   color: ColorId,
   kind: StarKind,
   dotLimit = 1400,
+  fillDotBudget = false,
 ): Stroke[] {
   const content = text.trim();
   if (!content) return [];
-  const points = sampleDots(content, font, layout, dotLimit);
+  const points = sampleDots(content, font, layout, dotLimit, fillDotBudget);
   if (!points.length) return [];
   return [dotStroke(points, color, kind)];
 }

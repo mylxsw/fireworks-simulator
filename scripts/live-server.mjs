@@ -47,6 +47,8 @@ const CITIES = [
 ];
 
 const WARMUP_FILE = resolve(ROOT, 'data', 'warmup.json');
+const DISPLAY_FILE = resolve(ROOT, 'data', 'display.json');
+const TEXT_DENSITY = { min: 60, max: 200, step: 10, defaultValue: 140 };
 const WARMUP_MAX_EFFECTS = 20;
 const WARMUP_IDLE_MIN = 5;
 const WARMUP_IDLE_MAX = 120;
@@ -87,6 +89,7 @@ const state = {
   showNickname: true,
   soundEnabled: true,
   city: CITIES[0].id,
+  textDensity: loadTextDensity(),
   nowPlaying: null,
   queue: [],
   playedCount: 0,
@@ -210,12 +213,32 @@ function loadWarmup() {
   }
 }
 
+function validTextDensity(value) {
+  return Number.isInteger(value) && value >= TEXT_DENSITY.min && value <= TEXT_DENSITY.max &&
+    (value - TEXT_DENSITY.min) % TEXT_DENSITY.step === 0;
+}
+
+function loadTextDensity() {
+  if (!existsSync(DISPLAY_FILE)) return TEXT_DENSITY.defaultValue;
+  try {
+    const { textDensity } = JSON.parse(readFileSync(DISPLAY_FILE, 'utf8'));
+    if (validTextDensity(textDensity)) return textDensity;
+  } catch (error) {
+    console.warn(`  直播画面设置读取失败，已使用默认值：${error.message}`);
+  }
+  return TEXT_DENSITY.defaultValue;
+}
+
+function saveConfig(file, config) {
+  mkdirSync(dirname(file), { recursive: true });
+  const temp = `${file}.tmp`;
+  writeFileSync(temp, `${JSON.stringify(config, null, 2)}\n`);
+  renameSync(temp, file);
+}
+
 function saveWarmup(warmup) {
   try {
-    mkdirSync(dirname(WARMUP_FILE), { recursive: true });
-    const temp = `${WARMUP_FILE}.tmp`;
-    writeFileSync(temp, `${JSON.stringify(warmup, null, 2)}\n`);
-    renameSync(temp, WARMUP_FILE);
+    saveConfig(WARMUP_FILE, warmup);
   } catch (error) {
     console.warn(`  暖场配置保存失败：${error.message}`);
   }
@@ -231,7 +254,7 @@ function publicRequest(request) {
   return {
     id, user, text, createdAt, index,
     ...(request.members ? { members: request.members.map(publicRequest) } : {}),
-    ...(startedAt ? { startedAt, timing: request.timing } : {}),
+    ...(startedAt ? { startedAt, timing: request.timing, textDensity: request.textDensity } : {}),
     ...(request.restartPending ? { restartPending: true } : {}),
   };
 }
@@ -318,7 +341,7 @@ function claimNext() {
   state.nowPlaying = {
     ...request,
     index: state.playedCount,
-    members, startedAt, timing: showTiming(members.length),
+    members, startedAt, timing: showTiming(members.length), textDensity: state.textDensity,
   };
   broadcastState();
   return state.nowPlaying;
@@ -393,6 +416,17 @@ function applyControl(body) {
         return { ok: false, reason: '未知城市' };
       }
       state.city = city;
+      break;
+    }
+    case 'textDensity': {
+      if (!validTextDensity(body.value)) return { ok: false, reason: '主烟花文字密度超出滑动范围' };
+      try {
+        saveConfig(DISPLAY_FILE, { textDensity: body.value });
+      } catch (error) {
+        console.warn(`  直播画面设置保存失败：${error.message}`);
+        return { ok: false, reason: '主烟花文字密度保存失败，请重试' };
+      }
+      state.textDensity = body.value;
       break;
     }
     case 'reset':

@@ -21,6 +21,7 @@ interface LiveRequest {
   index: number;
   startedAt?: number;
   restartPending?: boolean;
+  textDensity?: number;
   members?: LiveRequest[];
   timing?: { bursts: number[]; seconds: number };
 }
@@ -42,6 +43,7 @@ interface LiveState {
   paused: boolean;
   showNickname: boolean;
   soundEnabled: boolean;
+  textDensity: number;
   city: string;
   cities: LiveCity[];
   nowPlaying: LiveRequest | null;
@@ -96,6 +98,7 @@ let state: LiveState = {
   paused: false,
   showNickname: true,
   soundEnabled: true,
+  textDensity: 140,
   city: DEFAULT_BACKDROP.id,
   cities: BACKDROPS.map((item) => ({ id: item.id, name: item.name })),
   nowPlaying: null,
@@ -489,14 +492,16 @@ async function startShow(request: LiveRequest, warmup: WarmupEffect | null = nul
 
   featured = 0;
   const group = request.members ?? [request];
+  const density = (request.textDensity ?? state.textDensity) / 100;
   if (warmup) currentColor = warmup.color || colorFor(++warmupColorStep);
   let spec: FireworkSpec;
   try {
     const parts = group.map((item, i) => {
-      const dotLimit = Math.min(720, 240 + Array.from(item.text).length * 100);
+      const baseLimit = Math.min(720, 240 + Array.from(item.text).length * 100);
+      const dotLimit = Math.round(baseLimit * density);
       const color = warmup ? currentColor : colorFor(request.index + i);
-      const strokes = buildTextPreset(item.text, 'song', 'row', color, LIVE_KIND, dotLimit);
-      const visible = strokes.length ? strokes : buildTextPreset('烟花', 'song', 'row', color, LIVE_KIND, dotLimit);
+      const strokes = buildTextPreset(item.text, 'song', 'row', color, LIVE_KIND, dotLimit, true);
+      const visible = strokes.length ? strokes : buildTextPreset('烟花', 'song', 'row', color, LIVE_KIND, dotLimit, true);
       return compileFirework(visible, undefined, 'live');
     });
     spec = combineLiveShows(parts, window.innerWidth / window.innerHeight, request.timing);

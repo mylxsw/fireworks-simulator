@@ -544,6 +544,37 @@
         gap: 7px;
       }
 
+      .density-setting {
+        margin: 13px 0 0;
+        padding-top: 11px;
+        border-top: 1px solid var(--line);
+      }
+
+      .density-heading {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 8px;
+        color: var(--muted);
+        font-size: 12px;
+      }
+
+      .density-heading output {
+        color: var(--gold-soft);
+        font-variant-numeric: tabular-nums;
+      }
+
+      .density-setting input {
+        display: block;
+        width: 100%;
+        margin: 6px 0 3px;
+        accent-color: var(--gold);
+      }
+
+      .density-setting .hint {
+        margin: 0;
+      }
+
       .settings-grid .input {
         width: 74px;
         height: 34px;
@@ -954,6 +985,14 @@
                   <span>开启声音</span>
                 </label>
               </div>
+              <div class="density-setting">
+                <div class="density-heading">
+                  <label for="textDensity">主烟花文字密度</label>
+                  <output id="textDensityValue" for="textDensity">140%</output>
+                </div>
+                <input id="textDensity" type="range" min="60" max="200" step="10" value="140" aria-describedby="textDensityHint" aria-valuetext="140%" />
+                <p class="hint" id="textDensityHint">越高，文字光点越多，下一轮生效。</p>
+              </div>
             </section>
 
             <section class="card" aria-labelledby="warmupHeading">
@@ -1025,6 +1064,8 @@
         const nicknameToggle = $('nicknameToggle');
         const soundToggle = $('soundToggle');
         const citySelect = $('citySelect');
+        const textDensity = $('textDensity');
+        const textDensityValue = $('textDensityValue');
         const copyBtn = $('copyBtn');
         const refreshBtn = $('refreshBtn');
         const roomIdInput = $('roomIdInput');
@@ -1064,6 +1105,7 @@
           paused: false,
           showNickname: true,
           soundEnabled: true,
+          textDensity: 140,
           city: 'harbor',
           cities: [],
           nowPlaying: null,
@@ -1082,6 +1124,9 @@
         let warmupDirty = false;
         let warmupSynced = '';
         let warmupFeedbackTimer = 0;
+        let densityDraft = null;
+        let pendingDensity = null;
+        let savingDensity = false;
 
         function rememberRoom(roomId) {
           try {
@@ -1656,12 +1701,34 @@
           }
         }
 
+        function renderTextDensity() {
+          const density = densityDraft ?? state.textDensity;
+          if (textDensity.valueAsNumber !== density) textDensity.value = String(density);
+          const label = `${density}%`;
+          textDensityValue.value = label;
+          textDensity.setAttribute('aria-valuetext', label);
+        }
+
+        async function saveTextDensity() {
+          if (savingDensity) return;
+          savingDensity = true;
+          while (pendingDensity !== null) {
+            const density = pendingDensity;
+            pendingDensity = null;
+            if (await control('textDensity', { value: density })) state.textDensity = density;
+            if (densityDraft === density && pendingDensity === null) densityDraft = null;
+            renderTextDensity();
+          }
+          savingDensity = false;
+        }
+
         function render() {
           pauseBtn.textContent = state.paused ? '恢复播放' : '暂停播放';
           nicknameToggle.checked = Boolean(state.showNickname);
           soundToggle.checked = Boolean(state.soundEnabled);
           renderCityOptions();
           citySelect.value = state.city;
+          renderTextDensity();
           renderNow();
           renderQueue();
           renderWarmup();
@@ -1780,6 +1847,14 @@
           control('sound', { value: soundToggle.checked }),
         );
         citySelect.addEventListener('change', () => control('city', { city: citySelect.value }));
+        textDensity.addEventListener('input', () => {
+          densityDraft = textDensity.valueAsNumber;
+          renderTextDensity();
+        });
+        textDensity.addEventListener('change', () => {
+          pendingDensity = textDensity.valueAsNumber;
+          void saveTextDensity();
+        });
         warmupToggle.addEventListener('change', () =>
           control('warmup', { value: warmupToggle.checked }),
         );
