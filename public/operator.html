@@ -10,13 +10,13 @@
       :root {
         color-scheme: dark;
         --ink: #f7f0e6;
-        --muted: rgba(247, 240, 230, 0.55);
-        --dim: rgba(247, 240, 230, 0.34);
+        --muted: #c0c5ce;
+        --dim: #9ba4b3;
         --gold: #ffb35c;
         --gold-soft: #ffd6a1;
         --panel: #101623;
         --panel-2: #0b101a;
-        --line: rgba(255, 255, 255, 0.09);
+        --line: #293140;
         --green: #70e0a8;
         --red: #ff8075;
       }
@@ -37,8 +37,7 @@
 
       body {
         background:
-          radial-gradient(80% 50% at 12% 0%, rgba(255, 157, 66, 0.09), transparent 60%),
-          radial-gradient(70% 50% at 100% 8%, rgba(97, 168, 255, 0.07), transparent 58%),
+          radial-gradient(ellipse 680px 420px at 14% 0%, rgba(255, 157, 66, 0.08), transparent 74%),
           #070b14;
       }
 
@@ -54,9 +53,9 @@
       }
 
       .wrap {
-        width: min(1180px, 100% - 36px);
+        width: min(1200px, 100% - 48px);
         margin: 0 auto;
-        padding: 26px 0 46px;
+        padding: 24px 0 32px;
       }
 
       .top {
@@ -64,7 +63,9 @@
         align-items: center;
         justify-content: space-between;
         gap: 20px;
-        padding-bottom: 22px;
+        padding-bottom: 18px;
+        margin-bottom: 20px;
+        border-bottom: 1px solid var(--line);
       }
 
       .brand {
@@ -76,6 +77,7 @@
       .mark {
         display: grid;
         place-items: center;
+        flex: 0 0 42px;
         width: 42px;
         height: 42px;
         border-radius: 50%;
@@ -96,13 +98,6 @@
         letter-spacing: 0.1em;
       }
 
-      .brand p {
-        margin: 3px 0 0;
-        color: var(--dim);
-        font-size: 10px;
-        letter-spacing: 0.18em;
-      }
-
       .top-right {
         display: flex;
         align-items: center;
@@ -120,8 +115,8 @@
         border-radius: 999px;
         background: rgba(255, 255, 255, 0.025);
         color: var(--muted);
-        font-size: 11px;
-        letter-spacing: 0.04em;
+        font-size: 12px;
+        white-space: nowrap;
       }
 
       .dot {
@@ -140,53 +135,63 @@
       .link-btn {
         display: inline-flex;
         align-items: center;
-        height: 32px;
+        min-height: 36px;
         padding: 0 12px;
         border: 1px solid rgba(255, 196, 107, 0.25);
         border-radius: 9px;
         color: var(--gold-soft);
-        font-size: 11px;
-        letter-spacing: 0.04em;
+        background: transparent;
+        font-size: 12px;
+        cursor: pointer;
+        white-space: nowrap;
       }
 
       .link-btn:hover {
         background: rgba(255, 157, 66, 0.08);
       }
 
-      .grid {
+      main,
+      .stack {
         display: grid;
-        grid-template-columns: 1.05fr 0.95fr;
-        gap: 16px;
+        gap: 14px;
+        align-content: start;
+        min-width: 0;
+      }
+
+      .workspace {
+        display: grid;
+        grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
+        gap: 14px;
         align-items: start;
       }
 
       .card {
+        min-width: 0;
         border: 1px solid var(--line);
-        border-radius: 18px;
-        background:
-          linear-gradient(160deg, rgba(255, 255, 255, 0.025), transparent 40%),
-          var(--panel);
-        padding: 18px;
-        box-shadow: 0 20px 50px rgba(0, 0, 0, 0.18);
+        border-radius: 13px;
+        background: var(--panel);
+        padding: 17px 18px;
       }
 
-      .card h2 {
+      .card h2,
+      .queue-heading {
         display: flex;
-        align-items: center;
+        align-items: baseline;
         justify-content: space-between;
-        gap: 10px;
-        margin: 0 0 14px;
-        color: rgba(247, 240, 230, 0.84);
-        font-size: 13px;
-        font-weight: 500;
-        letter-spacing: 0.12em;
+        gap: 6px 12px;
+        flex-wrap: wrap;
+        margin: 0 0 12px;
+        color: var(--ink);
+        font-size: 15px;
+        font-weight: 600;
       }
 
-      .card h2 small {
+      .card h2 small,
+      .queue-heading small {
         color: var(--dim);
-        font-size: 10px;
+        font-size: 11px;
         font-weight: 400;
-        letter-spacing: 0.04em;
+        font-variant-numeric: tabular-nums;
       }
 
       .pill {
@@ -223,10 +228,11 @@
       }
 
       .hint {
-        margin: 0 0 14px;
+        margin: 0 0 10px;
         color: var(--dim);
-        font-size: 11px;
-        line-height: 1.7;
+        font-size: 12px;
+        line-height: 1.6;
+        overflow-wrap: anywhere;
       }
 
       .hint code {
@@ -234,49 +240,46 @@
         border-radius: 5px;
         background: rgba(255, 255, 255, 0.055);
         color: var(--gold-soft);
-        font-size: 10px;
+        font-size: 11px;
       }
 
       .field {
         display: block;
-        margin-bottom: 12px;
+        margin: 0 0 12px;
+        min-width: 0;
       }
 
-      .field > span {
+      .field > :is(span, label) {
         display: block;
         margin-bottom: 6px;
         color: var(--muted);
-        font-size: 11px;
-        letter-spacing: 0.06em;
-      }
-
-      .field > span small {
-        display: block;
-        margin-top: 3px;
-        color: var(--dim);
-        font-size: 10px;
-        font-weight: 400;
-        letter-spacing: 0.02em;
+        font-size: 12px;
       }
 
       .input,
       select {
         width: 100%;
-        height: 40px;
+        min-width: 0;
+        height: 38px;
         padding: 0 11px;
         border: 1px solid var(--line);
         border-radius: 10px;
-        outline: none;
-        background: #080d17;
+        background: var(--panel-2);
         color: var(--ink);
         font-size: 13px;
         transition: border-color 0.18s ease, background 0.18s ease;
       }
 
       .input:focus,
-      select:focus {
+      select:focus,
+      .prefix-row:focus-within {
         border-color: rgba(255, 196, 107, 0.55);
         background: #0a101b;
+      }
+
+      :is(button, a, input, select, summary, .queue-list):focus-visible {
+        outline: 2px solid var(--gold);
+        outline-offset: 2px;
       }
 
       .prefix-row {
@@ -285,7 +288,7 @@
         overflow: hidden;
         border: 1px solid var(--line);
         border-radius: 10px;
-        background: #080d17;
+        background: var(--panel-2);
       }
 
       .prefix {
@@ -306,20 +309,24 @@
         background: transparent;
       }
 
+      .prefix-row .input:focus-visible {
+        outline-offset: -2px;
+      }
+
       .quick {
         display: flex;
         flex-wrap: wrap;
         gap: 6px;
-        margin: 2px 0 14px;
+        margin: 0 0 12px;
       }
 
       .quick button {
         padding: 5px 9px;
-        border: 1px dashed rgba(255, 255, 255, 0.13);
-        border-radius: 8px;
+        border: 1px solid var(--line);
+        border-radius: 6px;
         background: transparent;
         color: var(--muted);
-        font-size: 10px;
+        font-size: 11px;
         cursor: pointer;
         transition: 0.18s ease;
       }
@@ -340,7 +347,6 @@
         font-weight: 600;
         letter-spacing: 0.1em;
         cursor: pointer;
-        box-shadow: 0 10px 24px rgba(255, 157, 66, 0.18);
       }
 
       .primary:hover {
@@ -353,11 +359,29 @@
       }
 
       .feedback {
-        min-height: 18px;
-        margin: 10px 0 0;
+        margin: 8px 0 0;
         color: var(--gold-soft);
         font-size: 11px;
         line-height: 1.55;
+      }
+
+      .feedback:empty,
+      .hint:empty,
+      .operation-feedback:empty {
+        margin: 0;
+        padding: 0;
+        border: 0;
+      }
+
+      .operation-feedback:not(:empty) {
+        position: fixed;
+        z-index: 1;
+        inset: auto 16px 16px auto;
+        max-width: min(380px, calc(100% - 32px));
+        padding: 10px 14px;
+        border: 1px solid var(--line);
+        border-radius: 9px;
+        background: #182130;
       }
 
       .feedback.error {
@@ -369,12 +393,19 @@
       }
 
       .now-box {
-        min-height: 82px;
-        padding: 13px 14px;
-        border: 1px solid var(--line);
-        border-left: 3px solid var(--gold);
-        border-radius: 12px;
-        background: linear-gradient(150deg, rgba(255, 179, 92, 0.06), rgba(255, 255, 255, 0.018));
+        min-height: 74px;
+        padding: 11px 13px;
+        border-left: 2px solid var(--gold);
+        border-radius: 0 8px 8px 0;
+        background: linear-gradient(105deg, rgba(255, 179, 92, 0.09), transparent 78%), var(--panel-2);
+        overflow-wrap: anywhere;
+      }
+
+      .now-box:has(.now-empty) {
+        display: flex;
+        align-items: center;
+        border-left-color: var(--line);
+        background: var(--panel-2);
       }
 
       .now-empty {
@@ -407,24 +438,22 @@
         display: flex;
         flex-wrap: wrap;
         gap: 8px;
-        margin-top: 12px;
+        margin-top: 10px;
       }
 
-      .controls button,
-      .settings button {
-        height: 34px;
+      .controls button {
+        min-height: 36px;
         padding: 0 12px;
         border: 1px solid var(--line);
         border-radius: 9px;
         background: rgba(255, 255, 255, 0.025);
         color: var(--muted);
-        font-size: 11px;
+        font-size: 12px;
         cursor: pointer;
         transition: 0.18s ease;
       }
 
-      .controls button:hover,
-      .settings button:hover {
+      .controls button:not(:disabled):hover {
         border-color: rgba(255, 196, 107, 0.35);
         color: var(--gold-soft);
       }
@@ -434,35 +463,57 @@
         cursor: not-allowed;
       }
 
-      .controls .danger {
-        border-color: rgba(255, 128, 117, 0.18);
-        color: rgba(255, 128, 117, 0.78);
-      }
-
       .controls .accent {
         border-color: rgba(255, 196, 107, 0.42);
         background: linear-gradient(180deg, rgba(255, 214, 161, 0.16), rgba(255, 179, 92, 0.07));
         color: var(--gold-soft);
       }
 
-      .controls .accent:hover {
+      .controls .accent:not(:disabled):hover {
         border-color: rgba(255, 196, 107, 0.62);
         background: linear-gradient(180deg, rgba(255, 214, 161, 0.22), rgba(255, 179, 92, 0.1));
         color: var(--gold-soft);
       }
 
       .douyin-meta {
-        min-height: 18px;
-        margin: 11px 0 0;
+        margin: 8px 0 0;
         color: var(--muted);
-        font-size: 11px;
-        line-height: 1.7;
-        word-break: break-word;
+        font-size: 12px;
+        line-height: 1.6;
+        overflow-wrap: anywhere;
       }
 
-      .settings {
+      .compact-fields,
+      .settings-grid {
         display: grid;
-        gap: 11px;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 10px 16px;
+      }
+
+      .compact-fields .field {
+        margin: 0;
+      }
+
+      .text-button {
+        border: 0;
+        padding: 2px 0;
+        color: var(--muted);
+        background: transparent;
+        font-size: 12px;
+        cursor: pointer;
+      }
+
+      .text-button:not(:disabled):hover {
+        color: var(--gold-soft);
+      }
+
+      .text-button:disabled {
+        opacity: 0.45;
+        cursor: not-allowed;
+      }
+
+      .danger-text:not(:disabled):hover {
+        color: var(--red);
       }
 
       .toggle {
@@ -474,52 +525,94 @@
         font-size: 12px;
       }
 
-      .toggle input {
+      .toggle input[type="checkbox"] {
+        flex: 0 0 16px;
         width: 16px;
         height: 16px;
-        accent-color: #ffb35c;
+        margin: 0;
+        accent-color: var(--gold);
       }
 
-      #batchSettings .input { width: 88px; height: 32px; }
-      #waitInfo[data-late="true"] { color: #ffb35c; }
-
-      .settings .row {
+      .screen-toggles {
         display: flex;
-        align-items: center;
-        gap: 8px;
+        flex-wrap: wrap;
+        gap: 10px 16px;
       }
 
-      .settings .row select {
-        flex: 1;
+      .screen-toggles .toggle {
+        justify-content: flex-start;
+        gap: 7px;
       }
 
-      .queue-card {
-        grid-column: 1 / -1;
+      .settings-grid .input {
+        width: 74px;
+        height: 34px;
       }
 
-      .warmup-card {
-        grid-column: 1 / -1;
+      fieldset {
+        min-width: 0;
+        margin: 11px 0;
+        padding: 10px 0 0;
+        border: 0;
+        border-top: 1px solid var(--line);
+      }
+
+      legend {
+        padding: 0 8px 0 0;
+        color: var(--dim);
+        font-size: 12px;
+      }
+
+      .disclosure {
+        margin-top: 12px;
+        border-top: 1px solid var(--line);
+      }
+
+      summary {
+        padding: 10px 0 0;
+        color: var(--muted);
+        font-size: 12px;
+        cursor: pointer;
+      }
+
+      summary::marker {
+        color: var(--gold);
+      }
+
+      summary small {
+        margin-inline-start: 6px;
+        color: var(--dim);
+        font-size: 11px;
+      }
+
+      .card > summary {
+        padding: 0;
+        color: var(--ink);
+        font-size: 14px;
+        font-weight: 600;
+      }
+
+      details[open] > summary {
+        margin-bottom: 12px;
       }
 
       .warmup-bar {
-        display: flex;
-        flex-wrap: wrap;
-        align-items: center;
-        gap: 12px 28px;
-        margin-bottom: 14px;
+        display: grid;
+        gap: 11px;
       }
 
       .warmup-bar .row {
         display: flex;
         align-items: center;
-        gap: 8px;
+        justify-content: space-between;
+        gap: 10px;
         color: var(--muted);
         font-size: 12px;
       }
 
       .warmup-bar select {
         width: auto;
-        min-width: 150px;
+        max-width: 100%;
       }
 
       .warmup-list {
@@ -530,7 +623,7 @@
 
       .warmup-row {
         display: grid;
-        grid-template-columns: 1fr 140px auto;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 106px) auto;
         gap: 8px;
         align-items: center;
       }
@@ -557,12 +650,41 @@
         cursor: not-allowed;
       }
 
+      .queue-section {
+        border-top: 1px solid var(--line);
+        margin-top: 14px;
+        padding-top: 12px;
+      }
+
+      .queue-header {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 12px;
+        margin-bottom: 6px;
+      }
+
+      .queue-heading {
+        margin: 0;
+        font-size: 13px;
+      }
+
+      #waitInfo[data-late="true"] {
+        color: var(--gold);
+      }
+
       .queue-list {
         display: grid;
         gap: 0;
+        max-height: 239px;
+        overflow: auto;
         margin: 0;
-        padding: 0;
+        padding: 0 0 0 2px;
         list-style: none;
+      }
+
+      .queue-list[hidden] {
+        display: none;
       }
 
       .queue-item {
@@ -593,6 +715,9 @@
         color: var(--gold);
         font-size: 10px;
         letter-spacing: 0.04em;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
       }
 
       .queue-text {
@@ -622,41 +747,55 @@
       }
 
       .empty {
-        margin: 4px 0 0;
+        margin: 0;
+        padding: 8px 0 1px;
         color: var(--dim);
-        font-size: 11px;
+        font-size: 12px;
       }
 
       .footer {
-        display: flex;
-        justify-content: space-between;
-        gap: 16px;
         margin-top: 18px;
         color: var(--dim);
-        font-size: 10px;
+        font-size: 11px;
         line-height: 1.7;
       }
 
-      .footer code {
-        color: rgba(255, 214, 161, 0.6);
-      }
-
-      @media (max-width: 860px) {
-        .grid {
+      @media (max-width: 880px) {
+        .workspace {
           grid-template-columns: 1fr;
         }
+      }
 
+      @media (max-width: 600px) {
+        .wrap {
+          width: calc(100% - 24px);
+          padding-top: 15px;
+        }
         .top {
           align-items: flex-start;
           flex-direction: column;
+          gap: 12px;
         }
 
         .top-right {
           justify-content: flex-start;
+          gap: 7px;
         }
 
-        .footer {
-          flex-direction: column;
+        .card {
+          padding: 14px;
+        }
+
+        .compact-fields,
+        .settings-grid {
+          grid-template-columns: 1fr;
+        }
+
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        *, *::before, *::after {
+          transition: none !important;
         }
       }
     </style>
@@ -666,183 +805,196 @@
       <header class="top">
         <div class="brand">
           <span class="mark" aria-hidden="true">花</span>
-          <div>
-            <h1>花火实验室 · 直播操作台</h1>
-            <p>DOUYIN LIVE CONTROL</p>
-          </div>
+          <h1>花火实验室 · 直播操作台</h1>
         </div>
         <div class="top-right">
           <span class="status"><span class="dot" id="statusDot"></span><span id="statusText">连接中…</span></span>
+          <button class="link-btn" id="copyBtn" type="button">复制 OBS 地址</button>
           <a class="link-btn" id="openLive" href="/live.html" target="_blank" rel="noreferrer">打开直播画面</a>
         </div>
       </header>
 
-      <main class="grid">
-        <section class="card">
-          <h2>手动发一条弹幕 <small>本地测试 / 补发</small></h2>
-          <p class="hint">
-            用于本地演示或手动补发。真实直播弹幕由下方「直播弹幕接入」接收；外部服务也可以调用
-            <code>POST /api/live/messages</code>，参数为 <code>{ user, text }</code>。
-          </p>
-          <form id="sendForm">
-            <label class="field">
-              <span>观众昵称</span>
-              <input class="input" id="userInput" maxlength="24" value="测试观众" autocomplete="off" />
-            </label>
-            <label class="field">
-              <span>弹幕内容</span>
-              <div class="prefix-row">
-                <span class="prefix">烟花</span>
-                <input
-                  class="input"
-                  id="contentInput"
-                  maxlength="12"
-                  placeholder="新年快乐"
-                  autocomplete="off"
-                />
-              </div>
-            </label>
-            <div class="quick" id="quick">
-              <button type="button" data-text="新年快乐">新年快乐</button>
-              <button type="button" data-text="生日快乐">生日快乐</button>
-              <button type="button" data-text="平安喜乐">平安喜乐</button>
-              <button type="button" data-text="心想事成">心想事成</button>
+      <main>
+        <div class="workspace">
+          <section class="card" aria-labelledby="playbackHeading">
+            <h2 id="playbackHeading">当前演出 <small id="queueSummary">已放 0 轮</small></h2>
+            <div class="now-box" id="nowBox">
+              <span class="now-empty">暂无演出</span>
             </div>
-            <button class="primary" id="sendBtn" type="submit">加入队列</button>
-            <p class="feedback" id="feedback" role="status"></p>
-          </form>
-        </section>
+            <div class="controls">
+              <button class="accent" id="playBtn" type="button" disabled>立即开播</button>
+              <button id="pauseBtn" type="button">暂停连播</button>
+              <button id="skipBtn" type="button" disabled>跳过当前</button>
+            </div>
+            <div class="queue-section">
+              <div class="queue-header">
+                <h3 class="queue-heading" id="queueHeading">待播队列 <small id="queueCount">0 条</small></h3>
+                <button class="text-button danger-text" id="clearBtn" type="button" disabled>清空待播</button>
+              </div>
+              <p class="hint" id="waitInfo"></p>
+              <ol class="queue-list" id="queueList" tabindex="0" aria-labelledby="queueHeading" hidden></ol>
+              <p class="empty" id="queueEmpty">暂无待播弹幕</p>
+            </div>
+          </section>
 
-        <section class="card">
-          <h2>当前演出 <small id="queueSummary">排队 0 条</small></h2>
-          <div class="now-box" id="nowBox">
-            <span class="now-empty">暂无演出</span>
-          </div>
-          <div class="controls">
-            <button id="playBtn" type="button" disabled>立即开播</button>
-            <button id="pauseBtn" type="button">暂停连播</button>
-            <button id="skipBtn" type="button" disabled>跳过当前</button>
-            <button class="danger" id="clearBtn" type="button">清空待播</button>
-          </div>
-        </section>
+          <section class="card" aria-labelledby="sendHeading">
+            <h2 id="sendHeading">手动发弹幕 <small>测试或补发</small></h2>
+            <form id="sendForm">
+              <label class="field">
+                <span>观众昵称</span>
+                <input class="input" id="userInput" maxlength="24" value="测试观众" autocomplete="off" />
+              </label>
+              <div class="field">
+                <label for="contentInput">弹幕内容</label>
+                <div class="prefix-row">
+                  <span class="prefix" aria-hidden="true">烟花</span>
+                  <input
+                    class="input"
+                    id="contentInput"
+                    maxlength="12"
+                    placeholder="新年快乐"
+                    autocomplete="off"
+                  />
+                </div>
+              </div>
+              <div class="quick" id="quick">
+                <button type="button" data-text="新年快乐">新年快乐</button>
+                <button type="button" data-text="生日快乐">生日快乐</button>
+                <button type="button" data-text="平安喜乐">平安喜乐</button>
+                <button type="button" data-text="心想事成">心想事成</button>
+              </div>
+              <button class="primary" id="sendBtn" type="submit">加入队列</button>
+              <p class="feedback" id="feedback" role="status"></p>
+            </form>
+          </section>
+        </div>
 
-        <section class="card settings">
-          <h2>直播设置</h2>
-          <label class="toggle">
-            <span>显示观众昵称</span>
-            <input type="checkbox" id="nicknameToggle" checked />
-          </label>
-          <label class="toggle">
-            <span>开启声音</span>
-            <input type="checkbox" id="soundToggle" checked />
-          </label>
-          <div class="row">
-            <select id="citySelect" aria-label="城市背景"></select>
-          </div>
-          <div class="row">
-            <button id="copyBtn" type="button">复制 OBS 地址</button>
-            <button id="refreshBtn" type="button">刷新状态</button>
-          </div>
-        </section>
+        <div class="workspace">
+          <div class="stack">
+            <section class="card" id="douyinCard" aria-labelledby="danmakuHeading">
+              <h2 id="danmakuHeading">直播弹幕接入 <span class="pill" id="douyinPill">检查中</span></h2>
+              <div class="compact-fields">
+                <label class="field">
+                  <span>弹幕来源</span>
+                  <select id="danmakuModeSelect">
+                    <option value="official">抖音开放平台 · 官方回调</option>
+                    <option value="dyhub">DyHub 中台 · Webhook 快速验证</option>
+                  </select>
+                </label>
+                <label class="field">
+                  <span>直播间 ID</span>
+                  <input
+                    class="input"
+                    id="roomIdInput"
+                    inputmode="numeric"
+                    autocomplete="off"
+                    placeholder="输入直播间房间号"
+                  />
+                </label>
+              </div>
+              <div class="controls">
+                <button class="accent" id="douyinStartBtn" type="button">开始接收弹幕</button>
+                <button id="douyinStopBtn" type="button">停止接收</button>
+                <button id="douyinSyncBtn" type="button">同步状态</button>
+              </div>
+              <p class="douyin-meta" id="douyinMeta">正在检查接入状态…</p>
+              <p class="feedback" id="douyinFeedback" role="status"></p>
+              <details class="disclosure">
+                <summary>接入说明与诊断</summary>
+                <p class="hint" id="douyinConfig"></p>
+                <p class="hint" id="intentConfig"></p>
+                <p class="hint">默认来源由 <code>LIVE_DANMAKU_MODE</code> 设置，在操作台切换仅对本次运行生效。</p>
+                <p class="hint">观众可发 <code>烟花 新年快乐</code>、<code>烟花：新年快乐</code> 或 <code>烟花，新年快乐</code>，也支持 Emoji 和抖音表情。展示内容最多 12 个字符。配置 Jev 后也可直接评论「帮我放个新年快乐」。</p>
+                <p class="hint">外部服务可调用 <code>POST /api/live/messages</code>，参数为 <code>{ user, text }</code>。</p>
+              </details>
+            </section>
 
-        <form id="batchSettings" class="card settings">
-          <h2>多人合放 <small id="saveStatus" role="status"></small></h2>
-          <label class="toggle">合并下一轮弹幕<input name="together" type="checkbox" /></label>
-          <label class="toggle">每轮弹幕上限<input class="input" type="number" name="size" min="1" max="6" step="1" required /></label>
-          <label class="toggle">最多待播批次<input class="input" type="number" name="batches" min="1" max="10" step="1" required /></label>
-          <label class="toggle">等待提醒（秒）<input class="input" type="number" name="target" min="1" max="120" step="1" required /></label>
-          <label class="toggle">轮次间隔（秒）<input class="input" type="number" name="gap" min="0" max="10" step="0.1" required /></label>
-          <label class="toggle">Jev 每次最多判断（条）<input class="input" type="number" name="jevSize" min="1" max="16" step="1" required /></label>
-          <label class="toggle">Jev 收集时间（毫秒）<input class="input" type="number" name="jevWindow" min="0" max="500" step="1" required /></label>
-          <p class="hint">设置对后续批次生效，重启服务后恢复默认。Jev 每次设为 1 条可切回逐条判断。</p>
-          <button type="submit" disabled>应用设置</button>
-        </form>
-
-        <section class="card" id="douyinCard">
-          <h2>直播弹幕接入 <small><span class="pill" id="douyinPill">检查中</span></small></h2>
-          <p class="hint">
-            支持抖音开放平台「直播小玩法」官方回调，或 DyHub 中台 Webhook（本地快速预演）。观众发送
-            <code>烟花 新年快乐</code> 会直接进入排队；配置 TypeSafe Jev 后，观众也可以直接评论
-            <code>帮我放个新年快乐</code>，模型判断为烟花请求才入队，普通聊天自动跳过。也支持 Emoji 与抖音表情（如
-            <code>烟花 🫰</code> / <code>烟花 [比心]</code>）。
-          </p>
-          <label class="field">
-            <span>
-              弹幕来源
-              <small>默认值来自 .env 的 LIVE_DANMAKU_MODE，操作台切换在服务本次运行期间生效</small>
-            </span>
-            <select id="danmakuModeSelect" aria-label="弹幕来源">
-              <option value="official">抖音开放平台 · 官方回调</option>
-              <option value="dyhub">DyHub 中台 · Webhook 快速验证</option>
-            </select>
-          </label>
-          <p class="hint" id="douyinConfig"></p>
-          <p class="hint" id="intentConfig"></p>
-          <label class="field">
-            <span>直播间 ID（room_id / 房间号）</span>
-            <input
-              class="input"
-              id="roomIdInput"
-              inputmode="numeric"
-              autocomplete="off"
-              placeholder="官方玩法房间号或抖音直播间房间号"
-            />
-          </label>
-          <div class="controls">
-            <button class="accent" id="douyinStartBtn" type="button">开始接收弹幕</button>
-            <button id="douyinStopBtn" type="button">停止接收</button>
-            <button id="douyinSyncBtn" type="button">同步状态</button>
+            <details class="card">
+              <summary>多人合放与识别 <small id="saveStatus" role="status"></small></summary>
+              <form id="batchSettings">
+                <label class="toggle">合并下一轮弹幕<input name="together" type="checkbox" /></label>
+                <fieldset>
+                  <legend>播放参数</legend>
+                  <div class="settings-grid">
+                    <label class="toggle">每轮弹幕上限<input class="input" type="number" name="size" min="1" max="6" step="1" required /></label>
+                    <label class="toggle">最多待播批次<input class="input" type="number" name="batches" min="1" max="10" step="1" required /></label>
+                    <label class="toggle">等待提醒（秒）<input class="input" type="number" name="target" min="1" max="120" step="1" required /></label>
+                    <label class="toggle">轮次间隔（秒）<input class="input" type="number" name="gap" min="0" max="10" step="0.1" required /></label>
+                  </div>
+                </fieldset>
+                <fieldset>
+                  <legend>Jev 弹幕识别</legend>
+                  <div class="settings-grid">
+                    <label class="toggle">每次最多判断（条）<input class="input" type="number" name="jevSize" min="1" max="16" step="1" required /></label>
+                    <label class="toggle">收集时间（毫秒）<input class="input" type="number" name="jevWindow" min="0" max="500" step="1" required /></label>
+                  </div>
+                </fieldset>
+                <p class="hint">设置对后续批次生效，重启服务后恢复默认。每次设为 1 条可切回逐条判断。</p>
+                <div class="controls">
+                  <button class="accent" type="submit" disabled>应用设置</button>
+                </div>
+              </form>
+            </details>
           </div>
-          <p class="douyin-meta" id="douyinMeta">正在检查对接状态…</p>
-          <p class="feedback" id="douyinFeedback" role="status"></p>
-        </section>
 
-        <section class="card warmup-card">
-          <h2>无人暖场 <small id="warmupSummary">已关闭</small></h2>
-          <p class="hint">
-            文字暖场在队列空闲时随机播放。连续小烟花可与文字暖场和观众点播同时播放。暖场不计入排队数和已放数。
-          </p>
-          <div class="warmup-bar">
-            <label class="toggle">
-              <span>开启文字暖场</span>
-              <input type="checkbox" id="warmupToggle" />
-            </label>
-            <label class="toggle">
-              <span>连续小烟花</span>
-              <input type="checkbox" id="warmupAmbientToggle" />
-            </label>
-            <label class="row">
-              <span>队列空闲</span>
-              <select id="warmupIdleSelect" aria-label="队列空闲多久后开始暖场">
-                <option value="5">5 秒后开始</option>
-                <option value="10">10 秒后开始</option>
-                <option value="15">15 秒后开始</option>
-                <option value="30">30 秒后开始</option>
-                <option value="60">60 秒后开始</option>
-              </select>
-            </label>
-          </div>
-          <div class="warmup-list" id="warmupList"></div>
-          <p class="empty" id="warmupEmpty">还没有效果，添加后才会暖场</p>
-          <div class="controls">
-            <button id="warmupAddBtn" type="button">添加效果</button>
-            <button class="accent" id="warmupSaveBtn" type="button">保存效果</button>
-          </div>
-          <p class="feedback" id="warmupFeedback" role="status"></p>
-        </section>
+          <div class="stack">
+            <section class="card" aria-labelledby="displayHeading">
+              <h2 id="displayHeading">直播画面设置 <button class="text-button" id="refreshBtn" type="button">刷新状态</button></h2>
+              <label class="field">
+                <span>城市背景</span>
+                <select id="citySelect"></select>
+              </label>
+              <div class="screen-toggles">
+                <label class="toggle">
+                  <input type="checkbox" id="nicknameToggle" checked />
+                  <span>显示观众昵称</span>
+                </label>
+                <label class="toggle">
+                  <input type="checkbox" id="soundToggle" checked />
+                  <span>开启声音</span>
+                </label>
+              </div>
+            </section>
 
-        <section class="card queue-card">
-          <h2>排队列表 <small id="queueCount">0 条</small></h2>
-          <p class="hint" id="waitInfo"></p>
-          <ol class="queue-list" id="queueList"></ol>
-          <p class="empty" id="queueEmpty">暂无待播弹幕</p>
-        </section>
+            <section class="card" aria-labelledby="warmupHeading">
+              <h2 id="warmupHeading">无人暖场</h2>
+              <div class="warmup-bar">
+                <label class="toggle">
+                  <span>连续小烟花</span>
+                  <input type="checkbox" id="warmupAmbientToggle" />
+                </label>
+                <label class="toggle">
+                  <span>开启文字暖场</span>
+                  <input type="checkbox" id="warmupToggle" />
+                </label>
+                <label class="row">
+                  <span>队列空闲</span>
+                  <select id="warmupIdleSelect" aria-label="队列空闲多久后开始暖场">
+                    <option value="5">5 秒后开始</option>
+                    <option value="10">10 秒后开始</option>
+                    <option value="15">15 秒后开始</option>
+                    <option value="30">30 秒后开始</option>
+                    <option value="60">60 秒后开始</option>
+                  </select>
+                </label>
+              </div>
+              <details class="disclosure">
+                <summary>编辑文字效果 <small id="warmupSummary"></small></summary>
+                <div class="warmup-list" id="warmupList"></div>
+                <p class="empty" id="warmupEmpty">还没有效果，添加后才会暖场</p>
+                <div class="controls">
+                  <button id="warmupAddBtn" type="button">添加效果</button>
+                  <button class="accent" id="warmupSaveBtn" type="button">保存效果</button>
+                </div>
+              </details>
+              <p class="feedback" id="warmupFeedback" role="status"></p>
+            </section>
+          </div>
+        </div>
       </main>
 
-      <footer class="footer">
-        <span>发送格式：<code>烟花 内容</code>、<code>烟花：内容</code> 或 <code>烟花，内容</code>（兼容全角/半角的中英文空格、冒号、逗号）；启用 Jev 意图识别后可直接评论自然语言请求。展示内容最多 12 个字符。</span>
-        <span>直播画面供 OBS 浏览器源使用；操作台不要放进直播画面。真实弹幕支持官方回调或 DyHub 中台，可在操作台切换。</span>
-      </footer>
+      <footer class="footer">在 OBS 添加浏览器源时，请粘贴直播画面地址。</footer>
+      <p class="feedback operation-feedback" id="operationFeedback" role="status"></p>
     </div>
 
     <script>
@@ -860,6 +1012,7 @@
         const userInput = $('userInput');
         const contentInput = $('contentInput');
         const feedback = $('feedback');
+        const operationFeedback = $('operationFeedback');
         const quick = $('quick');
         const nowBox = $('nowBox');
         const queueSummary = $('queueSummary');
@@ -921,6 +1074,7 @@
         let connected = false;
         let eventSource = null;
         let feedbackTimer = 0;
+        let operationFeedbackTimer = 0;
         let danmakuState = null;
         let danmakuBusy = false;
         let danmakuFeedbackTimer = 0;
@@ -961,6 +1115,13 @@
               feedback.className = 'feedback';
             }, 4200);
           }
+        }
+
+        function setOperationFeedback(message, kind) {
+          operationFeedback.textContent = message;
+          operationFeedback.className = `feedback operation-feedback ${kind}`;
+          clearTimeout(operationFeedbackTimer);
+          operationFeedbackTimer = setTimeout(() => { operationFeedback.textContent = ''; }, 4200);
         }
 
         function setConnected(value) {
@@ -1367,9 +1528,10 @@
             settingsForm.querySelector('button').disabled = false;
           }
           queueList.textContent = '';
+          queueList.hidden = state.queue.length === 0;
           queueEmpty.hidden = state.queue.length > 0;
           queueCount.textContent = `${state.queue.length} 条`;
-          queueSummary.textContent = `排队 ${state.queue.length} 条 · 已放 ${state.playedCount} 轮`;
+          queueSummary.textContent = `已放 ${state.playedCount} 轮`;
           clearBtn.disabled = state.queue.length === 0;
 
           const fragment = document.createDocumentFragment();
@@ -1478,10 +1640,7 @@
           }
           warmupIdleSelect.value = idle;
 
-          const activeModes = [];
-          if (warmup.enabled) activeModes.push(`文字暖场 · 空闲 ${warmup.idleSeconds} 秒后开始 · ${warmup.effects.length} 个效果`);
-          if (warmup.ambient) activeModes.push('连续小烟花');
-          warmupSummary.textContent = activeModes.join(' / ') || '已关闭';
+          warmupSummary.textContent = `${warmup.effects.length} 个效果`;
 
           const signature = JSON.stringify(warmup.effects);
           if (!warmupDirty && signature !== warmupSynced) {
@@ -1524,7 +1683,7 @@
           } catch (error) {
             console.error(error);
             setConnected(false);
-            setFeedback('未连接到直播服务，请先运行 npm run live。', 'error');
+            setOperationFeedback('未连接到直播服务，请先运行 npm run live。', 'error');
           }
         }
 
@@ -1543,7 +1702,7 @@
             return true;
           } catch (error) {
             console.error(error);
-            setFeedback(error.message || '操作失败', 'error');
+            setOperationFeedback(error.message || '操作失败', 'error');
           }
         }
 
@@ -1682,7 +1841,7 @@
           const url = `${location.origin}/live.html${token ? `?token=${encodeURIComponent(token)}` : ''}`;
           try {
             await navigator.clipboard.writeText(url);
-            setFeedback('已复制直播画面地址，可直接粘贴到 OBS 浏览器源。', 'ok');
+            setOperationFeedback('已复制 OBS 地址', 'ok');
           } catch {
             window.prompt('复制这个地址到 OBS 浏览器源：', url);
           }
