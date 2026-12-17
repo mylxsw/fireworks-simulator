@@ -1,0 +1,56 @@
+name: fireworks-simulator
+
+services:
+  fireworks:
+    build: .
+    init: true
+    restart: unless-stopped
+    depends_on:
+      dyhub:
+        condition: service_healthy
+    ports:
+      - target: 8787
+        published: "${LIVE_PORT:-8787}"
+        host_ip: "${LIVE_HOST:-127.0.0.1}"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      LIVE_HOST: 0.0.0.0
+      LIVE_PORT: "8787"
+      LIVE_DANMAKU_MODE: "${LIVE_DANMAKU_MODE:-dyhub}"
+      DYHUB_URL: http://dyhub:8757
+      DYHUB_CALLBACK_URL: http://fireworks:8787/api/live/dyhub/callback
+    volumes:
+      - fireworks-data:/app/data
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - >-
+          fetch('http://127.0.0.1:8787/api/live/health',
+          {headers: {'x-live-token': process.env.LIVE_TOKEN || ''}})
+          .then(async response => process.exit(response.ok && (await response.json()).ok === true ? 0 : 1))
+          .catch(() => process.exit(1))
+      interval: 5s
+      timeout: 3s
+      retries: 6
+
+  dyhub:
+    build:
+      # Upstream DyHub v0.3.1, including headless Chromium.
+      context: "https://github.com/ymstar/dyhub.git#3a79c57d85c59289db3b77211b3ec01fae47d42c"
+    init: true
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${DYHUB_PORT:-8757}:8757"
+    shm_size: 2gb
+    volumes:
+      - dyhub-data:/app/data
+    healthcheck:
+      interval: 5s
+
+volumes:
+  fireworks-data:
+  dyhub-data:

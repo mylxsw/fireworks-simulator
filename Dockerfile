@@ -1,0 +1,25 @@
+FROM node:22-bookworm-slim AS build
+WORKDIR /app
+
+COPY package.json package-lock.json ./
+RUN npm ci
+
+COPY vite.config.mjs tsconfig.json index.html live.html ./
+COPY src ./src
+COPY public ./public
+RUN npm run build
+
+FROM node:22-bookworm-slim
+ENV NODE_ENV=production \
+    LIVE_HOST=0.0.0.0 \
+    LIVE_PORT=8787
+WORKDIR /app
+RUN install -d -m 0750 -o node -g node /app/data
+
+COPY --from=build /app/dist ./dist
+COPY scripts/live-server.mjs scripts/douyin.mjs scripts/dyhub.mjs scripts/emoji.mjs scripts/firework-intent.mjs ./scripts/
+COPY docker/start.mjs ./docker/
+
+USER node
+EXPOSE 8787
+CMD ["node", "docker/start.mjs"]
