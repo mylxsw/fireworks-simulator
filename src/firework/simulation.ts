@@ -91,6 +91,7 @@ const BURST_CAMERA_Z = IDLE_CAMERA_Z - 2.6;
 const CAMERA_SETTLE = 0.35;
 const AMBIENT_ASCENT_GAIN = 0.36;
 const AMBIENT_LIGHT_GAIN = 0.78;
+const AMBIENT_SMOKE = { coreCount: 0.6, trailShare: 0.08, size: 0.7, opacity: 0.72, life: 0.65 };
 
 function mkRng(seed: number): () => number {
   let a = seed >>> 0;
@@ -421,8 +422,11 @@ export class ShowSimulation {
     }
 
     const live = this.isLive;
-    const count = Math.max(3, Math.round((this.reducedMotion ? 4 : 10) * scale));
-    this.addSmoke(x, y, count, (live ? 0.68 : 1) * scale, (live ? 0.72 : 1) * scale);
+    const count = (this.reducedMotion ? 4 : 10) * scale;
+    const puffCount = this.ambient
+      ? Math.max(1, Math.round(count * AMBIENT_SMOKE.coreCount))
+      : Math.max(3, Math.round(count));
+    this.addSmoke(x, y, puffCount, (live ? 0.68 : 1) * scale, (live ? 0.72 : 1) * scale);
   }
 
   private shedSmoke(star: FireworkStar): void {
@@ -435,12 +439,15 @@ export class ShowSimulation {
     star.smokeDistance -= 0.16;
     const curl = 0.12 * Math.sin(19 * star.age + star.seed * 42);
     const rand = this.smokeRng;
+    const profile = this.ambient ? AMBIENT_SMOKE : undefined;
     this.smoke.push({
       x: star.x, y: star.y, z: star.z,
       vx: star.vx * 0.09 + curl, vy: star.vy * 0.08 - curl, vz: star.vz * 0.06,
-      age: 0, life: 2.7 + rand() * 1.5, size: 0.23 + rand() * 0.16,
+      age: 0, life: (2.7 + rand() * 1.5) * (profile?.life ?? 1),
+      size: (0.23 + rand() * 0.16) * (profile?.size ?? 1),
       rotation: rand() * Math.PI * 2, rotationSpeed: curl * 3,
-      opacity: 0, baseOpacity: 0.13 + rand() * 0.13, variant: this.smokeVariant++ % 4,
+      opacity: 0, baseOpacity: (0.13 + rand() * 0.13) * (profile?.opacity ?? 1),
+      variant: this.smokeVariant++ % 4,
       phase: star.seed * Math.PI * 2,
       wisp: true,
     });
@@ -483,6 +490,7 @@ export class ShowSimulation {
 
   private addSmoke(cx: number, cy: number, count: number, spread: number, sizeScale: number): void {
     const rand = this.smokeRng;
+    const profile = this.ambient ? AMBIENT_SMOKE : undefined;
     const overflow = this.smoke.length + count - MAX_SMOKE;
     if (overflow > 0) this.smoke.splice(0, overflow);
     for (let i = 0; i < count; i += 1) {
@@ -498,12 +506,12 @@ export class ShowSimulation {
         vy: directionY * (0.2 + rand() * 0.62) * spread,
         vz: (rand() - 0.5) * 0.32,
         age: 0,
-        life: 4.1 + rand() * 1.6,
-        size: (0.95 + rand() * 1.7) * sizeScale,
+        life: (4.1 + rand() * 1.6) * (profile?.life ?? 1),
+        size: (0.95 + rand() * 1.7) * sizeScale * (profile?.size ?? 1),
         rotation: rand() * Math.PI * 2,
         rotationSpeed: (rand() - 0.5) * 0.48,
         opacity: 0,
-        baseOpacity: 0.18 + rand() * 0.18,
+        baseOpacity: (0.18 + rand() * 0.18) * (profile?.opacity ?? 1),
         variant: this.smokeVariant++ % 4,
         phase: angle,
       });
@@ -558,7 +566,7 @@ export class ShowSimulation {
     const drag = Math.exp(-TEXT_DRAG * dt);
     const travel = (1 - drag) / TEXT_DRAG;
     const crownDrag = Math.exp(-1.65 * dt);
-    const smokeShare = this.ambient ? 0.15 : live ? 0.44 : 0.16;
+    const smokeShare = this.ambient ? AMBIENT_SMOKE.trailShare : live ? 0.44 : 0.16;
     let alive = 0;
     for (let i = 0; i < this.stars.length; i += 1) {
       const star = this.stars[i];
@@ -769,6 +777,7 @@ export class ShowSimulation {
   private updateSmoke(dt: number): void {
     let kept = 0;
     const drag = Math.exp(-dt * 1.42);
+    const growthScale = this.ambient ? AMBIENT_SMOKE.size : 1;
     for (const puff of this.smoke) {
       puff.age += dt;
       if (puff.age >= puff.life) continue;
@@ -782,7 +791,7 @@ export class ShowSimulation {
       puff.vx *= drag;
       puff.vy *= drag;
       puff.vz *= drag;
-      puff.size += dt * (puff.wisp ? 0.22 : 0.68) * Math.exp(-puff.age * 0.3);
+      puff.size += dt * (puff.wisp ? 0.22 : 0.68) * Math.exp(-puff.age * 0.3) * growthScale;
       puff.rotation += puff.rotationSpeed * Math.exp(-puff.age * 0.8) * dt;
       const dilution = 1 + puff.age * (0.42 + 0.16 * puff.age);
       puff.opacity =
