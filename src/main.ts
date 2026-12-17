@@ -9,6 +9,7 @@ import {
   SHAPE_PRESETS,
   TEXT_FONTS,
   TEXT_LAYOUTS,
+  TEXT_MAX_LINES,
   buildShapePreset,
   buildTextPreset,
   paintPreset,
@@ -114,7 +115,6 @@ let textCache: { key: string; strokes: Stroke[] } | null = null;
 let textComposing = false;
 
 const TEXT_MAX_CHARS = 12;
-const TEXT_MAX_LINES = 3;
 
 function clampTextInput(): void {
   const source = textInput.value;

@@ -308,8 +308,34 @@ function stampText(ctx: CanvasRenderingContext2D, text: string, x: number, y: nu
 }
 
 const ROW_MAX_LINE_WIDTH = 440;
-const ROW_MAX_LINES = 3;
+export const TEXT_MAX_LINES = 3;
 const ROW_LINE_HEIGHT = 1.14;
+
+function splitTextLines(text: string): string[] {
+  const paragraphs = text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  let breaksLeft = TEXT_MAX_LINES - paragraphs.length;
+
+  return paragraphs.flatMap((paragraph) => {
+    const lines: string[] = [];
+    let start = 0;
+    const punctuation = /[，、。．！？；：…,.!?;:]+[”’」』）】》〉)\]"']*/gu;
+    for (const match of paragraph.matchAll(punctuation)) {
+      if (breaksLeft <= 0) break;
+      const end = match.index + match[0].length;
+      if (end === paragraph.length || !paragraph.slice(start, match.index).trim()) continue;
+      // Keep numeric separators inside values such as 3.14, 1,000 and 12:30.
+      const insideNumber = /^[.,:．，：]$/.test(match[0])
+        && /\p{Nd}$/u.test(paragraph.slice(0, match.index))
+        && /^\p{Nd}/u.test(paragraph.slice(end));
+      if (insideNumber) continue;
+      lines.push(paragraph.slice(start, end).trim());
+      start = end;
+      breaksLeft -= 1;
+    }
+    lines.push(paragraph.slice(start).trim());
+    return lines;
+  });
+}
 
 function splitRowLines(
   ctx: CanvasRenderingContext2D,
@@ -324,7 +350,7 @@ function splitRowLines(
 
   const tokens = tokenizeRow(content);
   const lineCount = Math.min(
-    ROW_MAX_LINES,
+    TEXT_MAX_LINES,
     Math.max(2, Math.ceil(total / ROW_MAX_LINE_WIDTH)),
   );
   if (tokens.length <= lineCount) {
@@ -387,17 +413,11 @@ function drawText(
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
 
-  const paragraphs = text
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter(Boolean);
+  const paragraphs = splitTextLines(text);
   if (!paragraphs.length) return;
 
   if (layout === 'row') {
-    const manual = paragraphs.length > 1;
-    const lines = manual
-      ? paragraphs
-      : paragraphs.flatMap((line) => splitRowLines(ctx, line, font));
+    const lines = paragraphs.length > 1 ? paragraphs : splitRowLines(ctx, paragraphs[0], font);
     textFont(ctx, 100, font);
     let maxWidth = 1;
     for (const line of lines) {
