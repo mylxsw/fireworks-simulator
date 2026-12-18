@@ -1036,6 +1036,29 @@
               </details>
               <p class="feedback" id="warmupFeedback" role="status"></p>
             </section>
+
+            <section class="card" aria-labelledby="showHeading">
+              <h2 id="showHeading">特效烟花 <small id="showSummary"></small></h2>
+              <label class="field">
+                <span>形态</span>
+                <select id="showModeSelect">
+                  <option value="full">多发连放专场</option>
+                  <option value="single">单个形状</option>
+                </select>
+              </label>
+              <div class="controls" id="showNowControls" role="group" aria-label="立即播放"></div>
+              <p class="hint">立即播放会打断当前这一发；排到下一发则等当前这发放完，优先于待播弹幕。</p>
+              <div class="controls" id="showNextControls" role="group" aria-label="排到下一发"></div>
+              <div class="queue-section">
+                <div class="queue-header">
+                  <h3 class="queue-heading" id="showQueueHeading">待播特效 <small id="showQueueCount">0 个</small></h3>
+                </div>
+                <ol class="queue-list" id="showQueueList" tabindex="0" aria-labelledby="showQueueHeading" hidden></ol>
+                <p class="empty" id="showQueueEmpty" hidden>暂无待播特效</p>
+              </div>
+              <p class="hint">外部服务可调用 <code>POST /api/live/show</code>，参数为 <code>{ show, mode, when, user }</code>，可用来接入礼物等指令。</p>
+              <p class="feedback" id="showFeedback" role="status"></p>
+            </section>
           </div>
         </div>
       </main>
@@ -1093,6 +1116,14 @@
         const warmupSaveBtn = $('warmupSaveBtn');
         const warmupFeedback = $('warmupFeedback');
         const warmupSummary = $('warmupSummary');
+        const showModeSelect = $('showModeSelect');
+        const showNowControls = $('showNowControls');
+        const showNextControls = $('showNextControls');
+        const showQueueList = $('showQueueList');
+        const showQueueEmpty = $('showQueueEmpty');
+        const showQueueCount = $('showQueueCount');
+        const showFeedback = $('showFeedback');
+        const showSummary = $('showSummary');
 
         const WARMUP_MAX_EFFECTS = 20;
         const WARMUP_COLORS = [
@@ -1117,6 +1148,8 @@
           cities: [],
           nowPlaying: null,
           queue: [],
+          shows: [],
+          showCatalog: [],
           playedCount: 0,
           warmup: { enabled: false, ambient: false, idleSeconds: 15, effects: [] },
         };
@@ -1131,6 +1164,8 @@
         let warmupDirty = false;
         let warmupSynced = '';
         let warmupFeedbackTimer = 0;
+        let showFeedbackTimer = 0;
+        let showCatalogSignature = '';
 
         function rememberRoom(roomId) {
           try {
@@ -1518,11 +1553,16 @@
           skipBtn.disabled = false;
           const user = document.createElement('p');
           user.className = 'now-user';
-          const members = now.members || [now];
-          user.textContent = members.map(m => "@" + m.user).join(" · ");
           const text = document.createElement('p');
           text.className = 'now-text';
-          text.textContent = members.map(m => m.text).join(" / ");
+          if (now.show) {
+            user.textContent = '@' + (now.user || '操作台');
+            text.textContent = showName(now);
+          } else {
+            const members = now.members || [now];
+            user.textContent = members.map(m => "@" + m.user).join(" · ");
+            text.textContent = members.map(m => m.text).join(" / ");
+          }
           const meta = document.createElement('p');
           meta.className = 'now-meta';
           const time = now.startedAt ? new Date(now.startedAt).toLocaleTimeString() : '';
@@ -1584,7 +1624,7 @@
           queueEmpty.hidden = state.queue.length > 0;
           queueCount.textContent = `${state.queue.length} 条`;
           queueSummary.textContent = `已放 ${state.playedCount} 轮`;
-          clearBtn.disabled = state.queue.length === 0;
+          clearBtn.disabled = state.queue.length === 0 && state.shows.length === 0;
 
           const fragment = document.createDocumentFragment();
           state.queue.forEach((item, index) => {
@@ -1614,6 +1654,100 @@
             fragment.appendChild(li);
           });
           queueList.appendChild(fragment);
+        }
+
+        function setShowFeedback(message, kind = '') {
+          showFeedback.textContent = message || '';
+          showFeedback.className = `feedback${kind ? ` ${kind}` : ''}`;
+          clearTimeout(showFeedbackTimer);
+          if (message) {
+            showFeedbackTimer = setTimeout(() => {
+              showFeedback.textContent = '';
+              showFeedback.className = 'feedback';
+            }, 4200);
+          }
+        }
+
+        function showName(item) {
+          const entry = state.showCatalog.find((candidate) => candidate.id === item.show);
+          if (!entry) return '未知特效';
+          return item.mode === 'single' ? entry.name : entry.show;
+        }
+
+        async function triggerShow(button, showId, when) {
+          button.disabled = true;
+          try {
+            const response = await api('/api/live/show', {
+              method: 'POST',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({ show: showId, mode: showModeSelect.value, when, source: 'operator' }),
+            });
+            const data = await response.json().catch(() => ({}));
+            if (!response.ok || data.ok === false) {
+              throw new Error(data.reason || `show ${response.status}`);
+            }
+            setShowFeedback(when === 'now' ? '已触发，直播画面马上播放' : '已加入待播特效', 'ok');
+            setTimeout(loadState, 120);
+          } catch (error) {
+            console.error(error);
+            setShowFeedback(error.message || '触发失败', 'error');
+          } finally {
+            button.disabled = false;
+          }
+        }
+
+        function renderShows() {
+          const signature = JSON.stringify(state.showCatalog);
+          if (signature !== showCatalogSignature) {
+            showCatalogSignature = signature;
+            showNowControls.textContent = '';
+            showNextControls.textContent = '';
+            for (const item of state.showCatalog) {
+              for (const [container, when, label] of [[showNowControls, 'now', '立即'], [showNextControls, 'next', '下一发']]) {
+                const button = document.createElement('button');
+                button.type = 'button';
+                button.textContent = `${label} · ${item.name}`;
+                if (when === 'now') button.className = 'accent';
+                button.addEventListener('click', () => triggerShow(button, item.id, when));
+                container.appendChild(button);
+              }
+            }
+          }
+
+          showSummary.textContent = state.shows.length ? `${state.shows.length} 个待播` : '';
+          showQueueCount.textContent = `${state.shows.length} 个`;
+          showQueueList.textContent = '';
+          showQueueList.hidden = state.shows.length === 0;
+          showQueueEmpty.hidden = state.shows.length > 0;
+
+          const fragment = document.createDocumentFragment();
+          state.shows.forEach((item, index) => {
+            const li = document.createElement('li');
+            li.className = 'queue-item';
+
+            const number = document.createElement('span');
+            number.className = 'queue-index';
+            number.textContent = String(index + 1).padStart(2, '0');
+
+            const body = document.createElement('div');
+            body.className = 'queue-body';
+            const user = document.createElement('div');
+            user.className = 'queue-user';
+            user.textContent = '@' + (item.user || '操作台');
+            const text = document.createElement('div');
+            text.className = 'queue-text';
+            text.textContent = showName(item);
+            body.append(user, text);
+
+            const remove = document.createElement('button');
+            remove.type = 'button';
+            remove.textContent = '移除';
+            remove.addEventListener('click', () => control('remove', { id: item.id }));
+
+            li.append(number, body, remove);
+            fragment.appendChild(li);
+          });
+          showQueueList.appendChild(fragment);
         }
 
         function setWarmupFeedback(message, kind = '') {
@@ -1754,6 +1888,7 @@
           renderAmbientBrightness();
           renderNow();
           renderQueue();
+          renderShows();
           renderWarmup();
         }
 

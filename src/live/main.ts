@@ -3,6 +3,7 @@ import { AmbientFireworks } from './ambient-fireworks';
 import { BACKDROPS, DEFAULT_BACKDROP, type BackdropSpec } from '../backdrops';
 import { ShowAudio } from '../audio/audio';
 import { combineLiveShows, compileFirework } from '../firework/compiler';
+import { buildShow, STAGED_SHOWS } from '../firework/shows';
 import { ShowSimulation } from '../firework/simulation';
 import { buildTextPreset } from '../presets';
 import { ShowRenderer } from '../render/renderer';
@@ -22,6 +23,10 @@ interface LiveRequest {
   startedAt?: number;
   restartPending?: boolean;
   textDensity?: number;
+  /** Staged show id; danmaku requests carry text instead. */
+  show?: string;
+  mode?: 'single' | 'full';
+  source?: string;
   members?: LiveRequest[];
   timing?: { bursts: number[]; seconds: number };
 }
@@ -49,6 +54,8 @@ interface LiveState {
   cities: LiveCity[];
   nowPlaying: LiveRequest | null;
   queue: LiveRequest[];
+  /** Staged shows waiting to play; they jump ahead of the danmaku queue. */
+  shows: LiveRequest[];
   playedCount: number;
   warmup: {
     enabled: boolean;
@@ -59,7 +66,7 @@ interface LiveState {
 }
 
 type StateEvent = LiveState & { type: 'state' };
-type LiveEvent = StateEvent | { type: 'play' } | { type: 'skip'; id: string };
+type LiveEvent = StateEvent | { type: 'play' } | { type: 'skip'; id: string } | { type: 'show' };
 
 function byId<T extends HTMLElement>(id: string): T {
   const node = document.getElementById(id);
@@ -105,6 +112,7 @@ let state: LiveState = {
   cities: BACKDROPS.map((item) => ({ id: item.id, name: item.name })),
   nowPlaying: null,
   queue: [],
+  shows: [],
   playedCount: 0,
   warmup: { enabled: false, ambient: false, idleSeconds: WARMUP_IDLE_DEFAULT_SECONDS, effects: [] },
 };
@@ -219,7 +227,7 @@ function nextWarmupEffect(effects: WarmupEffect[]): WarmupEffect {
 }
 
 function hasRealWork(): boolean {
-  return state.paused || state.queue.length > 0 || Boolean(state.nowPlaying);
+  return state.paused || state.queue.length > 0 || state.shows.length > 0 || Boolean(state.nowPlaying);
 }
 
 function idleForWarmup(): boolean {
@@ -336,7 +344,16 @@ function updateChrome(): void {
   }
 
   if (livePlaying) {
-    if (warmupPlaying) {
+    if (livePlaying.show) {
+      const showId = livePlaying.show;
+      const show = STAGED_SHOWS.find((item) => item.id === showId);
+      currentColor = show?.halo[0] ?? 'gold';
+      liveNowUser.textContent = livePlaying.user || '操作台';
+      liveNowText.textContent = (livePlaying.mode === 'single' ? show?.shapeName : show?.name) ?? '';
+      liveNowMeta.textContent = state.shows.length
+        ? `还有 ${state.shows.length} 个特效排队`
+        : '特效烟花';
+    } else if (warmupPlaying) {
       liveNowUser.textContent = '发弹幕「烟花 新年快乐」放你自己的烟花';
       liveNowText.textContent = livePlaying.text;
       liveNowMeta.textContent = state.queue.length
@@ -377,7 +394,7 @@ function applyState(next: LiveState): void {
   }
   updateChrome();
   if (hasRealWork() || wasPaused) lastActivityAt = Date.now();
-  if (!nextPending && !livePlaying && !state.paused && (state.queue.length || state.nowPlaying)) {
+  if (!nextPending && !livePlaying && !state.paused && (state.queue.length || state.shows.length || state.nowPlaying)) {
     scheduleNext(120);
   }
   syncWarmup();
@@ -499,15 +516,21 @@ async function startShow(request: LiveRequest, warmup: WarmupEffect | null = nul
   if (warmup) currentColor = warmup.color || colorFor(++warmupColorStep);
   let spec: FireworkSpec;
   try {
-    const parts = group.map((item, i) => {
-      const baseLimit = Math.min(720, 240 + Array.from(item.text).length * 100);
-      const dotLimit = Math.round(baseLimit * density);
-      const color = warmup ? currentColor : colorFor(request.index + i);
-      const strokes = buildTextPreset(item.text, 'song', 'row', color, LIVE_KIND, dotLimit, true);
-      const visible = strokes.length ? strokes : buildTextPreset('烟花', 'song', 'row', color, LIVE_KIND, dotLimit, true);
-      return compileFirework(visible, undefined, 'live');
-    });
-    spec = combineLiveShows(parts, window.innerWidth / window.innerHeight, request.timing);
+    if (request.show) {
+      const show = STAGED_SHOWS.find((item) => item.id === request.show);
+      if (!show) throw new Error(`unknown show: ${request.show}`);
+      spec = buildShow(show, undefined, { single: request.mode === 'single' });
+    } else {
+      const parts = group.map((item, i) => {
+        const baseLimit = Math.min(720, 240 + Array.from(item.text).length * 100);
+        const dotLimit = Math.round(baseLimit * density);
+        const color = warmup ? currentColor : colorFor(request.index + i);
+        const strokes = buildTextPreset(item.text, 'song', 'row', color, LIVE_KIND, dotLimit, true);
+        const visible = strokes.length ? strokes : buildTextPreset('烟花', 'song', 'row', color, LIVE_KIND, dotLimit, true);
+        return compileFirework(visible, undefined, 'live');
+      });
+      spec = combineLiveShows(parts, window.innerWidth / window.innerHeight, request.timing);
+    }
   } catch (error) {
     console.error(error);
     failShow(request, '这条文字暂时放不出来');
@@ -626,7 +649,7 @@ function scheduleNext(delay: number): void {
 
 async function maybeStartNext(): Promise<void> {
   if (livePlaying || nextPending || state.paused) return;
-  if (!state.queue.length && !state.nowPlaying) return;
+  if (!state.queue.length && !state.shows.length && !state.nowPlaying) return;
   if (Date.now() < nextAllowedAt) {
     scheduleNext(nextAllowedAt - Date.now());
     return;
@@ -637,7 +660,7 @@ async function maybeStartNext(): Promise<void> {
   try {
     const response = await api('/api/live/next', { method: 'POST' });
     if (response.status === 204) {
-      if (!state.paused && (state.queue.length || state.nowPlaying)) {
+      if (!state.paused && (state.queue.length || state.shows.length || state.nowPlaying)) {
         scheduleNext(1500);
       }
       return;
@@ -657,7 +680,7 @@ async function maybeStartNext(): Promise<void> {
     scheduleNext(3000);
   } finally {
     nextPending = false;
-    if (revision !== playbackRevision && !state.paused && (state.queue.length || state.nowPlaying)) scheduleNext(0);
+    if (revision !== playbackRevision && !state.paused && (state.queue.length || state.shows.length || state.nowPlaying)) scheduleNext(0);
     syncAmbient();
   }
 }
@@ -699,6 +722,12 @@ function connectEvents(): void {
         nextAllowedAt = 0;
       } else if (data.type === 'skip' && livePlaying?.id === data.id) {
         abortShow();
+      } else if (data.type === 'show') {
+        // A staged show was requested to play now: drop any warm-up text and claim it at once.
+        if (warmupPlaying) abortShow();
+        nextAllowedAt = 0;
+        window.clearTimeout(nextTimer);
+        scheduleNext(0);
       }
     } catch (error) {
       console.error(error);
@@ -714,7 +743,7 @@ async function bootstrap(): Promise<void> {
 
   window.setInterval(() => {
     if (!connected) void refreshState();
-    if (!livePlaying && !state.paused && (state.queue.length || state.nowPlaying)) {
+    if (!livePlaying && !state.paused && (state.queue.length || state.shows.length || state.nowPlaying)) {
       void maybeStartNext();
     }
     syncWarmup();

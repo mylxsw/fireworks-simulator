@@ -46,6 +46,15 @@ const CITIES = [
   { id: 'victoria', name: '香港 · 维港' },
 ];
 
+// Staged shows the live page can play on demand; the ids match src/firework/shows.ts.
+const SHOWS = [
+  { id: 'tree', name: '圣诞树', show: '圣诞树专场' },
+  { id: 'heart-deluxe', name: '梦幻爱心', show: '梦幻爱心专场' },
+  { id: 'phoenix', name: '凤凰', show: '凤凰专场' },
+];
+const SHOW_MODES = new Set(['single', 'full']);
+const MAX_SHOWS = 6;
+
 const WARMUP_FILE = resolve(ROOT, 'data', 'warmup.json');
 const DISPLAY_FILE = resolve(ROOT, 'data', 'display.json');
 const DISPLAY_SETTINGS = {
@@ -95,6 +104,7 @@ const state = {
   ...loadDisplaySettings(),
   nowPlaying: null,
   queue: [],
+  shows: [],
   playedCount: 0,
   warmup: defaultWarmup(),
 };
@@ -257,6 +267,7 @@ function publicRequest(request) {
   const { id, user, text, createdAt, index, startedAt } = request;
   return {
     id, user, text, createdAt, index,
+    ...(request.show ? { show: request.show, mode: request.mode, source: request.source } : {}),
     ...(request.members ? { members: request.members.map(publicRequest) } : {}),
     ...(startedAt ? { startedAt, timing: request.timing, textDensity: request.textDensity } : {}),
     ...(request.restartPending ? { restartPending: true } : {}),
@@ -280,6 +291,8 @@ function statePayload() {
     lastLaunchDelay: lastLaunchDelay(),
     nowPlaying: publicRequest(state.nowPlaying),
     queue: state.queue.map(publicRequest),
+    shows: state.shows.map(publicRequest),
+    showCatalog: SHOWS,
     cities: CITIES,
   };
 }
@@ -315,6 +328,36 @@ function addMessage(userValue, textValue, options) {
   return { ok: true, request: publicRequest(request) };
 }
 
+// Entry point for every staged show: the operator console and any later external
+// trigger (gifts, commands) both land here.
+function enqueueShow(body) {
+  const show = String(body.show || '');
+  if (!SHOWS.some((item) => item.id === show)) return { ok: false, reason: '未知特效' };
+  const mode = body.mode === undefined ? 'full' : String(body.mode);
+  if (!SHOW_MODES.has(mode)) return { ok: false, reason: '未知形态' };
+  if (state.shows.length >= MAX_SHOWS) return { ok: false, reason: '特效队列已满，稍后再来' };
+  const request = {
+    id: randomUUID(),
+    show,
+    mode,
+    user: sanitizeUser(body.user || '操作台'),
+    source: String(body.source || 'operator').slice(0, 24),
+    createdAt: Date.now(),
+    index: 0,
+  };
+  if (body.when === 'now') {
+    // Playing now also lifts a pause, otherwise no display could claim the show.
+    state.paused = false;
+    skipShow();
+    state.shows.unshift(request);
+    broadcast({ type: 'show' });
+  } else {
+    state.shows.push(request);
+  }
+  broadcastState();
+  return { ok: true, request: publicRequest(request) };
+}
+
 function claimNext() {
   if (state.paused) return null;
 
@@ -331,6 +374,21 @@ function claimNext() {
       return { ...state.nowPlaying, resumed: true };
     }
     state.nowPlaying = null;
+  }
+
+  // Staged shows play alone and jump ahead of the danmaku queue.
+  if (state.shows.length) {
+    const request = state.shows.shift();
+    state.playedCount += 1;
+    state.nowPlaying = {
+      ...request,
+      index: state.playedCount,
+      startedAt: Date.now(),
+      timing: showTiming(1),
+      textDensity: state.textDensity,
+    };
+    broadcastState();
+    return state.nowPlaying;
   }
 
   const members = state.queue.splice(0, batchSize());
@@ -402,10 +460,12 @@ function applyControl(body) {
       return { ok: true };
     case 'clear':
       state.queue = [];
+      state.shows = [];
       break;
     case 'remove': {
       const id = String(body.id || '');
       state.queue = state.queue.filter((item) => item.id !== id);
+      state.shows = state.shows.filter((item) => item.id !== id);
       break;
     }
     case 'nickname':
@@ -845,6 +905,16 @@ async function handleApi(req, res, url) {
       const body = await readJson(req);
       const result = addMessage(body.user, body.text);
       respondJson(res, 200, result);
+    } catch {
+      respondJson(res, 400, { ok: false, reason: '请求内容无法解析' });
+    }
+    return;
+  }
+
+  if (pathname === '/api/live/show' && req.method === 'POST') {
+    try {
+      const body = await readJson(req);
+      respondJson(res, 200, enqueueShow(body));
     } catch {
       respondJson(res, 400, { ok: false, reason: '请求内容无法解析' });
     }

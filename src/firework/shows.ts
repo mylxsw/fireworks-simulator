@@ -33,6 +33,8 @@ export interface ShowSatellite {
 export interface StagedShow {
   id: string;
   name: string;
+  /** Name of the main shape when it is played on its own. */
+  shapeName: string;
   hint: string;
   parts: ShowPart[];
   satellites: ShowSatellite[];
@@ -46,6 +48,7 @@ export const STAGED_SHOWS: StagedShow[] = [
   {
     id: 'tree',
     name: '圣诞树专场',
+    shapeName: '圣诞树',
     hint: '主树 · 双星 · 金色礼花',
     parts: [
       { strokes: buildShapePreset('tree', 'gold', 'botan'), x: 0, y: 0, delay: 0 },
@@ -61,6 +64,7 @@ export const STAGED_SHOWS: StagedShow[] = [
   {
     id: 'heart-deluxe',
     name: '梦幻爱心专场',
+    shapeName: '梦幻爱心',
     hint: '大爱心 · 双心 · 粉色礼花',
     parts: [
       { strokes: buildShapePreset('heart-deluxe', 'pink', 'kiku'), x: 0, y: 0, delay: 0 },
@@ -76,6 +80,7 @@ export const STAGED_SHOWS: StagedShow[] = [
   {
     id: 'phoenix',
     name: '凤凰专场',
+    shapeName: '凤凰',
     hint: '展翅 · 长尾 · 流火礼花',
     parts: [
       { strokes: buildShapePreset('phoenix', 'gold', 'kiku'), x: 0, y: 0, delay: 0 },
@@ -90,14 +95,21 @@ export const STAGED_SHOWS: StagedShow[] = [
   },
 ];
 
+export interface ShowOptions {
+  /** Play only the main shape, without the companion shells and side bursts. */
+  single?: boolean;
+}
+
 export function buildShow(
   show: StagedShow,
   seed = (Math.random() * 0xffffffff) >>> 0,
+  options: ShowOptions = {},
 ): FireworkSpec {
   const rng = mulberry32(seed);
+  const parts = options.single ? show.parts.slice(0, 1) : show.parts;
   const stars: StarSpec[] = [];
 
-  for (const part of show.parts) {
+  for (const part of parts) {
     const shape = buildShapeStars(part.strokes, rng, false).stars;
     const scale = part.scale ?? 1;
     const stride = part.maxStars ? Math.max(1, shape.length / part.maxStars) : 1;
@@ -117,19 +129,19 @@ export function buildShow(
   }
   stars.push(...buildHalo(show.halo, rng));
 
-  const lastDelay = Math.max(...show.parts.map((part) => part.delay));
+  const lastDelay = Math.max(...parts.map((part) => part.delay));
   return {
     stars,
-    satellites: show.satellites.map((satellite) =>
+    satellites: options.single ? [] : show.satellites.map((satellite) =>
       buildSatellite(satellite.delay, satellite.x, satellite.y, satellite.flare, satellite.palette, rng),
     ),
     seed,
-    centers: show.parts.map((part) => ({ x: part.x, y: part.y, delay: part.delay })),
+    centers: parts.map((part) => ({ x: part.x, y: part.y, delay: part.delay })),
     burstTime: BURST_TIME,
     duration: SHOW_DURATION + lastDelay,
     peakDelay: SHOW_PEAK_DELAY + lastDelay,
-    sourceCount: show.parts.reduce((sum, part) => sum + part.strokes.length, 0),
-    colorCount: new Set(show.parts.flatMap((part) => part.strokes.map((stroke) => stroke.color))).size,
-    title: show.name,
+    sourceCount: parts.reduce((sum, part) => sum + part.strokes.length, 0),
+    colorCount: new Set(parts.flatMap((part) => part.strokes.map((stroke) => stroke.color))).size,
+    title: options.single ? show.shapeName : show.name,
   };
 }
