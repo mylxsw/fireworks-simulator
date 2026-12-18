@@ -1,6 +1,6 @@
 export type StarKind = 'botan' | 'kiku' | 'crackle' | 'willow';
 
-export type ColorId = 'red' | 'orange' | 'yellow' | 'green' | 'blue' | 'violet' | 'white' | 'gold';
+export type ColorId = 'red' | 'orange' | 'yellow' | 'green' | 'blue' | 'violet' | 'white' | 'gold' | 'pink';
 
 export interface PaletteColor {
   id: ColorId;
@@ -23,6 +23,12 @@ export interface Stroke {
   width: number;
   /** Rasterized text uses independent dots instead of a connected polyline. */
   mode?: 'line' | 'dots';
+  /** Preset-only density multiplier for detailed shapes, clamped to [1, 2]. */
+  boost?: number;
+  /** Preset-only extra launch delay in seconds, spread from the first to the last star. */
+  sweep?: number;
+  /** Preset-only launch delay in seconds before this stroke starts to appear. */
+  delay?: number;
 }
 
 export interface StarSpec {
@@ -86,6 +92,10 @@ export interface FireworkSpec {
   sourceCount: number;
   /** Distinct ink colors in the source drawing. */
   colorCount: number;
+  /** Name of a staged show, shown on the result card. */
+  title?: string;
+  /** Seconds after the first burst when the photo is taken; defaults to the single-shell moment. */
+  peakDelay?: number;
 }
 
 export const PALETTE: PaletteColor[] = [
@@ -99,8 +109,13 @@ export const PALETTE: PaletteColor[] = [
   { id: 'gold', name: '暖金', hex: '#ffc46b', rgb: [1.0, 0.58, 0.18], glow: 'rgba(255, 196, 107, .65)' },
 ];
 
+/** Template-only colors: usable by presets, never offered as a brush swatch. */
+export const PRESET_COLORS: PaletteColor[] = [
+  { id: 'pink', name: '樱粉', hex: '#ff86b8', rgb: [1.0, 0.36, 0.6], glow: 'rgba(255, 134, 184, .6)' },
+];
+
 export const COLOR_BY_ID: Record<ColorId, PaletteColor> = Object.fromEntries(
-  PALETTE.map((color) => [color.id, color]),
+  [...PALETTE, ...PRESET_COLORS].map((color) => [color.id, color]),
 ) as Record<ColorId, PaletteColor>;
 
 export interface KindSpec {
@@ -126,6 +141,8 @@ export const KIND_BY_ID: Record<StarKind, KindSpec> = Object.fromEntries(
 
 export const PAPER = { x: 2, y: 3 };
 export const MAX_STARS = 2400;
+/** Star ceiling for preset shapes that ask for extra density. */
+export const MAX_STARS_BOOSTED = 3400;
 export const TARGET_STARS = 1200;
 
 // World mapping: the drawing is a 2:3 plane in front of the camera.

@@ -18,6 +18,16 @@ function cloneStrokes(strokes: Stroke[]): Stroke[] {
   }));
 }
 
+// Shared links only carry drawings, so clamp the preset-only timing and density
+// fields instead of trusting whatever the payload asks for.
+function clampPresetFields(stroke: Stroke): Stroke {
+  const next = { ...stroke };
+  if (next.boost !== undefined) next.boost = Math.min(2, Math.max(1, Number(next.boost) || 1));
+  if (next.sweep !== undefined) next.sweep = Math.min(1, Math.max(0, Number(next.sweep) || 0));
+  if (next.delay !== undefined) next.delay = Math.min(1.5, Math.max(0, Number(next.delay) || 0));
+  return next;
+}
+
 export class Editor {
   private readonly canvas: HTMLCanvasElement;
   private readonly shell: HTMLElement;
@@ -143,7 +153,7 @@ export class Editor {
         Boolean(stroke.kind),
     );
     if (!valid) return;
-    this.strokes = cloneStrokes(strokes);
+    this.strokes = cloneStrokes(strokes).map(clampPresetFields);
     this.pushHistory();
     this.afterMutation();
   }

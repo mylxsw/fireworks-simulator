@@ -144,7 +144,7 @@ export class ShowSimulation {
   private smokeVariant = 0;
   private starIndex = 0;
   private satellites: { spec: SatelliteSpec; fired: boolean }[] = [];
-  private pending: { at: number; star: StarSpec }[] = [];
+  private pending: { at: number; star: StarSpec; origin?: { x: number; y: number } }[] = [];
 
   launchY = GROUND_Y;
 
@@ -171,7 +171,8 @@ export class ShowSimulation {
     this.shells = centers.map(center => ({
       ...initial,
       x: center.x * 0.55,
-      intensity: spec.centers ? 0 : initial.intensity,
+      // Live text sheds no rising shell; staged shows keep theirs.
+      intensity: spec.centers && spec.burstY !== undefined ? 0 : initial.intensity,
       targetX: center.x,
       targetY: center.y,
       launchAt: center.delay,
@@ -319,7 +320,17 @@ export class ShowSimulation {
         shell.intensity = 0;
         if (shell.ambientBurst) {
           this.burstCore(shell.targetX, shell.targetY, shell.ambientBurst.scale);
-          for (const star of shell.ambientBurst.stars) this.spawnStar(star);
+          const origin = { x: shell.targetX, y: shell.targetY };
+          let queued = false;
+          for (const star of shell.ambientBurst.stars) {
+            if (star.delay > 0) {
+              this.pending.push({ at: this.time + star.delay, star, origin });
+              queued = true;
+            } else {
+              this.spawnStar(star, origin);
+            }
+          }
+          if (queued) this.pending.sort((a, b) => a.at - b.at);
         } else {
           this.burst(i);
           this.burstIndex++;
@@ -453,11 +464,11 @@ export class ShowSimulation {
     });
   }
 
-  private spawnStar(star: StarSpec): void {
+  private spawnStar(star: StarSpec, origin?: { x: number; y: number }): void {
     const free = star.hold === false;
     this.stars.push({
-      x: free || this.spec?.centers ? star.x : 0,
-      y: free || this.spec?.centers ? star.y : (this.spec?.burstY ?? 0),
+      x: free || this.spec?.centers ? star.x : origin?.x ?? 0,
+      y: free || this.spec?.centers ? star.y : origin?.y ?? this.spec?.burstY ?? 0,
       z: 0,
       ...(free ? spreadVelocity(star.vx, star.vy, star.seed) : { vx: star.vx, vy: star.vy, vz: 0 }),
       age: 0,
@@ -482,7 +493,7 @@ export class ShowSimulation {
     if (!this.pending.length) return;
     let index = 0;
     while (index < this.pending.length && this.pending[index].at <= this.time) {
-      this.spawnStar(this.pending[index].star);
+      this.spawnStar(this.pending[index].star, this.pending[index].origin);
       index += 1;
     }
     if (index) this.pending.splice(0, index);

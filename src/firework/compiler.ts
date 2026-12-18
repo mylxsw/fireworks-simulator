@@ -4,6 +4,7 @@ import {
   COLOR_BY_ID,
   KIND_BY_ID,
   MAX_STARS,
+  MAX_STARS_BOOSTED,
   SHOW_DURATION,
   TARGET_STARS,
   TARGET_Y_OFFSET,
@@ -19,7 +20,7 @@ import {
   type StrokePoint,
 } from './types';
 
-function mulberry32(seed: number): () => number {
+export function mulberry32(seed: number): () => number {
   let a = seed >>> 0;
   return () => {
     a |= 0;
@@ -101,7 +102,7 @@ function strokeWeight(stroke: Stroke): number {
   return Math.max(0.02, strokeLength(stroke.points));
 }
 
-function buildHalo(colors: ColorId[], rng: () => number): StarSpec[] {
+export function buildHalo(colors: ColorId[], rng: () => number): StarSpec[] {
   const stars: StarSpec[] = [];
   const count = 360;
   const kinds: StarKind[] = ['crackle', 'kiku', 'botan', 'willow'];
@@ -164,7 +165,7 @@ export function buildLiveCrown(
   return stars;
 }
 
-function buildSatellite(
+export function buildSatellite(
   delay: number,
   x: number,
   y: number,
@@ -200,14 +201,24 @@ function buildSatellite(
   return { delay, x, y, flare, stars };
 }
 
-export function compileFirework(
+export interface ShapeStars {
+  stars: StarSpec[];
+  /** Ink colors ranked by how much of the shape they cover. */
+  colors: ColorId[];
+  sourceCount: number;
+}
+
+/**
+ * Turn strokes into stars that reach their target TARGET_TIME after the burst.
+ * Stars leave from the origin, so callers that burst elsewhere re-base `x`/`y`
+ * to their own centre and keep the relative velocity.
+ */
+export function buildShapeStars(
   strokes: Stroke[],
-  seed = (Math.random() * 0xffffffff) >>> 0,
-  mode: 'drawing' | 'live' = 'drawing',
-): FireworkSpec {
-  const live = mode === 'live';
+  rng: () => number,
+  live: boolean,
+): ShapeStars {
   const burstY = TARGET_Y_OFFSET + 0.45;
-  const rng = mulberry32(seed);
   const usable = strokes.filter((stroke) => stroke.points.length > 0);
   if (!usable.length) {
     throw new Error('empty-painting');
@@ -215,16 +226,21 @@ export function compileFirework(
 
   const DOTS_TARGET = 1500;
   const weights = usable.map(strokeWeight);
+  const boosts = usable.map((stroke) => Math.min(2, Math.max(1, stroke.boost ?? 1)));
   const totalWeight = weights.reduce((sum, weight) => sum + weight, 0);
   let counts = usable.map((stroke, index) => {
     const minimum = stroke.mode === 'dots' ? 14 : 4;
     const target = stroke.mode === 'dots' ? DOTS_TARGET : TARGET_STARS;
-    return Math.max(minimum, Math.round((target * weights[index]) / Math.max(totalWeight, 1e-5)));
+    return Math.max(
+      minimum,
+      Math.round((target * weights[index] * boosts[index]) / Math.max(totalWeight, 1e-5)),
+    );
   });
 
   let total = counts.reduce((sum, count) => sum + count, 0);
-  if (total > MAX_STARS) {
-    const scale = MAX_STARS / total;
+  const cap = boosts.some((boost) => boost > 1) ? MAX_STARS_BOOSTED : MAX_STARS;
+  if (total > cap) {
+    const scale = cap / total;
     counts = counts.map((count, index) => {
       const minimum = usable[index].mode === 'dots' ? 8 : 2;
       return Math.max(minimum, Math.floor(count * scale));
@@ -238,7 +254,6 @@ export function compileFirework(
     colorWeights.set(color, (colorWeights.get(color) ?? 0) + weights[i]);
   }
   const rankedColors = [...colorWeights.entries()].sort((a, b) => b[1] - a[1]);
-  const primaryColor = rankedColors[0]?.[0] ?? usable[0].color;
   const groupRank = new Map<ColorId, number>();
   rankedColors.forEach(([color], rank) => groupRank.set(color, rank));
 
@@ -261,12 +276,17 @@ export function compileFirework(
     const color = COLOR_BY_ID[stroke.color];
     const style = styleFor(stroke.color);
 
+    const sweep = Math.max(0, stroke.sweep ?? 0);
+    const lead = Math.max(0, stroke.delay ?? 0) + style.delay;
+
     if (stroke.mode === 'dots') {
       // Live text is sampled at its final spacing. Never stack stars on one glyph point.
       const ratio = sampleCount / stroke.points.length;
       const perDot = live ? Math.min(1, ratio) : ratio;
+      const lastDot = Math.max(1, stroke.points.length - 1);
       let budget = rng() * 0.999;
-      for (const point of stroke.points) {
+      for (let p = 0; p < stroke.points.length; p += 1) {
+        const point = stroke.points[p];
         budget += perDot;
         while (budget >= 1) {
           budget -= 1;
@@ -290,7 +310,7 @@ export function compileFirework(
             life: kind.life * (live ? 0.72 + rng() * 0.43 : 0.86 + rng() * 0.2),
             intensity: kind.intensity * (hero ? 1.7 : 0.9 + rng() * 0.36) * style.intensity,
             trail: live ? 0.018 + rng() ** 2 * 0.035 : kind.trail * (0.8 + rng() * 0.35) * style.trail,
-            delay: style.delay,
+            delay: lead + sweep * (p / lastDot),
             seed: rng(),
             hold: true,
           });
@@ -301,6 +321,7 @@ export function compileFirework(
 
     const samples = samplePolyline(stroke.points, sampleCount, rng);
     const meanSpacing = strokeLength(stroke.points) / Math.max(1, sampleCount - 1);
+    const lastSample = Math.max(1, samples.length - 1);
 
     for (let i = 0; i < samples.length; i += 1) {
       const sample = samples[i];
@@ -348,24 +369,36 @@ export function compileFirework(
         life: kind.life * (dust ? 0.68 + rng() * 0.25 : 0.9 + rng() * 0.18),
         intensity: kind.intensity * intensityScale * style.intensity,
         trail: kind.trail * (dust ? 0.55 : 0.86 + rng() * 0.3) * style.trail,
-        delay: style.delay,
+        delay: lead + sweep * (i / lastSample),
         seed: rng(),
         hold: true,
       });
     }
   }
 
-  if (live) {
+  return { stars, colors: rankedColors.map(([color]) => color), sourceCount: usable.length };
+}
+
+export function compileFirework(
+  strokes: Stroke[],
+  seed = (Math.random() * 0xffffffff) >>> 0,
+  mode: 'drawing' | 'live' = 'drawing',
+): FireworkSpec {
+  const rng = mulberry32(seed);
+  const { stars, colors, sourceCount } = buildShapeStars(strokes, rng, mode === 'live');
+  const primaryColor = colors[0] ?? 'gold';
+
+  if (mode === 'live') {
     // A single shell sheds a sparse gold crown. All embers leave the same point.
-    stars.push(...buildLiveCrown(primaryColor, 0, burstY, rng));
+    stars.push(...buildLiveCrown(primaryColor, 0, TARGET_Y_OFFSET + 0.45, rng));
     return {
-      burstY, stars, satellites: [], seed, burstTime: 3.35, coastTime: 0.4, duration: SHOW_DURATION,
-      sourceCount: usable.length, colorCount: rankedColors.length,
+      burstY: TARGET_Y_OFFSET + 0.45, stars, satellites: [], seed, burstTime: 3.35, coastTime: 0.4,
+      duration: SHOW_DURATION, sourceCount, colorCount: colors.length,
     };
   }
 
-  const accent = rankedColors[1]?.[0] ?? 'gold';
-  const accentFar = rankedColors[2]?.[0] ?? 'white';
+  const accent = colors[1] ?? 'gold';
+  const accentFar = colors[2] ?? 'white';
   const satellites: SatelliteSpec[] = [
     buildSatellite(0.34, -2.65, 1.2, 1.35, ['white', 'gold', 'white'], rng),
     buildSatellite(0.64, 2.65, 1.0, 1.45, [primaryColor, accent, 'white'], rng),
@@ -373,8 +406,8 @@ export function compileFirework(
   ];
 
   const haloColors: ColorId[] = ['gold', 'white', primaryColor];
-  if (rankedColors[1]) haloColors.push(rankedColors[1][0]);
-  if (rankedColors[2]) haloColors.push(rankedColors[2][0]);
+  if (colors[1]) haloColors.push(colors[1]);
+  if (colors[2]) haloColors.push(colors[2]);
   haloColors.push(primaryColor);
   stars.push(...buildHalo(haloColors, rng));
 
@@ -384,8 +417,8 @@ export function compileFirework(
     seed,
     burstTime: BURST_TIME,
     duration: SHOW_DURATION,
-    sourceCount: usable.length,
-    colorCount: rankedColors.length,
+    sourceCount,
+    colorCount: colors.length,
   };
 }
 

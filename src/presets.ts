@@ -1,12 +1,23 @@
 import {
   COLOR_BY_ID,
+  WORLD_SCALE_X,
+  WORLD_SCALE_Y,
   type ColorId,
   type StarKind,
   type Stroke,
   type StrokePoint,
 } from './firework/types';
 
-export type ShapeId = 'heart' | 'star' | 'wreath' | 'smile' | 'moon' | 'sparkle';
+export type ShapeId =
+  | 'heart'
+  | 'star'
+  | 'wreath'
+  | 'smile'
+  | 'moon'
+  | 'sparkle'
+  | 'tree'
+  | 'heart-deluxe'
+  | 'phoenix';
 
 export interface ShapePreset {
   id: ShapeId;
@@ -21,6 +32,9 @@ export const SHAPE_PRESETS: ShapePreset[] = [
   { id: 'smile', name: '笑脸', hint: '今晚开心' },
   { id: 'moon', name: '弯月', hint: '月亮与星' },
   { id: 'sparkle', name: '闪星', hint: '四芒光' },
+  { id: 'tree', name: '圣诞树', hint: '彩灯次第点亮' },
+  { id: 'heart-deluxe', name: '梦幻爱心', hint: '云朵边 · 双心' },
+  { id: 'phoenix', name: '凤凰', hint: '展翅 · 长尾' },
 ];
 
 export type TextFont = 'song' | 'kai' | 'hei';
@@ -119,28 +133,59 @@ function point(x: number, y: number, w: number): StrokePoint {
   return { x, y, w };
 }
 
+interface StrokeTiming {
+  boost?: number;
+  delay?: number;
+  sweep?: number;
+}
+
 function lineStroke(
   points: StrokePoint[],
   color: ColorId,
   kind: StarKind,
   width: number,
+  timing: StrokeTiming = {},
 ): Stroke {
   return {
     points: points.map((p) => ({ ...p, w: p.w || width })),
     color,
     kind,
     width,
+    ...timing,
   };
 }
 
-function dotStroke(points: StrokePoint[], color: ColorId, kind: StarKind): Stroke {
+function dotStroke(
+  points: StrokePoint[],
+  color: ColorId,
+  kind: StarKind,
+  timing: StrokeTiming = {},
+): Stroke {
   return {
     points,
     color,
     kind,
     width: DOT_WIDTH,
     mode: 'dots',
+    ...timing,
   };
+}
+
+/** Deal dots round-robin into one stroke per color so each color keeps its own rank. */
+function dotStrokes(
+  points: StrokePoint[],
+  colors: ColorId[],
+  kind: StarKind,
+  timing: StrokeTiming = {},
+): Stroke[] {
+  const groups = new Map<ColorId, StrokePoint[]>();
+  points.forEach((p, index) => {
+    const color = colors[index % colors.length];
+    const group = groups.get(color);
+    if (group) group.push(p);
+    else groups.set(color, [p]);
+  });
+  return [...groups].map(([color, list]) => dotStroke(list, color, kind, timing));
 }
 
 function circlePoints(
@@ -158,6 +203,450 @@ function circlePoints(
     points.push(point(cx + Math.cos(angle) * radius, cy + Math.sin(angle) * radius, width));
   }
   return points;
+}
+
+type Pt = [number, number];
+
+function quadAt(p0: Pt, p1: Pt, p2: Pt, t: number): Pt {
+  const u = 1 - t;
+  return [
+    u * u * p0[0] + 2 * u * t * p1[0] + t * t * p2[0],
+    u * u * p0[1] + 2 * u * t * p1[1] + t * t * p2[1],
+  ];
+}
+
+function quadPoints(p0: Pt, p1: Pt, p2: Pt, steps: number, width: number): StrokePoint[] {
+  const points: StrokePoint[] = [];
+  for (let i = 0; i <= steps; i += 1) {
+    const [x, y] = quadAt(p0, p1, p2, i / steps);
+    points.push(point(x, y, width));
+  }
+  return points;
+}
+
+function cubicPoints(
+  p0: Pt,
+  p1: Pt,
+  p2: Pt,
+  p3: Pt,
+  steps: number,
+  width: number,
+): StrokePoint[] {
+  const points: StrokePoint[] = [];
+  for (let i = 0; i <= steps; i += 1) {
+    const t = i / steps;
+    const u = 1 - t;
+    const a = u * u * u;
+    const b = 3 * u * u * t;
+    const c = 3 * u * t * t;
+    const d = t * t * t;
+    points.push(
+      point(
+        a * p0[0] + b * p1[0] + c * p2[0] + d * p3[0],
+        a * p0[1] + b * p1[1] + c * p2[1] + d * p3[1],
+        width,
+      ),
+    );
+  }
+  return points;
+}
+
+/** Classic heart curve: x ∈ [-1, 1], y ∈ [-1, 0.71] before scaling. */
+function heartAt(t: number, sx: number, sy: number): Pt {
+  const hx = 16 * Math.sin(t) ** 3;
+  const hy = 13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t);
+  return [(hx / 17) * sx, (hy / 17) * sy];
+}
+
+function heartPoints(
+  cx: number,
+  cy: number,
+  sx: number,
+  sy: number,
+  rotation: number,
+  steps: number,
+  width: number,
+): StrokePoint[] {
+  const cos = Math.cos(rotation);
+  const sin = Math.sin(rotation);
+  const points: StrokePoint[] = [];
+  for (let i = 0; i <= steps; i += 1) {
+    const [x, y] = heartAt((i / steps) * Math.PI * 2, sx, sy);
+    points.push(point(cx + x * cos - y * sin, cy + x * sin + y * cos, width));
+  }
+  return points;
+}
+
+function seeded(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+// The sky stretches the paper vertically by about 1.5, so the fixed-palette shapes below
+// are authored wide on paper to land at their intended proportions once they are in the air.
+// They stay inside x ∈ [-1, 1] and y ∈ [-1.4, 0.8] so nothing leaves the visible sky.
+
+function buildTree(): Stroke[] {
+  const strokes: Stroke[] = [];
+  const tiers = 6;
+  const ornamentPoints: StrokePoint[] = [];
+
+  for (let i = 0; i < tiers; i += 1) {
+    const yTop = 0.56 - i * 0.235;
+    const half = 0.17 + i * 0.145;
+    const droop = 0.15 + i * 0.012;
+    const tipY = yTop - droop;
+    const delay = i * 0.06;
+
+    for (const side of [-1, 1]) {
+      const start: Pt = [0, yTop];
+      const control: Pt = [side * half * 0.55, yTop + 0.03];
+      const tip: Pt = [side * half, tipY];
+      strokes.push(
+        lineStroke(quadPoints(start, control, tip, 26, 0.022), 'green', 'kiku', 0.022, {
+          boost: 1.6,
+          delay,
+          sweep: 0.14,
+        }),
+      );
+      strokes.push(
+        lineStroke(
+          quadPoints(
+            [0, yTop - 0.06],
+            [side * half * 0.4, yTop - 0.05],
+            [side * half * 0.62, tipY - 0.02],
+            16,
+            0.016,
+          ),
+          'green',
+          'kiku',
+          0.016,
+          { boost: 1.5, delay: delay + 0.04 },
+        ),
+      );
+      for (const t of [0.4, 0.6, 0.8, 1]) {
+        const [x, y] = quadAt(start, control, tip, t);
+        ornamentPoints.push(point(x, y - 0.035, 0.02));
+      }
+    }
+
+    if (i > 0) {
+      strokes.push(
+        lineStroke(
+          quadPoints([-half * 0.94, tipY], [0, tipY - 0.17], [half * 0.94, tipY], 30, 0.02),
+          'gold',
+          'botan',
+          0.02,
+          { boost: 1.4, delay: 0.3 + i * 0.05, sweep: 0.2 },
+        ),
+      );
+    }
+  }
+
+  strokes.push(
+    ...dotStrokes(ornamentPoints, ['red', 'yellow', 'blue', 'white'], 'botan', {
+      boost: 2,
+      delay: 0.5,
+      sweep: 0.5,
+    }),
+  );
+
+  const rng = seeded(20251225);
+  const snow: StrokePoint[] = [];
+  for (let i = 0; i < 18; i += 1) {
+    const y = 0.5 - rng() * 1.25;
+    const half = Math.min(0.88, 0.17 + ((0.56 - y) / 0.235) * 0.145) * 0.85;
+    snow.push(point((rng() * 2 - 1) * half, y, 0.014));
+  }
+  strokes.push(dotStroke(snow, 'white', 'crackle', { boost: 1.5, delay: 0.75 }));
+
+  const starY = 0.69;
+  strokes.push(
+    lineStroke([point(0, starY - 0.16, 0.05), point(0, starY + 0.12, 0.05)], 'white', 'botan', 0.05, {
+      delay: 0.95,
+    }),
+    lineStroke([point(-0.12, starY, 0.05), point(0.12, starY, 0.05)], 'white', 'botan', 0.05, {
+      delay: 0.95,
+    }),
+    lineStroke(
+      [point(-0.07, starY - 0.07, 0.03), point(0.07, starY + 0.07, 0.03)],
+      'yellow',
+      'botan',
+      0.03,
+      { delay: 1.0 },
+    ),
+    lineStroke(
+      [point(-0.07, starY + 0.07, 0.03), point(0.07, starY - 0.07, 0.03)],
+      'yellow',
+      'botan',
+      0.03,
+      { delay: 1.0 },
+    ),
+    dotStroke([point(0, starY, 0.03)], 'white', 'botan', { boost: 2, delay: 1.0 }),
+  );
+
+  strokes.push(
+    lineStroke([point(0, -0.8, 0.07), point(0, -1.24, 0.07)], 'orange', 'botan', 0.07, {
+      boost: 1.4,
+      delay: 0.36,
+    }),
+    lineStroke([point(-0.17, -1.27, 0.045), point(0.17, -1.27, 0.045)], 'orange', 'botan', 0.045, {
+      boost: 1.4,
+      delay: 0.4,
+    }),
+  );
+
+  return strokes;
+}
+
+function buildHeartDeluxe(): Stroke[] {
+  const strokes: Stroke[] = [];
+  const cx = 0;
+  const cy = 0.14;
+  const sx = 0.94;
+  const sy = 0.74;
+
+  strokes.push(
+    lineStroke(heartPoints(cx, cy, sx, sy, 0, 160, 0.03), 'pink', 'kiku', 0.03, {
+      boost: 1.6,
+      sweep: 0.28,
+    }),
+    lineStroke(heartPoints(cx, cy + 0.01, sx * 0.8, sy * 0.8, 0, 130, 0.022), 'white', 'kiku', 0.022, {
+      boost: 1.4,
+      delay: 0.06,
+      sweep: 0.28,
+    }),
+    lineStroke(heartPoints(cx, cy + 0.02, sx * 0.6, sy * 0.6, 0, 110, 0.02), 'pink', 'kiku', 0.02, {
+      boost: 1.3,
+      delay: 0.12,
+      sweep: 0.28,
+    }),
+    lineStroke(
+      heartPoints(cx, cy + 0.03, sx * 0.4, sy * 0.4, 0, 90, 0.018),
+      'gold',
+      'botan',
+      0.018,
+      { boost: 1.5, delay: 0.18, sweep: 0.24 },
+    ),
+  );
+
+  // Cloud-puff scallops along the outer edge.
+  const puffs = 36;
+  for (let k = 0; k < puffs; k += 1) {
+    const t = ((k + 0.5) / puffs) * Math.PI * 2;
+    // The notch and the bottom tip are too tight for a scallop.
+    if (Math.abs(Math.sin(t)) < 0.2) continue;
+    const [px, py] = heartAt(t, sx, sy);
+    const [qx, qy] = heartAt(t + 0.02, sx, sy);
+    const tx = qx - px;
+    const ty = qy - py;
+    const len = Math.hypot(tx, ty) || 1;
+    let nx = ty / len;
+    let ny = -tx / len;
+    if (nx * px + ny * (py + 0.15) < 0) {
+      nx = -nx;
+      ny = -ny;
+    }
+    const base = Math.atan2(ny, nx);
+    const radius = 0.052;
+    strokes.push(
+      lineStroke(
+        circlePoints(
+          cx + px + nx * radius * 0.2,
+          cy + py + ny * radius * 0.2,
+          radius,
+          base - 1.5,
+          base + 1.5,
+          12,
+          0.018,
+        ),
+        k % 2 ? 'white' : 'pink',
+        'botan',
+        0.018,
+        { boost: 2, delay: 0.1 + (k % 5) * 0.05 },
+      ),
+    );
+  }
+
+  const rays = 24;
+  for (let k = 0; k < rays; k += 1) {
+    const angle = (k / rays) * Math.PI * 2 + 0.13;
+    const inner = 0.06;
+    const outer = 0.17 + ((k * 7) % 5) * 0.035;
+    strokes.push(
+      lineStroke(
+        [
+          point(cx + Math.cos(angle) * inner, cy - 0.04 + Math.sin(angle) * inner * 0.8, 0.016),
+          point(cx + Math.cos(angle) * outer, cy - 0.04 + Math.sin(angle) * outer * 0.8, 0.012),
+        ],
+        k % 3 === 0 ? 'white' : 'gold',
+        'botan',
+        0.014,
+        { boost: 2, delay: 0.32 + (k % 4) * 0.05 },
+      ),
+    );
+  }
+
+  for (const side of [-1, 1]) {
+    const hx = side * 0.64;
+    const hy = -0.84;
+    const rotation = side * 0.2;
+    const late = side > 0 ? 0.22 : 0;
+    strokes.push(
+      lineStroke(heartPoints(hx, hy, 0.25, 0.2, rotation, 70, 0.022), 'red', 'kiku', 0.022, {
+        boost: 1.6,
+        delay: 0.72 + late,
+        sweep: 0.2,
+      }),
+      lineStroke(heartPoints(hx, hy, 0.13, 0.105, rotation, 50, 0.016), 'white', 'botan', 0.016, {
+        boost: 1.4,
+        delay: 0.85 + late,
+      }),
+    );
+  }
+
+  strokes.push(
+    lineStroke(
+      cubicPoints([0, -0.56], [0.14, -0.78], [-0.12, -1.02], [0.03, -1.34], 40, 0.03),
+      'pink',
+      'willow',
+      0.03,
+      { boost: 1.8, delay: 0.5, sweep: 0.5 },
+    ),
+  );
+
+  const sparks: StrokePoint[] = [];
+  for (let i = 0; i < 10; i += 1) {
+    const t = (i + 0.5) / 10;
+    sparks.push(
+      point((i % 2 ? 1 : -1) * (0.05 + 0.05 * Math.sin(i * 1.7)), -0.62 - t * 0.72, 0.012),
+    );
+  }
+  strokes.push(dotStroke(sparks, 'white', 'crackle', { boost: 1.5, delay: 0.8 }));
+
+  return strokes;
+}
+
+/** A feather aimed in world space so the fan stays round once the sky stretches the paper. */
+function worldFeather(
+  origin: Pt,
+  side: number,
+  angle: number,
+  length: number,
+  bow: number,
+  steps: number,
+  width: number,
+): StrokePoint[] {
+  const rad = (angle * Math.PI) / 180;
+  const tip: Pt = [
+    origin[0] + (side * Math.cos(rad) * length) / WORLD_SCALE_X,
+    origin[1] + (Math.sin(rad) * length) / WORLD_SCALE_Y,
+  ];
+  const control: Pt = [
+    (origin[0] + tip[0]) / 2 - (side * Math.sin(rad) * bow) / WORLD_SCALE_X,
+    (origin[1] + tip[1]) / 2 + (Math.cos(rad) * bow) / WORLD_SCALE_Y,
+  ];
+  return quadPoints(origin, control, tip, steps, width);
+}
+
+function buildPhoenix(): Stroke[] {
+  const strokes: Stroke[] = [];
+  const featherColors: ColorId[] = ['gold', 'orange', 'yellow'];
+  const wingTips: StrokePoint[] = [];
+
+  for (const side of [-1, 1]) {
+    const shoulder: Pt = [side * 0.1, 0.28];
+    for (let j = 0; j < 8; j += 1) {
+      const feather = worldFeather(shoulder, side, 84 - j * 7.7, 1.8 + j * 0.164, 0.24, 26, 0.022);
+      strokes.push(
+        lineStroke(feather, featherColors[j % 3], 'kiku', 0.022, {
+          boost: 2,
+          delay: j * 0.02,
+          sweep: 0.4,
+        }),
+      );
+      wingTips.push(feather[feather.length - 1]);
+    }
+    for (let j = 0; j < 5; j += 1) {
+      strokes.push(
+        lineStroke(
+          worldFeather([side * 0.1, 0.24], side, 72 - j * 8, 1.05 + j * 0.05, 0.16, 18, 0.016),
+          j % 2 ? 'white' : 'yellow',
+          'kiku',
+          0.016,
+          { boost: 1.8, delay: 0.08 + j * 0.03, sweep: 0.3 },
+        ),
+      );
+    }
+    strokes.push(
+      lineStroke(quadPoints([0, 0.44], [side * 0.2, 0.16], [0, -0.22], 28, 0.024), 'gold', 'botan', 0.024, {
+        boost: 1.6,
+        delay: 0.05,
+      }),
+    );
+  }
+  strokes.push(...dotStrokes(wingTips, ['red', 'green', 'blue'], 'crackle', { boost: 2, delay: 0.45, sweep: 0.3 }));
+
+  strokes.push(
+    lineStroke(quadPoints([0, 0.5], [0, 0.12], [0, -0.26], 20, 0.02), 'orange', 'botan', 0.02, {
+      boost: 1.4,
+      delay: 0.05,
+    }),
+    lineStroke(circlePoints(0, 0.52, 0.075, 0, Math.PI * 2, 30, 0.02), 'white', 'botan', 0.02, {
+      boost: 1.6,
+      delay: 0.02,
+    }),
+  );
+
+  const crest: [Pt, Pt, Pt][] = [
+    [[0, 0.59], [-0.07, 0.66], [-0.11, 0.76]],
+    [[0, 0.6], [0, 0.7], [0, 0.8]],
+    [[0, 0.59], [0.07, 0.66], [0.11, 0.76]],
+  ];
+  for (const [a, b, c] of crest) {
+    strokes.push(
+      lineStroke(quadPoints(a, b, c, 12, 0.016), 'yellow', 'kiku', 0.016, {
+        boost: 1.6,
+        delay: 0.3,
+        sweep: 0.15,
+      }),
+    );
+  }
+
+  const eyeColors: ColorId[] = ['red', 'blue', 'violet', 'green', 'yellow', 'orange', 'white'];
+  for (let k = -3; k <= 3; k += 1) {
+    const start: Pt = [k * 0.05, -0.2];
+    const end: Pt = [k * 0.2, -1.25 + Math.abs(k) * 0.06];
+    const wave = k % 2 === 0 ? 0.15 : -0.15;
+    const c1: Pt = [k * 0.1 + wave, -0.5];
+    const c2: Pt = [k * 0.22 - wave, -0.92];
+    strokes.push(
+      lineStroke(
+        cubicPoints(start, c1, c2, end, 36, 0.02),
+        k % 2 === 0 ? 'gold' : 'orange',
+        'willow',
+        0.02,
+        { boost: 2, delay: 0.3 + Math.abs(k) * 0.04, sweep: 0.6 },
+      ),
+      dotStroke(
+        [
+          point(end[0], end[1] - 0.03, 0.02),
+          point(end[0] - 0.035, end[1] + 0.03, 0.014),
+          point(end[0] + 0.035, end[1] + 0.03, 0.014),
+        ],
+        eyeColors[k + 3],
+        'crackle',
+        { boost: 2, delay: 0.95 + Math.abs(k) * 0.04 },
+      ),
+    );
+  }
+
+  return strokes;
 }
 
 function buildHeart(color: ColorId, kind: StarKind): Stroke[] {
@@ -288,6 +777,12 @@ export function buildShapePreset(id: ShapeId, color: ColorId, kind: StarKind): S
       return buildMoon(color, kind);
     case 'sparkle':
       return buildSparkle(color, kind);
+    case 'tree':
+      return buildTree();
+    case 'heart-deluxe':
+      return buildHeartDeluxe();
+    case 'phoenix':
+      return buildPhoenix();
     default:
       return [];
   }

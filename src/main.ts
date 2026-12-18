@@ -3,6 +3,7 @@ import { Editor } from './editor/editor';
 import { ShowAudio } from './audio/audio';
 import { compileFirework } from './firework/compiler';
 import { ShowSimulation } from './firework/simulation';
+import { STAGED_SHOWS, buildShow, type StagedShow } from './firework/shows';
 import { ShowRenderer } from './render/renderer';
 import { BACKDROPS, DEFAULT_BACKDROP, type BackdropSpec } from './backdrops';
 import {
@@ -52,6 +53,7 @@ const presetScrim = byId<HTMLElement>('presetScrim');
 const presetSheet = byId<HTMLElement>('presetSheet');
 const presetClose = byId<HTMLButtonElement>('presetClose');
 const shapeGrid = byId<HTMLElement>('shapeGrid');
+const showGrid = byId<HTMLElement>('showGrid');
 const textPreview = byId<HTMLCanvasElement>('textPreview');
 const textInput = byId<HTMLTextAreaElement>('textInput');
 const fontChips = byId<HTMLElement>('fontChips');
@@ -107,7 +109,7 @@ const shapePreviews: {
   canvas: HTMLCanvasElement;
 }[] = [];
 
-let presetTab: 'shapes' | 'text' = 'shapes';
+let presetTab: 'shapes' | 'text' | 'show' = 'shapes';
 let textFont: TextFont = 'song';
 let textLayout: TextLayout = 'row';
 let textPreviewTimer = 0;
@@ -415,6 +417,37 @@ for (const preset of SHAPE_PRESETS) {
   shapeGrid.appendChild(card);
 }
 
+for (const show of STAGED_SHOWS) {
+  const card = document.createElement('button');
+  card.type = 'button';
+  card.className = 'shape-card';
+  card.setAttribute('aria-label', `播放${show.name}`);
+
+  const canvas = document.createElement('canvas');
+  canvas.width = 120;
+  canvas.height = 180;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    paintPreset(ctx, show.parts[0].strokes, canvas.width, canvas.height);
+  }
+
+  const name = document.createElement('span');
+  name.className = 'shape-name';
+  name.textContent = show.name;
+  const hint = document.createElement('span');
+  hint.className = 'shape-hint';
+  hint.textContent = show.hint;
+
+  card.append(canvas, name, hint);
+  card.addEventListener('click', () => {
+    closePreset();
+    // The canvas is about to be hidden, so the sheet's trigger must not keep focus.
+    (document.activeElement as HTMLElement | null)?.blur();
+    void playStagedShow(show);
+  });
+  showGrid.appendChild(card);
+}
+
 for (const value of ['新年快乐', '生日快乐', '平安喜乐', 'LOVE', '心想事成']) {
   const button = document.createElement('button');
   button.type = 'button';
@@ -458,7 +491,8 @@ textInput.addEventListener('keydown', (event) => {
 
 document.querySelectorAll<HTMLButtonElement>('.preset-tab').forEach((button) => {
   button.addEventListener('click', () => {
-    setPresetTab(button.dataset.presetTab === 'text' ? 'text' : 'shapes');
+    const tab = button.dataset.presetTab;
+    setPresetTab(tab === 'text' ? 'text' : tab === 'show' ? 'show' : 'shapes');
   });
 });
 
@@ -514,7 +548,7 @@ function scheduleTextPreview(): void {
   textPreviewTimer = window.setTimeout(renderTextPreview, 50);
 }
 
-function setPresetTab(tab: 'shapes' | 'text'): void {
+function setPresetTab(tab: 'shapes' | 'text' | 'show'): void {
   presetTab = tab;
   document.querySelectorAll<HTMLButtonElement>('.preset-tab').forEach((button) => {
     const active = button.dataset.presetTab === tab;
@@ -530,7 +564,7 @@ function setPresetTab(tab: 'shapes' | 'text'): void {
   }
 }
 
-function openPreset(tab: 'shapes' | 'text' = presetTab): void {
+function openPreset(tab: 'shapes' | 'text' | 'show' = presetTab): void {
   hideToast();
   setPresetTab(tab);
   presetScrim.classList.add('is-open');
@@ -592,6 +626,10 @@ soundShow.addEventListener('click', async () => {
 
 function resultText(spec: FireworkSpec): string {
   const count = spec.stars.length;
+  if (spec.title) {
+    const shells = spec.centers?.length ?? 1;
+    return `「${spec.title}」${shells} 发礼花连放，化作 ${count} 颗星，在${currentBackdrop.shortName}上空错落亮起。`;
+  }
   if (spec.colorCount > 1) {
     return `画布上的 ${spec.colorCount} 种颜色，化作 ${count} 颗星，在${currentBackdrop.shortName}上空错落亮起。`;
   }
@@ -634,7 +672,7 @@ function tick(now: number): void {
   renderer?.render(sim);
 
   if (currentSpec) {
-    if (!peakCaptured && sim.time >= currentSpec.burstTime + PEAK_OFFSET) {
+    if (!peakCaptured && sim.time >= currentSpec.burstTime + (currentSpec.peakDelay ?? PEAK_OFFSET)) {
       capturePeak();
     }
     if (!resultShown && sim.time >= currentSpec.duration - RESULT_REVEAL_AT) {
@@ -649,22 +687,18 @@ function tick(now: number): void {
   rafId = requestAnimationFrame(tick);
 }
 
-async function launch(): Promise<void> {
-  if (launching) return;
-  if (!editor.hasStrokes) {
-    toast('先画点什么，再发射');
-    return;
-  }
-  launching = true;
-  let spec: FireworkSpec;
-  try {
-    spec = compileFirework(editor.snapshot);
-  } catch {
-    launching = false;
-    toast('画布还是空的，先画一笔');
-    return;
-  }
+function playAudio(spec: FireworkSpec): void {
+  audio.playShow(
+    spec.burstTime,
+    spec.satellites.map((satellite) => satellite.delay),
+    spec.coastTime,
+    spec.centers?.slice(1).map((center) => center.delay),
+  );
+}
 
+async function playSpec(spec: FireworkSpec): Promise<void> {
+  if (launching) return;
+  launching = true;
   const unlock = audio.unlock();
   const instance = renderer ?? (await ensureRenderer());
   if (!instance) {
@@ -689,14 +723,37 @@ async function launch(): Promise<void> {
   startLoop();
   showHintFor('烟花正在升空，抬头看');
   void unlock.then(() => {
-    if (scene === 'show' && !resultShown) {
-      audio.playShow(
-        spec.burstTime,
-        spec.satellites.map((satellite) => satellite.delay),
-      );
-    }
+    if (scene === 'show' && !resultShown) playAudio(spec);
   });
   launching = false;
+}
+
+async function launch(): Promise<void> {
+  if (launching) return;
+  if (!editor.hasStrokes) {
+    toast('先画点什么，再发射');
+    return;
+  }
+  let spec: FireworkSpec;
+  try {
+    spec = compileFirework(editor.snapshot);
+  } catch {
+    toast('画布还是空的，先画一笔');
+    return;
+  }
+  await playSpec(spec);
+}
+
+async function playStagedShow(show: StagedShow): Promise<void> {
+  let spec: FireworkSpec;
+  try {
+    spec = buildShow(show);
+  } catch (error) {
+    console.error(error);
+    toast('这套演出暂时放不出来');
+    return;
+  }
+  await playSpec(spec);
 }
 
 function replay(): void {
@@ -710,12 +767,7 @@ function replay(): void {
   startLoop();
   showHintFor('再放一发');
   void audio.unlock().then(() => {
-    if (scene === 'show' && !resultShown && currentSpec) {
-      audio.playShow(
-        currentSpec.burstTime,
-        currentSpec.satellites.map((satellite) => satellite.delay),
-      );
-    }
+    if (scene === 'show' && !resultShown && currentSpec) playAudio(currentSpec);
   });
 }
 

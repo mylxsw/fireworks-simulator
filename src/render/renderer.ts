@@ -24,7 +24,7 @@ import { CAMERA_FOV } from '../firework/types';
 import { DEFAULT_BACKDROP, type BackdropSpec } from '../backdrops';
 import { MAX_SMOKE, type ShowSimulation } from '../firework/simulation';
 
-const MAX_STARS = 5200;
+const MAX_STARS = 6800;
 const STAR_FLOATS = 13;
 const SMOKE_FLOATS = 13;
 const BLOOM_LEVELS = 5;

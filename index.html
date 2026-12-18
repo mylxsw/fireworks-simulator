@@ -208,11 +208,25 @@
             >
               文字
             </button>
+            <button
+              class="preset-tab"
+              type="button"
+              role="tab"
+              aria-selected="false"
+              data-preset-tab="show"
+            >
+              演出
+            </button>
           </div>
 
           <div class="preset-panel is-active" data-preset-panel="shapes" role="tabpanel">
             <div class="shape-grid" id="shapeGrid"></div>
             <p class="preset-note">点一下就会加到画布，随时可以撤销。</p>
+          </div>
+
+          <div class="preset-panel" data-preset-panel="show" role="tabpanel">
+            <div class="shape-grid" id="showGrid"></div>
+            <p class="preset-note">点一下直接升空，多发连放，不用先画。</p>
           </div>
 
           <div class="preset-panel" data-preset-panel="text" role="tabpanel">
