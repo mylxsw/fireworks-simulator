@@ -1035,6 +1035,14 @@
               </div>
               <div class="range-setting">
                 <div class="range-heading">
+                  <label for="ambientInterval">小烟花间隔</label>
+                  <output id="ambientIntervalValue" for="ambientInterval">0.6 秒</output>
+                </div>
+                <input id="ambientInterval" type="range" min="0.3" max="3" step="0.1" value="0.6" aria-describedby="ambientIntervalHint" aria-valuetext="0.6 秒" />
+                <p class="hint" id="ambientIntervalHint">每轮小烟花开始发射的间隔，越小越密集，松手后即时生效。</p>
+              </div>
+              <div class="range-setting">
+                <div class="range-heading">
                   <label for="ambientBrightness">小烟花亮度</label>
                   <output id="ambientBrightnessValue" for="ambientBrightness">100%</output>
                 </div>
@@ -1162,6 +1170,7 @@
           mainBrightness: 100,
           ambientBrightness: 100,
           ambientCount: 3,
+          ambientInterval: 0.6,
           city: 'harbor',
           cities: [],
           nowPlaying: null,
@@ -1897,6 +1906,7 @@
         const renderMainBrightness = bindDisplaySlider('mainBrightness');
         const renderAmbientBrightness = bindDisplaySlider('ambientBrightness');
         const renderAmbientCount = bindDisplaySlider('ambientCount', ' 个');
+        const renderAmbientInterval = bindDisplaySlider('ambientInterval', ' 秒');
 
         function render() {
           pauseBtn.textContent = state.paused ? '恢复播放' : '暂停播放';
@@ -1908,6 +1918,7 @@
           renderMainBrightness();
           renderAmbientBrightness();
           renderAmbientCount();
+          renderAmbientInterval();
           renderNow();
           renderQueue();
           renderShows();

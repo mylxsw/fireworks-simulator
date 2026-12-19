@@ -6,6 +6,7 @@ const KINDS: StarKind[] = ['willow', 'kiku', 'botan', 'crackle'];
 
 export class AmbientFireworks {
   count = 3;
+  interval = 0.6;
   private nextLaunch = 0;
   private slot = 0;
   private colorIndex = 0;
@@ -23,8 +24,8 @@ export class AmbientFireworks {
     for (let i = 0; i < count; i += 1) {
       this.launch(sim, aspect, i * 0.13);
     }
-    const interval = sim.reducedMotion ? 1.05 : 0.6;
-    this.nextLaunch = sim.time + interval + Math.random() * 0.19;
+    const interval = Math.max(0.1, this.interval);
+    this.nextLaunch = sim.time + interval + Math.random() * interval * 0.15;
   }
 
   private launch(sim: ShowSimulation, aspect: number, delay: number): void {

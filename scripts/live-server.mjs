@@ -63,6 +63,7 @@ const DISPLAY_SETTINGS = {
   mainBrightness: { min: 25, max: 500, step: 5, defaultValue: 100, label: '主烟花亮度' },
   ambientBrightness: { min: 25, max: 500, step: 5, defaultValue: 100, label: '小烟花亮度' },
   ambientCount: { min: 1, max: 10, step: 1, defaultValue: 3, label: '小烟花数量' },
+  ambientInterval: { min: 0.3, max: 3, step: 0.1, defaultValue: 0.6, label: '小烟花间隔' },
 };
 const WARMUP_MAX_EFFECTS = 20;
 const WARMUP_IDLE_MIN = 5;
@@ -230,7 +231,10 @@ function loadWarmup() {
 }
 
 function validDisplayValue(value, { min, max, step }) {
-  return Number.isInteger(value) && value >= min && value <= max && (value - min) % step === 0;
+  if (!Number.isFinite(value) || value < min || value > max) return false;
+  const steps = (value - min) / step;
+  if (Math.abs(steps - Math.round(steps)) > 1e-9) return false;
+  return Number.isInteger(step) ? Number.isInteger(value) : true;
 }
 
 function loadDisplaySettings() {
@@ -488,7 +492,8 @@ function applyControl(body) {
     case 'textDensity':
     case 'mainBrightness':
     case 'ambientBrightness':
-    case 'ambientCount': {
+    case 'ambientCount':
+    case 'ambientInterval': {
       const setting = DISPLAY_SETTINGS[action];
       if (!validDisplayValue(body.value, setting)) return { ok: false, reason: `${setting.label}超出滑动范围` };
       const display = Object.fromEntries(Object.keys(DISPLAY_SETTINGS).map((key) => [key, state[key]]));
