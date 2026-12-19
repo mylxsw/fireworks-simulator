@@ -60,6 +60,7 @@ interface LiveState {
   ambientInterval: number;
   ambientStyles: string[];
   ambientStyleCatalog: AmbientStyleOption[];
+  sfx: string;
   city: string;
   cities: LiveCity[];
   nowPlaying: LiveRequest | null;
@@ -123,6 +124,7 @@ let state: LiveState = {
   ambientInterval: 0.6,
   ambientStyles: [...AMBIENT_STYLE_IDS],
   ambientStyleCatalog: AMBIENT_STYLE_CATALOG,
+  sfx: 'default',
   city: DEFAULT_BACKDROP.id,
   cities: BACKDROPS.map((item) => ({ id: item.id, name: item.name })),
   nowPlaying: null,
@@ -407,6 +409,7 @@ function applyState(next: LiveState): void {
     : [...AMBIENT_STYLE_IDS];
   app.toggleAttribute('data-paused', state.paused);
   audio.setEnabled(state.soundEnabled && !state.paused, state.paused ? 0 : undefined);
+  audio.setSfx(state.sfx);
   const playing = state.nowPlaying;
   const superseded = livePlaying && !warmupPlaying && playing?.id === livePlaying.id &&
     (playing.restartPending || playing.startedAt !== livePlaying.startedAt);

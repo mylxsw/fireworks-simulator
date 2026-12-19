@@ -51,11 +51,14 @@ const CITIES = [
 const CATALOG_FILE = resolve(ROOT, 'shared', 'firework-catalog.json');
 const FIREWORK_CATALOG = JSON.parse(readFileSync(CATALOG_FILE, 'utf8'));
 if (!Array.isArray(FIREWORK_CATALOG.ambient) || !Array.isArray(FIREWORK_CATALOG.shows) ||
-    !FIREWORK_CATALOG.ambient.length || !FIREWORK_CATALOG.shows.length) {
-  throw new Error('shared/firework-catalog.json 缺少 ambient 或 shows 配置');
+    !Array.isArray(FIREWORK_CATALOG.sfx) ||
+    !FIREWORK_CATALOG.ambient.length || !FIREWORK_CATALOG.shows.length || !FIREWORK_CATALOG.sfx.length) {
+  throw new Error('shared/firework-catalog.json 缺少 ambient、shows 或 sfx 配置');
 }
 const AMBIENT_STYLE_CATALOG = FIREWORK_CATALOG.ambient.map(({ id, name, hint }) => ({ id, name, hint }));
 const AMBIENT_STYLE_IDS = AMBIENT_STYLE_CATALOG.map((item) => item.id);
+const SFX_CATALOG = FIREWORK_CATALOG.sfx.map(({ id, name, hint }) => ({ id, name, hint }));
+const SFX_IDS = SFX_CATALOG.map((item) => item.id);
 // Staged shows the live page can play on demand; ids match src/firework/shows.ts.
 const SHOWS = FIREWORK_CATALOG.shows.map(({ id, shapeName, showName, hint }) => ({
   id,
@@ -79,6 +82,12 @@ const DISPLAY_SETTINGS = {
     ids: new Set(AMBIENT_STYLE_IDS),
     defaultValue: [...AMBIENT_STYLE_IDS],
     label: '小烟花样式',
+  },
+  sfx: {
+    kind: 'id',
+    ids: new Set(SFX_IDS),
+    defaultValue: SFX_IDS[0],
+    label: '烟花音效',
   },
 };
 const WARMUP_MAX_EFFECTS = 20;
@@ -252,6 +261,9 @@ function validDisplayValue(value, setting) {
       value.every((id) => typeof id === 'string' && setting.ids.has(id)) &&
       new Set(value).size === value.length;
   }
+  if (setting.kind === 'id') {
+    return typeof value === 'string' && setting.ids.has(value);
+  }
   const { min, max, step } = setting;
   if (!Number.isFinite(value) || value < min || value > max) return false;
   const steps = (value - min) / step;
@@ -324,6 +336,7 @@ function statePayload() {
     shows: state.shows.map(publicRequest),
     showCatalog: SHOWS,
     ambientStyleCatalog: AMBIENT_STYLE_CATALOG,
+    sfxCatalog: SFX_CATALOG,
     cities: CITIES,
   };
 }
@@ -518,12 +531,17 @@ function applyControl(body) {
     case 'ambientBrightness':
     case 'ambientCount':
     case 'ambientInterval':
-    case 'ambientStyles': {
+    case 'ambientStyles':
+    case 'sfx': {
       const setting = DISPLAY_SETTINGS[action];
       if (!validDisplayValue(body.value, setting)) {
         return {
           ok: false,
-          reason: setting.kind === 'ids' ? `${setting.label}不可用，请至少保留一种` : `${setting.label}超出滑动范围`,
+          reason: setting.kind === 'ids'
+            ? `${setting.label}不可用，请至少保留一种`
+            : setting.kind === 'id'
+              ? `${setting.label}不可用`
+              : `${setting.label}超出滑动范围`,
         };
       }
       const value = Array.isArray(body.value) ? [...body.value] : body.value;

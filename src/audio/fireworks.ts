@@ -123,9 +123,88 @@ function makeBurst(ctx: BaseAudioContext, variant: number): AudioBuffer {
   return buffer;
 }
 
-export function makeFireworkSounds(ctx: BaseAudioContext): { lifts: AudioBuffer[]; bursts: AudioBuffer[] } {
+function makeWhistle(ctx: BaseAudioContext, variant: number): AudioBuffer {
+  const rate = ctx.sampleRate;
+  const length = Math.round(rate * 1.5);
+  const buffer = ctx.createBuffer(2, length, rate);
+  for (let channel = 0; channel < 2; channel++) {
+    const data = buffer.getChannelData(channel);
+    const pan = channel === 0 ? 1 : 0.94;
+    const startHz = 560 + variant * 80;
+    let phase = 0;
+    let breath = 0;
+    for (let i = 0; i < length; i++) {
+      const t = i / rate;
+      // The whistle climbs fast, then levels off as the shell coasts.
+      const freq = Math.min(2850, startHz * Math.exp(t * 1.05));
+      const vibrato = 1 + 0.011 * Math.sin(Math.PI * 2 * (5.4 + variant * 0.7) * t);
+      phase += (Math.PI * 2 * freq * vibrato) / rate;
+      const tone = Math.sin(phase) * 0.6 + Math.sin(phase * 2) * 0.26 + Math.sin(phase * 3) * 0.09;
+      const white = noise();
+      breath += (white - breath) * 0.32;
+      const air = (white - breath) * 0.14;
+      const attack = Math.min(1, t * 60);
+      const fade = Math.min(1, (1.5 - t) * 5);
+      data[i] = (tone + air) * attack * fade * pan;
+    }
+  }
+  normalize(buffer.getChannelData(0), buffer.getChannelData(1), 0.34);
+  return buffer;
+}
+
+function makeBoom(ctx: BaseAudioContext, variant: number): AudioBuffer {
+  const rate = ctx.sampleRate;
+  const buffer = ctx.createBuffer(2, Math.round(rate * 3.0), rate);
+  const left = buffer.getChannelData(0);
+  const right = buffer.getChannelData(1);
+  const wave = new Float32Array(left.length);
+  const base = 105 + variant * 7;
+  let phase = 0;
+  let knock = 0;
+  let rumble = 0;
+  let rumbleLow = 0;
+  for (let i = 0; i < wave.length; i++) {
+    const t = i / rate;
+    const white = noise();
+    // The "d" of the duang: a short mid-range knock at the head.
+    knock += (white - knock) * 0.55;
+    const d = (white - knock) * Math.exp(-t * 110) * 0.75;
+    // The "uang": a deep body whose pitch sags onto a sub tail.
+    const freq = base * Math.exp(-t * 2.4) + 42;
+    phase += (Math.PI * 2 * freq) / rate;
+    const body =
+      Math.sin(phase) * Math.exp(-t * 1.9) +
+      Math.sin(phase * 1.52) * Math.exp(-t * 2.5) * 0.22 +
+      Math.sin(phase * 2.31) * Math.exp(-t * 3.3) * 0.08;
+    rumble += (white - rumble) * coefficient(rate, 130);
+    rumbleLow += (rumble - rumbleLow) * coefficient(rate, 58);
+    const thump = (rumble - rumbleLow) * Math.exp(-t * 1.5) * 0.3;
+    wave[i] = d + body + thump;
+  }
+  addReflection(left, wave, 0, 1, 1);
+  addReflection(right, wave, Math.round(0.0004 * rate), 0.93, 1);
+  addReflection(left, wave, Math.round(0.21 * rate), 0.3, coefficient(rate, 520));
+  addReflection(right, wave, Math.round(0.26 * rate), 0.27, coefficient(rate, 440));
+  addReflection(left, wave, Math.round(0.48 * rate), 0.16, coefficient(rate, 300));
+  addReflection(right, wave, Math.round(0.55 * rate), 0.14, coefficient(rate, 260));
+  normalize(left, right, 0.87);
+  return buffer;
+}
+
+export interface FireworkSoundSets {
+  lifts: { rush: AudioBuffer[]; whistle: AudioBuffer[] };
+  bursts: { crack: AudioBuffer[]; boom: AudioBuffer[] };
+}
+
+export function makeFireworkSounds(ctx: BaseAudioContext): FireworkSoundSets {
   return {
-    lifts: Array.from({ length: 3 }, (_, i) => makeLift(ctx, i)),
-    bursts: Array.from({ length: 4 }, (_, i) => makeBurst(ctx, i)),
+    lifts: {
+      rush: Array.from({ length: 3 }, (_, i) => makeLift(ctx, i)),
+      whistle: Array.from({ length: 3 }, (_, i) => makeWhistle(ctx, i)),
+    },
+    bursts: {
+      crack: Array.from({ length: 4 }, (_, i) => makeBurst(ctx, i)),
+      boom: Array.from({ length: 4 }, (_, i) => makeBoom(ctx, i)),
+    },
   };
 }

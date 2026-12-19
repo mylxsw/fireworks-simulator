@@ -1009,6 +1009,11 @@
                 <span>城市背景</span>
                 <select id="citySelect"></select>
               </label>
+              <label class="field">
+                <span>烟花音效</span>
+                <select id="sfxSelect"></select>
+              </label>
+              <p class="hint">选择后下一发生效，可逐发试听对比，选出最真实的一版。</p>
               <div class="screen-toggles">
                 <label class="toggle">
                   <input type="checkbox" id="nicknameToggle" checked />
@@ -1161,6 +1166,7 @@
         const nicknameToggle = $('nicknameToggle');
         const soundToggle = $('soundToggle');
         const citySelect = $('citySelect');
+        const sfxSelect = $('sfxSelect');
         const copyBtn = $('copyBtn');
         const refreshBtn = $('refreshBtn');
         const roomIdInput = $('roomIdInput');
@@ -1217,6 +1223,8 @@
           ambientInterval: 0.6,
           ambientStyles: [],
           ambientStyleCatalog: [],
+          sfx: 'default',
+          sfxCatalog: [],
           city: 'harbor',
           cities: [],
           nowPlaying: null,
@@ -1611,6 +1619,25 @@
           citySelect.value = current || state.city;
         }
 
+        function renderSfx() {
+          const catalog = Array.isArray(state.sfxCatalog) && state.sfxCatalog.length
+            ? state.sfxCatalog
+            : [{ id: state.sfx || 'default', name: '默认音效' }];
+          const signature = catalog.map(item => item.id).join('|');
+          if (sfxSelect.dataset.catalog !== signature) {
+            sfxSelect.dataset.catalog = signature;
+            sfxSelect.textContent = '';
+            for (const item of catalog) {
+              const option = document.createElement('option');
+              option.value = item.id;
+              option.textContent = item.name;
+              option.title = item.hint || '';
+              sfxSelect.appendChild(option);
+            }
+          }
+          sfxSelect.value = catalog.some(item => item.id === state.sfx) ? state.sfx : catalog[0]?.id;
+        }
+
         function renderNow() {
           nowBox.textContent = '';
           const now = state.nowPlaying;
@@ -1988,6 +2015,7 @@
           soundToggle.checked = Boolean(state.soundEnabled);
           renderCityOptions();
           citySelect.value = state.city;
+          renderSfx();
           renderTextDensity();
           renderMainBrightness();
           renderAmbientBrightness();
@@ -2113,6 +2141,7 @@
           control('sound', { value: soundToggle.checked }),
         );
         citySelect.addEventListener('change', () => control('city', { city: citySelect.value }));
+        sfxSelect.addEventListener('change', () => control('sfx', { value: sfxSelect.value }));
         warmupToggle.addEventListener('change', () =>
           control('warmup', { value: warmupToggle.checked }),
         );

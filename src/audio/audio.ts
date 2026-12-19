@@ -5,6 +5,22 @@ type AudioFactory = () => AudioContext;
 
 const nf = (midi: number): number => 440 * Math.pow(2, (midi - 69) / 12);
 
+export type SfxPreset = 'default' | 'whistle-boom' | 'whistle' | 'boom';
+
+const SFX_LIFT_STYLE: Record<SfxPreset, 'rush' | 'whistle'> = {
+  default: 'rush',
+  'whistle-boom': 'whistle',
+  whistle: 'whistle',
+  boom: 'rush',
+};
+
+const SFX_BURST_STYLE: Record<SfxPreset, 'crack' | 'boom'> = {
+  default: 'crack',
+  'whistle-boom': 'boom',
+  whistle: 'crack',
+  boom: 'boom',
+};
+
 interface ArpNote {
   at: number;
   midi: number;
@@ -89,6 +105,7 @@ export class ShowAudio {
   private fireworks: ReturnType<typeof makeFireworkSounds> | null = null;
   private liftVariant = 0;
   private burstVariant = 0;
+  private sfx: SfxPreset = 'default';
   private createContext: AudioFactory;
 
   constructor(createContext?: AudioFactory) {
@@ -130,6 +147,10 @@ export class ShowAudio {
   toggle(): boolean {
     this.setEnabled(!this.enabled);
     return this.enabled;
+  }
+
+  setSfx(value: string): void {
+    if (value in SFX_LIFT_STYLE) this.sfx = value as SfxPreset;
   }
 
   playShow(burstTime = BURST_TIME, satelliteDelays: number[] = [], coastTime = 0, followUps: number[] = [], withMusic = true): void {
@@ -522,7 +543,7 @@ export class ShowAudio {
     start: number,
     cutoff: number,
   ): void {
-    const lifts = this.fireworks!.lifts;
+    const lifts = this.fireworks!.lifts[SFX_LIFT_STYLE[this.sfx]];
     const buffer = lifts[this.liftVariant++ % lifts.length];
     const time = start + 0.035;
     const duration = Math.min(buffer.duration, cutoff - time);
@@ -545,7 +566,7 @@ export class ShowAudio {
     burst: number,
     scale: number,
   ): void {
-    const bursts = this.fireworks!.bursts;
+    const bursts = this.fireworks!.bursts[SFX_BURST_STYLE[this.sfx]];
     const source = ctx.createBufferSource();
     source.buffer = bursts[this.burstVariant++ % bursts.length];
     const gain = ctx.createGain();

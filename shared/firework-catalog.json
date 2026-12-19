@@ -33,5 +33,11 @@
       "showName": "球形礼花专场",
       "hint": "金菊圆球 · 点彩星环 · 簇心花火 · 红幕垂金 · 极光圆球"
     }
+  ],
+  "sfx": [
+    { "id": "default", "name": "默认音效", "hint": "现版：升空气流 + 噼啪爆响" },
+    { "id": "whistle-boom", "name": "咻 + duang", "hint": "升空口哨「咻」，收尾低沉「duang」" },
+    { "id": "whistle", "name": "咻 + 爆响", "hint": "升空口哨「咻」，爆响保持现版" },
+    { "id": "boom", "name": "升空 + duang", "hint": "升空保持现版，收尾低沉「duang」" }
   ]
 }
