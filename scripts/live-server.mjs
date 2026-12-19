@@ -51,14 +51,17 @@ const CITIES = [
 const CATALOG_FILE = resolve(ROOT, 'shared', 'firework-catalog.json');
 const FIREWORK_CATALOG = JSON.parse(readFileSync(CATALOG_FILE, 'utf8'));
 if (!Array.isArray(FIREWORK_CATALOG.ambient) || !Array.isArray(FIREWORK_CATALOG.shows) ||
-    !Array.isArray(FIREWORK_CATALOG.sfx) ||
-    !FIREWORK_CATALOG.ambient.length || !FIREWORK_CATALOG.shows.length || !FIREWORK_CATALOG.sfx.length) {
-  throw new Error('shared/firework-catalog.json 缺少 ambient、shows 或 sfx 配置');
+    !Array.isArray(FIREWORK_CATALOG.sfx) || !Array.isArray(FIREWORK_CATALOG.fonts) ||
+    !FIREWORK_CATALOG.ambient.length || !FIREWORK_CATALOG.shows.length ||
+    !FIREWORK_CATALOG.sfx.length || !FIREWORK_CATALOG.fonts.length) {
+  throw new Error('shared/firework-catalog.json 缺少 ambient、shows、sfx 或 fonts 配置');
 }
 const AMBIENT_STYLE_CATALOG = FIREWORK_CATALOG.ambient.map(({ id, name, hint }) => ({ id, name, hint }));
 const AMBIENT_STYLE_IDS = AMBIENT_STYLE_CATALOG.map((item) => item.id);
 const SFX_CATALOG = FIREWORK_CATALOG.sfx.map(({ id, name, hint }) => ({ id, name, hint }));
 const SFX_IDS = SFX_CATALOG.map((item) => item.id);
+const FONT_CATALOG = FIREWORK_CATALOG.fonts.map(({ id, name, hint, family }) => ({ id, name, hint, family }));
+const FONT_IDS = FONT_CATALOG.map((item) => item.id);
 // Staged shows the live page can play on demand; ids match src/firework/shows.ts.
 const SHOWS = FIREWORK_CATALOG.shows.map(({ id, shapeName, showName, hint }) => ({
   id,
@@ -88,6 +91,12 @@ const DISPLAY_SETTINGS = {
     ids: new Set(SFX_IDS),
     defaultValue: SFX_IDS[0],
     label: '烟花音效',
+  },
+  textFont: {
+    kind: 'id',
+    ids: new Set(FONT_IDS),
+    defaultValue: FONT_IDS[0],
+    label: '烟花文字字体',
   },
 };
 const WARMUP_MAX_EFFECTS = 20;
@@ -311,7 +320,7 @@ function publicRequest(request) {
     id, user, text, createdAt, index,
     ...(request.show ? { show: request.show, mode: request.mode, source: request.source } : {}),
     ...(request.members ? { members: request.members.map(publicRequest) } : {}),
-    ...(startedAt ? { startedAt, timing: request.timing, textDensity: request.textDensity } : {}),
+    ...(startedAt ? { startedAt, timing: request.timing, textDensity: request.textDensity, textFont: request.textFont } : {}),
     ...(request.restartPending ? { restartPending: true } : {}),
   };
 }
@@ -337,6 +346,7 @@ function statePayload() {
     showCatalog: SHOWS,
     ambientStyleCatalog: AMBIENT_STYLE_CATALOG,
     sfxCatalog: SFX_CATALOG,
+    fontCatalog: FONT_CATALOG,
     cities: CITIES,
   };
 }
@@ -430,6 +440,7 @@ function claimNext() {
       startedAt: Date.now(),
       timing: showTiming(1),
       textDensity: state.textDensity,
+      textFont: state.textFont,
     };
     broadcastState();
     return state.nowPlaying;
@@ -448,6 +459,7 @@ function claimNext() {
     ...request,
     index: state.playedCount,
     members, startedAt, timing: showTiming(members.length), textDensity: state.textDensity,
+    textFont: state.textFont,
   };
   broadcastState();
   return state.nowPlaying;
@@ -532,7 +544,8 @@ function applyControl(body) {
     case 'ambientCount':
     case 'ambientInterval':
     case 'ambientStyles':
-    case 'sfx': {
+    case 'sfx':
+    case 'textFont': {
       const setting = DISPLAY_SETTINGS[action];
       if (!validDisplayValue(body.value, setting)) {
         return {

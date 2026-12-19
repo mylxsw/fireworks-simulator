@@ -10,7 +10,7 @@ import {
 } from '../firework/ambient-styles';
 import { buildShow, STAGED_SHOWS } from '../firework/shows';
 import { ShowSimulation } from '../firework/simulation';
-import { buildTextPreset } from '../presets';
+import { buildTextPreset, resolveTextFont } from '../presets';
 import { ShowRenderer } from '../render/renderer';
 import {
   COLOR_BY_ID,
@@ -28,6 +28,7 @@ interface LiveRequest {
   startedAt?: number;
   restartPending?: boolean;
   textDensity?: number;
+  textFont?: string;
   /** Staged show id; danmaku requests carry text instead. */
   show?: string;
   mode?: 'single' | 'full';
@@ -54,6 +55,7 @@ interface LiveState {
   showNickname: boolean;
   soundEnabled: boolean;
   textDensity: number;
+  textFont: string;
   mainBrightness: number;
   ambientBrightness: number;
   ambientCount: number;
@@ -118,6 +120,7 @@ let state: LiveState = {
   showNickname: true,
   soundEnabled: true,
   textDensity: 140,
+  textFont: 'song',
   mainBrightness: 100,
   ambientBrightness: 100,
   ambientCount: 3,
@@ -538,6 +541,7 @@ async function startShow(request: LiveRequest, warmup: WarmupEffect | null = nul
   featured = 0;
   const group = request.members ?? [request];
   const density = (request.textDensity ?? state.textDensity) / 100;
+  const font = resolveTextFont(request.textFont ?? state.textFont);
   if (warmup) currentColor = warmup.color || colorFor(++warmupColorStep);
   let spec: FireworkSpec;
   try {
@@ -550,8 +554,8 @@ async function startShow(request: LiveRequest, warmup: WarmupEffect | null = nul
         const baseLimit = Math.min(720, 240 + Array.from(item.text).length * 100);
         const dotLimit = Math.round(baseLimit * density);
         const color = warmup ? currentColor : colorFor(request.index + i);
-        const strokes = buildTextPreset(item.text, 'song', 'row', color, LIVE_KIND, dotLimit, true);
-        const visible = strokes.length ? strokes : buildTextPreset('烟花', 'song', 'row', color, LIVE_KIND, dotLimit, true);
+        const strokes = buildTextPreset(item.text, font, 'row', color, LIVE_KIND, dotLimit, true);
+        const visible = strokes.length ? strokes : buildTextPreset('烟花', font, 'row', color, LIVE_KIND, dotLimit, true);
         return compileFirework(visible, undefined, 'live');
       });
       spec = combineLiveShows(parts, window.innerWidth / window.innerHeight, request.timing);

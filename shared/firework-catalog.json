@@ -39,5 +39,49 @@
     { "id": "whistle-boom", "name": "咻 + duang", "hint": "升空口哨「咻」，收尾低沉「duang」" },
     { "id": "whistle", "name": "咻 + 爆响", "hint": "升空口哨「咻」，爆响保持现版" },
     { "id": "boom", "name": "升空 + duang", "hint": "升空保持现版，收尾低沉「duang」" }
+  ],
+  "fonts": [
+    {
+      "id": "song",
+      "name": "宋体",
+      "hint": "端庄清晰 · 经典耐看",
+      "family": "\"Songti SC\", \"STSong\", \"SimSun\", \"Noto Serif SC\", \"Apple Color Emoji\", \"Segoe UI Emoji\", \"Noto Color Emoji\", serif",
+      "weight": 700
+    },
+    {
+      "id": "kai",
+      "name": "楷体",
+      "hint": "毛笔楷书 · 清雅秀气",
+      "family": "\"Kaiti SC\", \"STKaiti\", \"KaiTi\", \"Noto Serif SC\", \"Apple Color Emoji\", \"Segoe UI Emoji\", \"Noto Color Emoji\", serif",
+      "weight": 600
+    },
+    {
+      "id": "hei",
+      "name": "黑体",
+      "hint": "笔画利落 · 醒目有力",
+      "family": "\"PingFang SC\", \"Hiragino Sans GB\", \"Microsoft YaHei\", \"Noto Sans SC\", \"Apple Color Emoji\", \"Segoe UI Emoji\", \"Noto Color Emoji\", sans-serif",
+      "weight": 700
+    },
+    {
+      "id": "yuan",
+      "name": "圆体",
+      "hint": "圆润饱满 · 喜庆祝贺",
+      "family": "\"Yuanti SC\", \"STYuanti\", \"Hiragino Maru Gothic ProN\", \"YouYuan\", \"Noto Sans SC\", \"Apple Color Emoji\", \"Segoe UI Emoji\", \"Noto Color Emoji\", sans-serif",
+      "weight": 600
+    },
+    {
+      "id": "xing",
+      "name": "行楷",
+      "hint": "行云流水 · 飘逸洒脱",
+      "family": "\"Xingkai SC\", \"STXingkai\", \"Kaiti SC\", \"STKaiti\", \"KaiTi\", \"Noto Serif SC\", \"Apple Color Emoji\", \"Segoe UI Emoji\", \"Noto Color Emoji\", serif",
+      "weight": 600
+    },
+    {
+      "id": "li",
+      "name": "隶书",
+      "hint": "古朴舒展 · 庄重雅致",
+      "family": "\"Libian SC\", \"STLiti\", \"Baoli SC\", \"Kaiti SC\", \"STKaiti\", \"Noto Serif SC\", \"Apple Color Emoji\", \"Segoe UI Emoji\", \"Noto Color Emoji\", serif",
+      "weight": 600
+    }
   ]
 }

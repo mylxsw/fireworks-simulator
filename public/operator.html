@@ -1014,6 +1014,11 @@
                 <select id="sfxSelect"></select>
               </label>
               <p class="hint">选择后下一发生效，可逐发试听对比，选出最真实的一版。</p>
+              <label class="field">
+                <span>烟花文字字体</span>
+                <select id="textFontSelect"></select>
+              </label>
+              <p class="hint">用于弹幕和暖场文字烟花，选择后下一轮生效。</p>
               <div class="screen-toggles">
                 <label class="toggle">
                   <input type="checkbox" id="nicknameToggle" checked />
@@ -1167,6 +1172,7 @@
         const soundToggle = $('soundToggle');
         const citySelect = $('citySelect');
         const sfxSelect = $('sfxSelect');
+        const textFontSelect = $('textFontSelect');
         const copyBtn = $('copyBtn');
         const refreshBtn = $('refreshBtn');
         const roomIdInput = $('roomIdInput');
@@ -1225,6 +1231,8 @@
           ambientStyleCatalog: [],
           sfx: 'default',
           sfxCatalog: [],
+          textFont: 'song',
+          fontCatalog: [],
           city: 'harbor',
           cities: [],
           nowPlaying: null,
@@ -1638,6 +1646,28 @@
           sfxSelect.value = catalog.some(item => item.id === state.sfx) ? state.sfx : catalog[0]?.id;
         }
 
+        function renderTextFont() {
+          const catalog = Array.isArray(state.fontCatalog) && state.fontCatalog.length
+            ? state.fontCatalog
+            : [{ id: state.textFont || 'song', name: '宋体', hint: '', family: '' }];
+          const signature = catalog.map(item => item.id).join('|');
+          if (textFontSelect.dataset.catalog !== signature) {
+            textFontSelect.dataset.catalog = signature;
+            textFontSelect.textContent = '';
+            for (const item of catalog) {
+              const option = document.createElement('option');
+              option.value = item.id;
+              option.textContent = item.name;
+              option.title = item.hint || '';
+              if (item.family) option.style.fontFamily = item.family;
+              textFontSelect.appendChild(option);
+            }
+          }
+          const selected = catalog.find(item => item.id === state.textFont) || catalog[0];
+          textFontSelect.value = selected?.id || '';
+          textFontSelect.style.fontFamily = selected?.family || '';
+        }
+
         function renderNow() {
           nowBox.textContent = '';
           const now = state.nowPlaying;
@@ -2016,6 +2046,7 @@
           renderCityOptions();
           citySelect.value = state.city;
           renderSfx();
+          renderTextFont();
           renderTextDensity();
           renderMainBrightness();
           renderAmbientBrightness();
@@ -2142,6 +2173,13 @@
         );
         citySelect.addEventListener('change', () => control('city', { city: citySelect.value }));
         sfxSelect.addEventListener('change', () => control('sfx', { value: sfxSelect.value }));
+        textFontSelect.addEventListener('change', async () => {
+          const chosen = textFontSelect.value;
+          textFontSelect.disabled = true;
+          const saved = await control('textFont', { value: chosen });
+          textFontSelect.disabled = false;
+          if (!saved) renderTextFont();
+        });
         warmupToggle.addEventListener('change', () =>
           control('warmup', { value: warmupToggle.checked }),
         );

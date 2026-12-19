@@ -1,3 +1,4 @@
+import fireworkCatalog from '../shared/firework-catalog.json';
 import {
   COLOR_BY_ID,
   WORLD_SCALE_X,
@@ -37,39 +38,30 @@ export const SHAPE_PRESETS: ShapePreset[] = [
   { id: 'phoenix', name: '凤凰', hint: '展翅 · 长尾' },
 ];
 
-export type TextFont = 'song' | 'kai' | 'hei';
+export type TextFont = 'song' | 'kai' | 'hei' | 'yuan' | 'xing' | 'li';
 export type TextLayout = 'row' | 'column' | 'arc';
 
 export interface TextFontOption {
   id: TextFont;
   name: string;
+  hint: string;
   family: string;
   weight: number;
 }
 
-export const TEXT_FONTS: TextFontOption[] = [
-  {
-    id: 'song',
-    name: '宋体',
-    family:
-      '"Songti SC", "STSong", "Noto Serif SC", "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", serif',
-    weight: 700,
-  },
-  {
-    id: 'kai',
-    name: '楷体',
-    family:
-      '"Kaiti SC", "STKaiti", "KaiTi", "Noto Serif SC", "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", serif',
-    weight: 600,
-  },
-  {
-    id: 'hei',
-    name: '黑体',
-    family:
-      '"PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif',
-    weight: 700,
-  },
-];
+export const TEXT_FONTS: TextFontOption[] = fireworkCatalog.fonts.map((font) => ({
+  id: font.id as TextFont,
+  name: font.name,
+  hint: font.hint,
+  family: font.family,
+  weight: font.weight,
+}));
+
+export function resolveTextFont(font: unknown): TextFont {
+  return TEXT_FONTS.some((item) => item.id === font)
+    ? (font as TextFont)
+    : TEXT_FONTS[0]?.id ?? 'song';
+}
 
 export interface TextLayoutOption {
   id: TextLayout;
