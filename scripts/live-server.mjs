@@ -47,12 +47,22 @@ const CITIES = [
   { id: 'victoria', name: '香港 · 维港' },
 ];
 
-// Staged shows the live page can play on demand; the ids match src/firework/shows.ts.
-const SHOWS = [
-  { id: 'tree', name: '圣诞树', show: '圣诞树专场' },
-  { id: 'heart-deluxe', name: '梦幻爱心', show: '梦幻爱心专场' },
-  { id: 'phoenix', name: '凤凰', show: '凤凰专场' },
-];
+// Style metadata is shared with the client build in shared/firework-catalog.json.
+const CATALOG_FILE = resolve(ROOT, 'shared', 'firework-catalog.json');
+const FIREWORK_CATALOG = JSON.parse(readFileSync(CATALOG_FILE, 'utf8'));
+if (!Array.isArray(FIREWORK_CATALOG.ambient) || !Array.isArray(FIREWORK_CATALOG.shows) ||
+    !FIREWORK_CATALOG.ambient.length || !FIREWORK_CATALOG.shows.length) {
+  throw new Error('shared/firework-catalog.json 缺少 ambient 或 shows 配置');
+}
+const AMBIENT_STYLE_CATALOG = FIREWORK_CATALOG.ambient.map(({ id, name, hint }) => ({ id, name, hint }));
+const AMBIENT_STYLE_IDS = AMBIENT_STYLE_CATALOG.map((item) => item.id);
+// Staged shows the live page can play on demand; ids match src/firework/shows.ts.
+const SHOWS = FIREWORK_CATALOG.shows.map(({ id, shapeName, showName, hint }) => ({
+  id,
+  name: shapeName,
+  show: showName,
+  hint: hint || '',
+}));
 const SHOW_MODES = new Set(['single', 'full']);
 const MAX_SHOWS = 6;
 
@@ -64,6 +74,12 @@ const DISPLAY_SETTINGS = {
   ambientBrightness: { min: 25, max: 500, step: 5, defaultValue: 100, label: '小烟花亮度' },
   ambientCount: { min: 1, max: 10, step: 1, defaultValue: 3, label: '小烟花数量' },
   ambientInterval: { min: 0.3, max: 3, step: 0.1, defaultValue: 0.6, label: '小烟花间隔' },
+  ambientStyles: {
+    kind: 'ids',
+    ids: new Set(AMBIENT_STYLE_IDS),
+    defaultValue: [...AMBIENT_STYLE_IDS],
+    label: '小烟花样式',
+  },
 };
 const WARMUP_MAX_EFFECTS = 20;
 const WARMUP_IDLE_MIN = 5;
@@ -230,7 +246,13 @@ function loadWarmup() {
   }
 }
 
-function validDisplayValue(value, { min, max, step }) {
+function validDisplayValue(value, setting) {
+  if (setting.kind === 'ids') {
+    return Array.isArray(value) && value.length > 0 &&
+      value.every((id) => typeof id === 'string' && setting.ids.has(id)) &&
+      new Set(value).size === value.length;
+  }
+  const { min, max, step } = setting;
   if (!Number.isFinite(value) || value < min || value > max) return false;
   const steps = (value - min) / step;
   if (Math.abs(steps - Math.round(steps)) > 1e-9) return false;
@@ -246,7 +268,8 @@ function loadDisplaySettings() {
   }
   return Object.fromEntries(Object.entries(DISPLAY_SETTINGS).map(([name, setting]) => {
     const value = saved?.[name];
-    return [name, validDisplayValue(value, setting) ? value : setting.defaultValue];
+    const fallback = Array.isArray(setting.defaultValue) ? [...setting.defaultValue] : setting.defaultValue;
+    return [name, validDisplayValue(value, setting) ? (Array.isArray(value) ? [...value] : value) : fallback];
   }));
 }
 
@@ -300,6 +323,7 @@ function statePayload() {
     queue: state.queue.map(publicRequest),
     shows: state.shows.map(publicRequest),
     showCatalog: SHOWS,
+    ambientStyleCatalog: AMBIENT_STYLE_CATALOG,
     cities: CITIES,
   };
 }
@@ -493,18 +517,25 @@ function applyControl(body) {
     case 'mainBrightness':
     case 'ambientBrightness':
     case 'ambientCount':
-    case 'ambientInterval': {
+    case 'ambientInterval':
+    case 'ambientStyles': {
       const setting = DISPLAY_SETTINGS[action];
-      if (!validDisplayValue(body.value, setting)) return { ok: false, reason: `${setting.label}超出滑动范围` };
+      if (!validDisplayValue(body.value, setting)) {
+        return {
+          ok: false,
+          reason: setting.kind === 'ids' ? `${setting.label}不可用，请至少保留一种` : `${setting.label}超出滑动范围`,
+        };
+      }
+      const value = Array.isArray(body.value) ? [...body.value] : body.value;
       const display = Object.fromEntries(Object.keys(DISPLAY_SETTINGS).map((key) => [key, state[key]]));
-      display[action] = body.value;
+      display[action] = value;
       try {
         saveConfig(DISPLAY_FILE, display);
       } catch (error) {
         console.warn(`  直播画面设置保存失败：${error.message}`);
         return { ok: false, reason: `${setting.label}保存失败，请重试` };
       }
-      state[action] = body.value;
+      state[action] = value;
       break;
     }
     case 'reset':

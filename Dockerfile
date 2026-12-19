@@ -5,6 +5,7 @@ COPY package.json package-lock.json ./
 RUN npm ci
 
 COPY vite.config.mjs tsconfig.json index.html live.html ./
+COPY shared ./shared
 COPY src ./src
 COPY public ./public
 RUN npm run build
@@ -17,6 +18,7 @@ WORKDIR /app
 RUN install -d -m 0750 -o node -g node /app/data
 
 COPY --from=build /app/dist ./dist
+COPY shared ./shared
 COPY scripts/live-server.mjs scripts/douyin.mjs scripts/dyhub.mjs scripts/emoji.mjs scripts/firework-intent.mjs ./scripts/
 COPY docker/start.mjs ./docker/
 

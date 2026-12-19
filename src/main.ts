@@ -3,7 +3,7 @@ import { Editor } from './editor/editor';
 import { ShowAudio } from './audio/audio';
 import { compileFirework } from './firework/compiler';
 import { ShowSimulation } from './firework/simulation';
-import { STAGED_SHOWS, buildShow, type StagedShow } from './firework/shows';
+import { STAGED_SHOWS, buildShow, showPreviewStrokes, type StagedShow } from './firework/shows';
 import { ShowRenderer } from './render/renderer';
 import { BACKDROPS, DEFAULT_BACKDROP, type BackdropSpec } from './backdrops';
 import {
@@ -428,7 +428,7 @@ for (const show of STAGED_SHOWS) {
   canvas.height = 180;
   const ctx = canvas.getContext('2d');
   if (ctx) {
-    paintPreset(ctx, show.parts[0].strokes, canvas.width, canvas.height);
+    paintPreset(ctx, showPreviewStrokes(show), canvas.width, canvas.height);
   }
 
   const name = document.createElement('span');

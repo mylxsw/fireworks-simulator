@@ -652,6 +652,40 @@
         margin-bottom: 12px;
       }
 
+      .style-chips {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin-top: 10px;
+      }
+
+      .style-chip {
+        padding: 6px 11px;
+        border: 1px solid var(--line);
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.025);
+        color: var(--muted);
+        font-size: 12px;
+        cursor: pointer;
+        transition: 0.18s ease;
+      }
+
+      .style-chip:hover {
+        border-color: rgba(255, 196, 107, 0.35);
+        color: var(--gold-soft);
+      }
+
+      .style-chip[aria-pressed="true"] {
+        border-color: rgba(255, 196, 107, 0.55);
+        background: linear-gradient(180deg, rgba(255, 214, 161, 0.16), rgba(255, 179, 92, 0.07));
+        color: var(--gold-soft);
+      }
+
+      .style-chip:disabled {
+        opacity: 0.45;
+        cursor: wait;
+      }
+
       .warmup-row {
         display: grid;
         grid-template-columns: minmax(0, 1fr) minmax(0, 106px) auto;
@@ -1043,6 +1077,14 @@
               </div>
               <div class="range-setting">
                 <div class="range-heading">
+                  <span>小烟花样式</span>
+                  <span id="ambientStylesSummary"></span>
+                </div>
+                <div class="style-chips" id="ambientStyleOptions" role="group" aria-label="小烟花样式"></div>
+                <p class="hint" id="ambientStylesHint">可多选，启用的样式会轮流随机出现；后续新增样式会自动出现在这里。</p>
+              </div>
+              <div class="range-setting">
+                <div class="range-heading">
                   <label for="ambientBrightness">小烟花亮度</label>
                   <output id="ambientBrightnessValue" for="ambientBrightness">100%</output>
                 </div>
@@ -1140,6 +1182,8 @@
         const warmupSaveBtn = $('warmupSaveBtn');
         const warmupFeedback = $('warmupFeedback');
         const warmupSummary = $('warmupSummary');
+        const ambientStyleOptions = $('ambientStyleOptions');
+        const ambientStylesSummary = $('ambientStylesSummary');
         const showModeSelect = $('showModeSelect');
         const showNowControls = $('showNowControls');
         const showNextControls = $('showNextControls');
@@ -1171,6 +1215,8 @@
           ambientBrightness: 100,
           ambientCount: 3,
           ambientInterval: 0.6,
+          ambientStyles: [],
+          ambientStyleCatalog: [],
           city: 'harbor',
           cities: [],
           nowPlaying: null,
@@ -1734,6 +1780,7 @@
                 const button = document.createElement('button');
                 button.type = 'button';
                 button.textContent = `${label} · ${item.name}`;
+                button.title = item.hint || item.show;
                 if (when === 'now') button.className = 'accent';
                 button.addEventListener('click', () => triggerShow(button, item.id, when));
                 container.appendChild(button);
@@ -1908,6 +1955,33 @@
         const renderAmbientCount = bindDisplaySlider('ambientCount', ' 个');
         const renderAmbientInterval = bindDisplaySlider('ambientInterval', ' 秒');
 
+        function selectedAmbientStyles(catalog) {
+          const ids = new Set(catalog.map(item => item.id));
+          const selected = Array.isArray(state.ambientStyles)
+            ? state.ambientStyles.filter(id => ids.has(id))
+            : [];
+          return selected.length ? selected : catalog.map(item => item.id);
+        }
+
+        function renderAmbientStyles() {
+          const catalog = Array.isArray(state.ambientStyleCatalog) ? state.ambientStyleCatalog : [];
+          const selected = new Set(selectedAmbientStyles(catalog));
+          ambientStyleOptions.textContent = '';
+          for (const item of catalog) {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'style-chip';
+            button.dataset.styleId = item.id;
+            button.textContent = item.name;
+            button.title = item.hint || item.name;
+            button.setAttribute('aria-pressed', String(selected.has(item.id)));
+            ambientStyleOptions.appendChild(button);
+          }
+          ambientStylesSummary.textContent = catalog.length
+            ? `${selected.size}/${catalog.length} 种启用`
+            : '';
+        }
+
         function render() {
           pauseBtn.textContent = state.paused ? '恢复播放' : '暂停播放';
           nicknameToggle.checked = Boolean(state.showNickname);
@@ -1919,6 +1993,7 @@
           renderAmbientBrightness();
           renderAmbientCount();
           renderAmbientInterval();
+          renderAmbientStyles();
           renderNow();
           renderQueue();
           renderShows();
@@ -2053,6 +2128,35 @@
         warmupIdleSelect.addEventListener('change', () =>
           control('warmupIdle', { value: Number(warmupIdleSelect.value) }),
         );
+        let ambientStyleSaving = false;
+        ambientStyleOptions.addEventListener('click', async (event) => {
+          const button = event.target.closest('button[data-style-id]');
+          if (!button || ambientStyleSaving) return;
+          const catalog = Array.isArray(state.ambientStyleCatalog) ? state.ambientStyleCatalog : [];
+          const selected = new Set(selectedAmbientStyles(catalog));
+          const id = button.dataset.styleId;
+          if (selected.has(id)) selected.delete(id);
+          else selected.add(id);
+          if (!selected.size) {
+            setWarmupFeedback('至少保留一种小烟花样式', 'error');
+            return;
+          }
+          const next = catalog.filter(item => selected.has(item.id)).map(item => item.id);
+          const previous = state.ambientStyles;
+          state.ambientStyles = next;
+          ambientStyleSaving = true;
+          renderAmbientStyles();
+          const saved = await control('ambientStyles', { value: next });
+          ambientStyleSaving = false;
+          if (!saved) {
+            state.ambientStyles = previous;
+            renderAmbientStyles();
+            setWarmupFeedback('小烟花样式保存失败，请重试', 'error');
+          } else {
+            renderAmbientStyles();
+            setWarmupFeedback('小烟花样式已更新', 'ok');
+          }
+        });
         warmupAddBtn.addEventListener('click', () => {
           if (warmupDraft.length >= WARMUP_MAX_EFFECTS) return;
           warmupDraft.push({ text: '', color: '' });

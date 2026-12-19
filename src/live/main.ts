@@ -3,6 +3,11 @@ import { AmbientFireworks } from './ambient-fireworks';
 import { BACKDROPS, DEFAULT_BACKDROP, type BackdropSpec } from '../backdrops';
 import { ShowAudio } from '../audio/audio';
 import { combineLiveShows, compileFirework } from '../firework/compiler';
+import {
+  AMBIENT_STYLE_CATALOG,
+  AMBIENT_STYLE_IDS,
+  type AmbientStyleOption,
+} from '../firework/ambient-styles';
 import { buildShow, STAGED_SHOWS } from '../firework/shows';
 import { ShowSimulation } from '../firework/simulation';
 import { buildTextPreset } from '../presets';
@@ -53,6 +58,8 @@ interface LiveState {
   ambientBrightness: number;
   ambientCount: number;
   ambientInterval: number;
+  ambientStyles: string[];
+  ambientStyleCatalog: AmbientStyleOption[];
   city: string;
   cities: LiveCity[];
   nowPlaying: LiveRequest | null;
@@ -114,6 +121,8 @@ let state: LiveState = {
   ambientBrightness: 100,
   ambientCount: 3,
   ambientInterval: 0.6,
+  ambientStyles: [...AMBIENT_STYLE_IDS],
+  ambientStyleCatalog: AMBIENT_STYLE_CATALOG,
   city: DEFAULT_BACKDROP.id,
   cities: BACKDROPS.map((item) => ({ id: item.id, name: item.name })),
   nowPlaying: null,
@@ -393,6 +402,9 @@ function applyState(next: LiveState): void {
   ambientSim.ambientBrightnessScale = state.ambientBrightness / 100;
   ambient.count = state.ambientCount ?? 3;
   ambient.interval = state.ambientInterval ?? 0.6;
+  ambient.styles = Array.isArray(state.ambientStyles) && state.ambientStyles.length
+    ? state.ambientStyles
+    : [...AMBIENT_STYLE_IDS];
   app.toggleAttribute('data-paused', state.paused);
   audio.setEnabled(state.soundEnabled && !state.paused, state.paused ? 0 : undefined);
   const playing = state.nowPlaying;

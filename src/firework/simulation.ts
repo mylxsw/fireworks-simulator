@@ -150,7 +150,7 @@ export class ShowSimulation {
   launchY = GROUND_Y;
 
   get isLive(): boolean {
-    return this.ambient || this.spec?.burstY !== undefined;
+    return this.ambient || this.spec?.burstY !== undefined || this.spec?.liveFx === true;
   }
 
   get hasEffects(): boolean {
@@ -434,7 +434,8 @@ export class ShowSimulation {
     }
 
     const live = this.isLive;
-    const count = (this.reducedMotion ? 4 : 10) * scale;
+    const shellScale = this.spec?.liveFx ? 0.7 : 1;
+    const count = (this.reducedMotion ? 4 : 10) * scale * shellScale;
     const puffCount = this.ambient
       ? Math.max(1, Math.round(count * AMBIENT_SMOKE.coreCount))
       : Math.max(3, Math.round(count));
@@ -578,7 +579,11 @@ export class ShowSimulation {
     const drag = Math.exp(-TEXT_DRAG * dt);
     const travel = (1 - drag) / TEXT_DRAG;
     const crownDrag = Math.exp(-1.65 * dt);
-    const smokeShare = this.ambient ? AMBIENT_SMOKE.trailShare : live ? 0.44 : 0.16;
+    const smokeShare = this.ambient
+      ? AMBIENT_SMOKE.trailShare
+      : this.spec?.liveFx
+        ? 0.07
+        : live ? 0.44 : 0.16;
     let alive = 0;
     for (let i = 0; i < this.stars.length; i += 1) {
       const star = this.stars[i];

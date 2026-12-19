@@ -1,20 +1,26 @@
-import { buildLiveCrown } from '../firework/compiler';
+import {
+  AMBIENT_STYLE_BY_ID,
+  AMBIENT_STYLE_IDS,
+  buildAmbientStyle,
+} from '../firework/ambient-styles';
 import type { ShowSimulation } from '../firework/simulation';
-import { CAMERA_FOV, PALETTE, type StarKind } from '../firework/types';
-
-const KINDS: StarKind[] = ['willow', 'kiku', 'botan', 'crackle'];
+import { CAMERA_FOV, PALETTE } from '../firework/types';
 
 export class AmbientFireworks {
   count = 3;
   interval = 0.6;
+  styles: string[] = [...AMBIENT_STYLE_IDS];
   private nextLaunch = 0;
   private slot = 0;
   private colorIndex = 0;
+  private styleBag: string[] = [];
+  private stylePoolKey = '';
 
   reset(): void {
     this.nextLaunch = 0;
     this.slot = Math.floor(Math.random() * 12);
     this.colorIndex = Math.floor(Math.random() * PALETTE.length);
+    this.styleBag = [];
   }
 
   update(sim: ShowSimulation, aspect: number): void {
@@ -40,12 +46,30 @@ export class AmbientFireworks {
     const y = sim.launchY + height;
     const color = PALETTE[this.colorIndex].id;
     this.colorIndex = (this.colorIndex + 3) % PALETTE.length;
-    const kind = KINDS[Math.floor(Math.random() * KINDS.length)];
     const scale = 0.5 + Math.random() * 0.36;
+    const styleId = this.pickStyle();
     const flightTime = 1.1 + height * 0.075 + Math.random() * 0.24;
     sim.launchAmbient({
       x, y, flightTime, scale,
-      stars: buildLiveCrown(color, x, y, Math.random, scale, kind),
+      stars: buildAmbientStyle(styleId, { x, y, color, rng: Math.random, scale }),
     }, delay);
+  }
+
+  private pickStyle(): string {
+    const allowed = this.styles.filter((id) => AMBIENT_STYLE_BY_ID.has(id));
+    const pool = allowed.length ? allowed : AMBIENT_STYLE_IDS;
+    const key = pool.join('|');
+    if (key !== this.stylePoolKey) {
+      this.stylePoolKey = key;
+      this.styleBag = [];
+    }
+    if (!this.styleBag.length) {
+      this.styleBag = [...pool];
+      for (let i = this.styleBag.length - 1; i > 0; i -= 1) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [this.styleBag[i], this.styleBag[j]] = [this.styleBag[j], this.styleBag[i]];
+      }
+    }
+    return this.styleBag.pop() ?? pool[0];
   }
 }

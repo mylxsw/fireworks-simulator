@@ -79,6 +79,12 @@ export interface AmbientShellSpec {
   stars: StarSpec[];
 }
 
+export interface ShowBurst {
+  stars: StarSpec[];
+  colors: ColorId[];
+  sourceCount?: number;
+}
+
 export interface FireworkSpec {
   /** Shared centre of the rising shell, flash, smoke and expanding text. */
   burstY?: number;
@@ -96,6 +102,8 @@ export interface FireworkSpec {
   title?: string;
   /** Seconds after the first burst when the photo is taken; defaults to the single-shell moment. */
   peakDelay?: number;
+  /** Staged shows with procedural bursts use live-style free-star physics and glow. */
+  liveFx?: boolean;
 }
 
 export const PALETTE: PaletteColor[] = [

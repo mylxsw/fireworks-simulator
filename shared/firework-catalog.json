@@ -1,0 +1,37 @@
+{
+  "ambient": [
+    { "id": "crown", "name": "经典星冠", "hint": "随机星型 · 金粉点缀" },
+    { "id": "peony", "name": "重瓣牡丹", "hint": "饱满花心 · 双层圆球" },
+    { "id": "ring", "name": "双环星冠", "hint": "同心双环 · 星点花心" },
+    { "id": "willow", "name": "垂柳金瀑", "hint": "长尾曳光 · 金色垂落" },
+    { "id": "crackle", "name": "星火碎响", "hint": "噼啪爆裂 · 银火星点" },
+    { "id": "triple", "name": "三星报喜", "hint": "三心簇放 · 错落齐鸣" },
+    { "id": "palm", "name": "金色棕榈", "hint": "向上喷泉 · 弧形棕榈" }
+  ],
+  "shows": [
+    {
+      "id": "tree",
+      "shapeName": "圣诞树",
+      "showName": "圣诞树专场",
+      "hint": "主树 · 双星 · 金色礼花"
+    },
+    {
+      "id": "heart-deluxe",
+      "shapeName": "梦幻爱心",
+      "showName": "梦幻爱心专场",
+      "hint": "大爱心 · 双心 · 粉色礼花"
+    },
+    {
+      "id": "phoenix",
+      "shapeName": "凤凰",
+      "showName": "凤凰专场",
+      "hint": "展翅 · 长尾 · 流火礼花"
+    },
+    {
+      "id": "sphere-bloom",
+      "shapeName": "球形礼花",
+      "showName": "球形礼花专场",
+      "hint": "多层球壳 · 金丝垂柳 · 三心簇放"
+    }
+  ]
+}

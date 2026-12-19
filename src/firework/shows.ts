@@ -1,17 +1,23 @@
+import catalog from '../../shared/firework-catalog.json';
 import { buildHalo, buildSatellite, buildShapeStars, mulberry32 } from './compiler';
 import { solveInitialVelocity } from './physics';
+import { SPHERE_SHOW_PREVIEW, buildSphericalShellBurst } from './shells';
 import { buildShapePreset } from '../presets';
 import {
   BURST_TIME,
   SHOW_DURATION,
   type ColorId,
   type FireworkSpec,
+  type ShowBurst,
   type StarSpec,
   type Stroke,
 } from './types';
 
 export interface ShowPart {
-  strokes: Stroke[];
+  /** Traced shape assembled at the peak. Provide either strokes or burst. */
+  strokes?: Stroke[];
+  /** Procedural free-flying burst centred on the part origin. */
+  burst?: (rng: () => number) => ShowBurst;
   /** Burst centre in world units; (0, 0) is where a canvas drawing lands. */
   x: number;
   y: number;
@@ -39,17 +45,24 @@ export interface StagedShow {
   parts: ShowPart[];
   satellites: ShowSatellite[];
   halo: ColorId[];
+  /** Optional 2D preview for the inspiration card; defaults to the first part's strokes. */
+  preview?: Stroke[];
+  /** Use live-style free-star physics and glow for procedural bursts. */
+  liveFx?: boolean;
+  /** Seconds after the last shell bursts when the photo is taken. */
+  peakDelay?: number;
 }
 
 /** Photo moment after the first burst: every shell has landed and the first one still glows. */
 const SHOW_PEAK_DELAY = 1.55;
 
-export const STAGED_SHOWS: StagedShow[] = [
-  {
-    id: 'tree',
-    name: '圣诞树专场',
-    shapeName: '圣诞树',
-    hint: '主树 · 双星 · 金色礼花',
+type ShowDefinition = Omit<StagedShow, 'id' | 'name' | 'shapeName' | 'hint'>;
+
+// Metadata lives in shared/firework-catalog.json so the live server, operator
+// console and desktop app all list the same shows. Add a definition here and a
+// matching catalog entry to expose a new staged show everywhere.
+const SHOW_DEFINITIONS: Record<string, ShowDefinition> = {
+  tree: {
     parts: [
       { strokes: buildShapePreset('tree', 'gold', 'botan'), x: 0, y: 0, delay: 0 },
       { strokes: buildShapePreset('star', 'gold', 'kiku'), x: -2.25, y: 2.95, delay: 0.5, scale: 0.3, maxStars: 260 },
@@ -61,11 +74,7 @@ export const STAGED_SHOWS: StagedShow[] = [
     ],
     halo: ['gold', 'white', 'green'],
   },
-  {
-    id: 'heart-deluxe',
-    name: '梦幻爱心专场',
-    shapeName: '梦幻爱心',
-    hint: '大爱心 · 双心 · 粉色礼花',
+  'heart-deluxe': {
     parts: [
       { strokes: buildShapePreset('heart-deluxe', 'pink', 'kiku'), x: 0, y: 0, delay: 0 },
       { strokes: buildShapePreset('heart', 'pink', 'kiku'), x: -2.56, y: -4.68, delay: 0.55, scale: 0.19, maxStars: 240 },
@@ -77,11 +86,7 @@ export const STAGED_SHOWS: StagedShow[] = [
     ],
     halo: ['pink', 'white', 'gold'],
   },
-  {
-    id: 'phoenix',
-    name: '凤凰专场',
-    shapeName: '凤凰',
-    hint: '展翅 · 长尾 · 流火礼花',
+  phoenix: {
     parts: [
       { strokes: buildShapePreset('phoenix', 'gold', 'kiku'), x: 0, y: 0, delay: 0 },
       { strokes: buildShapePreset('sparkle', 'gold', 'kiku'), x: -2.6, y: -0.6, delay: 0.55, scale: 0.2, maxStars: 240 },
@@ -93,7 +98,66 @@ export const STAGED_SHOWS: StagedShow[] = [
     ],
     halo: ['gold', 'orange', 'white'],
   },
-];
+  'sphere-bloom': {
+    parts: [
+      {
+        x: 0,
+        y: 0.85,
+        delay: 0,
+        burst: (rng) => buildSphericalShellBurst(
+          { primary: 'red', secondary: 'gold', accent: 'white', willow: 'gold' },
+          rng,
+        ),
+      },
+      {
+        x: -2.75,
+        y: 0.25,
+        delay: 0.5,
+        scale: 0.76,
+        burst: (rng) => buildSphericalShellBurst(
+          { primary: 'blue', secondary: 'violet', accent: 'white', willow: 'gold' },
+          rng,
+        ),
+      },
+      {
+        x: 2.75,
+        y: 0.45,
+        delay: 0.86,
+        scale: 0.76,
+        burst: (rng) => buildSphericalShellBurst(
+          { primary: 'pink', secondary: 'gold', accent: 'white', willow: 'yellow' },
+          rng,
+        ),
+      },
+    ],
+    satellites: [
+      { delay: 0.52, x: -2.9, y: 1.95, flare: 1.25, palette: ['gold', 'white', 'red'] },
+      { delay: 0.88, x: 2.9, y: 1.85, flare: 1.25, palette: ['gold', 'white', 'pink'] },
+    ],
+    halo: ['gold', 'white', 'red'],
+    preview: SPHERE_SHOW_PREVIEW,
+    liveFx: true,
+    peakDelay: 1.15,
+  },
+};
+
+export const STAGED_SHOWS: StagedShow[] = catalog.shows
+  .filter((entry) => {
+    if (SHOW_DEFINITIONS[entry.id]) return true;
+    console.warn(`[firework] staged show "${entry.id}" has no definition`);
+    return false;
+  })
+  .map((entry) => ({
+    id: entry.id,
+    name: entry.showName,
+    shapeName: entry.shapeName,
+    hint: entry.hint,
+    ...SHOW_DEFINITIONS[entry.id],
+  }));
+
+export function showPreviewStrokes(show: StagedShow): Stroke[] {
+  return show.preview ?? show.parts[0]?.strokes ?? [];
+}
 
 export interface ShowOptions {
   /** Play only the main shape, without the companion shells and side bursts. */
@@ -108,10 +172,37 @@ export function buildShow(
   const rng = mulberry32(seed);
   const parts = options.single ? show.parts.slice(0, 1) : show.parts;
   const stars: StarSpec[] = [];
+  const colors = new Set<ColorId>();
+  let sourceCount = 0;
+  let hasBurst = false;
 
   for (const part of parts) {
-    const shape = buildShapeStars(part.strokes, rng, false).stars;
     const scale = part.scale ?? 1;
+    if (part.burst) {
+      hasBurst = true;
+      const burst = part.burst(rng);
+      for (const color of burst.colors) colors.add(color);
+      sourceCount += burst.sourceCount ?? burst.stars.length;
+      const stride = part.maxStars ? Math.max(1, burst.stars.length / part.maxStars) : 1;
+      for (let i = 0; i < burst.stars.length; i += stride) {
+        const star = burst.stars[Math.floor(i)];
+        stars.push({
+          ...star,
+          x: part.x + star.x * scale,
+          y: part.y + star.y * scale,
+          vx: star.vx * scale,
+          vy: star.vy * scale,
+          size: star.size * (0.6 + 0.4 * scale),
+          delay: star.delay + part.delay,
+          hold: false,
+        });
+      }
+      continue;
+    }
+    if (!part.strokes) continue;
+    for (const stroke of part.strokes) colors.add(stroke.color);
+    sourceCount += part.strokes.length;
+    const shape = buildShapeStars(part.strokes, rng, false).stars;
     const stride = part.maxStars ? Math.max(1, shape.length / part.maxStars) : 1;
     for (let i = 0; i < shape.length; i += stride) {
       const star = shape[Math.floor(i)];
@@ -129,7 +220,7 @@ export function buildShow(
   }
   stars.push(...buildHalo(show.halo, rng));
 
-  const lastDelay = Math.max(...parts.map((part) => part.delay));
+  const lastDelay = Math.max(0, ...parts.map((part) => part.delay));
   return {
     stars,
     satellites: options.single ? [] : show.satellites.map((satellite) =>
@@ -139,9 +230,10 @@ export function buildShow(
     centers: parts.map((part) => ({ x: part.x, y: part.y, delay: part.delay })),
     burstTime: BURST_TIME,
     duration: SHOW_DURATION + lastDelay,
-    peakDelay: SHOW_PEAK_DELAY + lastDelay,
-    sourceCount: parts.reduce((sum, part) => sum + part.strokes.length, 0),
-    colorCount: new Set(parts.flatMap((part) => part.strokes.map((stroke) => stroke.color))).size,
+    peakDelay: (show.peakDelay ?? SHOW_PEAK_DELAY) + lastDelay,
+    sourceCount,
+    colorCount: colors.size,
     title: options.single ? show.shapeName : show.name,
+    liveFx: hasBurst || show.liveFx === true,
   };
 }
