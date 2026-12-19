@@ -3,10 +3,7 @@ import { buildHalo, buildSatellite, buildShapeStars, mulberry32 } from './compil
 import { solveInitialVelocity } from './physics';
 import {
   SPHERE_SHOW_PREVIEW,
-  buildAuroraSphereBurst,
-  buildClusterShellBurst,
   buildCrimsonWillowBurst,
-  buildDottedPistilBurst,
   buildGoldChrysanthemumBurst,
 } from './shells';
 import { buildShapePreset } from '../presets';
@@ -111,38 +108,17 @@ const SHOW_DEFINITIONS: Record<string, ShowDefinition> = {
     parts: [
       {
         x: 0,
-        y: -1.35,
+        y: 0.45,
         delay: 0,
-        scale: 1.25,
+        scale: 1.15,
         burst: (rng) => buildGoldChrysanthemumBurst(rng),
       },
       {
         x: 0.05,
-        y: -1.2,
-        delay: 1.32,
-        scale: 1.25,
-        burst: (rng) => buildDottedPistilBurst(rng),
-      },
-      {
-        x: -0.05,
-        y: -1.45,
-        delay: 2.66,
-        scale: 1.25,
-        burst: (rng) => buildClusterShellBurst(rng),
-      },
-      {
-        x: 0.08,
-        y: -1.3,
-        delay: 4.0,
-        scale: 1.25,
+        y: 0.4,
+        delay: 1.35,
+        scale: 1.15,
         burst: (rng) => buildCrimsonWillowBurst(rng),
-      },
-      {
-        x: -0.04,
-        y: -1.27,
-        delay: 5.36,
-        scale: 1.25,
-        burst: (rng) => buildAuroraSphereBurst(rng),
       },
     ],
     satellites: [],
@@ -150,7 +126,7 @@ const SHOW_DEFINITIONS: Record<string, ShowDefinition> = {
     preview: SPHERE_SHOW_PREVIEW,
     liveFx: true,
     peakDelay: 1.05,
-    duration: 9.5,
+    duration: 6.2,
   },
 };
 

@@ -19,6 +19,7 @@ layout(location = 5) in float aIntensity;
 layout(location = 6) in float aAge;
 layout(location = 7) in float aSeed;
 layout(location = 8) in float aStreak;
+layout(location = 9) in vec2 aBend;
 
 uniform mat4 uViewProj;
 uniform vec2 uResolution;
@@ -42,7 +43,6 @@ void main() {
   vec2 delta = headPx - tailPx;
   float lenPx = length(delta);
   vec2 dir = lenPx > 0.001 ? delta / lenPx : vec2(0.0, 1.0);
-  vec2 normal = vec2(-dir.y, dir.x);
 
   float depth = max(c1.w, 0.1);
   float widthPx = clamp(aSize * uFocal / depth, 1.32, 6.0);
@@ -54,10 +54,18 @@ void main() {
   float t = aCorner.y * 0.5 + 0.5;
   float headT = streakPx / max(0.001, streakPx + capPx);
 
-  vec2 posPx =
-    headPx +
-    dir * (-streakPx + (streakPx + capPx) * t) +
-    normal * (aCorner.x * widthPx * 0.55);
+  // The tail bends back along the drag-and-gravity arc instead of a straight tangent.
+  float tailFrac = clamp(streakPx / max(lenPx, 0.001), 0.0, 1.0);
+  vec2 bendPx = aBend * (uFocal / depth);
+  float q = clamp(1.0 - t / max(headT, 0.001), 0.0, 1.0) * tailFrac;
+  float capT = max(0.0, (streakPx + capPx) * t - streakPx);
+  vec2 center = headPx - delta * (2.0 * q - q * q) + bendPx * q * q + dir * capT;
+  vec2 tangent = delta * (2.0 * (1.0 - q)) - 2.0 * bendPx * q;
+  float tangentLen = length(tangent);
+  vec2 tangentN = tangentLen > 0.001 ? tangent / tangentLen : dir;
+  vec2 curveNormal = vec2(-tangentN.y, tangentN.x);
+
+  vec2 posPx = center + curveNormal * (aCorner.x * widthPx * 0.55);
 
   vec2 ndc = posPx / uResolution * 2.0 - 1.0;
   gl_Position = vec4(ndc, 0.0, 1.0);

@@ -25,7 +25,7 @@ import { DEFAULT_BACKDROP, type BackdropSpec } from '../backdrops';
 import { MAX_SMOKE, type ShowSimulation } from '../firework/simulation';
 
 const MAX_STARS = 6800;
-const STAR_FLOATS = 14;
+const STAR_FLOATS = 16;
 const SMOKE_FLOATS = 13;
 const BLOOM_LEVELS = 5;
 
@@ -262,6 +262,9 @@ export class ShowRenderer {
     gl.enableVertexAttribArray(8);
     gl.vertexAttribPointer(8, 1, gl.FLOAT, false, strideStar, 52);
     gl.vertexAttribDivisor(8, 1);
+    gl.enableVertexAttribArray(9);
+    gl.vertexAttribPointer(9, 2, gl.FLOAT, false, strideStar, 56);
+    gl.vertexAttribDivisor(9, 1);
     gl.bindVertexArray(null);
 
     // Smoke instancing: pos(3), size(1), rotation(1), opacity(1), layer(1), color(3), evolution(3)
@@ -613,6 +616,8 @@ export class ShowRenderer {
       age: number,
       seed: number,
       streak = 0,
+      bendX = 0,
+      bendY = 0,
     ): void => {
       if (count >= MAX_STARS || intensity <= 0.02) return;
       const base = count * STAR_FLOATS;
@@ -630,6 +635,8 @@ export class ShowRenderer {
       data[base + 11] = age;
       data[base + 12] = seed;
       data[base + 13] = streak;
+      data[base + 14] = bendX;
+      data[base + 15] = bendY;
       count += 1;
     };
 
@@ -656,6 +663,16 @@ export class ShowRenderer {
       let gain = 1;
       if (!star.hold) gain = live ? 0.65 : 0.24;
       else if (live && star.life > 0.5) gain = 2.35;
+      let bendX = 0;
+      let bendY = 0;
+      if (!star.hold && live) {
+        const trail = star.trail;
+        const k = 1.65;
+        const sag = trail * (1 - (Math.exp(k * trail) - 1) / (k * trail));
+        const gravity = 9.80665 * (star.gravity ?? 1);
+        bendX = sag * star.vx;
+        bendY = sag * (star.vy + gravity / k);
+      }
       push(
         star.x,
         star.y,
@@ -670,6 +687,8 @@ export class ShowRenderer {
         star.age / Math.max(0.001, star.life),
         star.seed,
         star.streak ?? 0,
+        bendX,
+        bendY,
       );
     }
     for (const spark of sim.sparks) {

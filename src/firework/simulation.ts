@@ -402,14 +402,14 @@ export class ShowSimulation {
   }
 
   private burstCore(x: number, y: number, scale = 1): void {
-    this.flash = 2.0 * scale;
+    const liveFx = this.spec?.liveFx === true;
+    this.flash = (liveFx ? 1.15 : 2.0) * scale;
     this.flashAge = 0;
     this.flashX = x;
     this.flashY = y;
     this.justBurst = true;
 
     const coreRgb: [number, number, number] = [1.0, 0.82, 0.58];
-    const liveFx = this.spec?.liveFx === true;
     const flashSize = liveFx ? 0.66 : 1;
     const flashLife = liveFx ? 0.72 : 1;
     for (let i = 0; i < 4; i += 1) {
@@ -423,7 +423,7 @@ export class ShowSimulation {
         age: 0,
         life: (0.16 + this.rng() * 0.12) * flashLife,
         size: (0.2 + this.rng() * 0.12) * scale * flashSize,
-        baseIntensity: (6 + this.rng() * 2.5) * scale * (liveFx ? 0.8 : 1),
+        baseIntensity: (6 + this.rng() * 2.5) * scale * (liveFx ? 0.45 : 1),
         intensity: 6 * scale,
         trail: 0.02,
         rgb: coreRgb,
