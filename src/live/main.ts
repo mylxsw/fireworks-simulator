@@ -137,6 +137,7 @@ let nextTimer = 0;
 let nextAllowedAt = 0;
 let noticeTimer = 0;
 let connected = false;
+let sourceHadError = false;
 let audioUnlocked = false;
 let eventSource: EventSource | null = null;
 let warmupTimer = 0;
@@ -703,6 +704,19 @@ async function refreshState(): Promise<void> {
   }
 }
 
+async function reloadIfStale(): Promise<void> {
+  try {
+    const response = await api('/live.html');
+    if (!response.ok) return;
+    const html = await response.text();
+    const current = document.querySelector('script[type="module"][src]')?.getAttribute('src');
+    const next = /<script[^>]*type="module"[^>]*src="([^"]+)"/.exec(html)?.[1];
+    if (current && next && current !== next) window.location.reload();
+  } catch (error) {
+    console.error(error);
+  }
+}
+
 function connectEvents(): void {
   eventSource?.close();
   const suffix = token ? `?token=${encodeURIComponent(token)}` : '';
@@ -710,11 +724,15 @@ function connectEvents(): void {
   eventSource = source;
 
   source.onopen = () => {
+    const reconnected = sourceHadError;
+    sourceHadError = false;
     connected = true;
     hideNotice();
+    if (reconnected) void reloadIfStale();
   };
 
   source.onerror = () => {
+    sourceHadError = true;
     connected = false;
     showNotice('直播服务连接中断，正在重连…', true);
   };

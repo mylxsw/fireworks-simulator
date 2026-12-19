@@ -19,11 +19,11 @@ export class AmbientFireworks {
   update(sim: ShowSimulation, aspect: number): void {
     if (sim.time < this.nextLaunch) return;
 
-    const count = sim.reducedMotion ? 1 : Math.max(1, Math.round(this.count));
+    const count = Math.max(1, Math.round(this.count));
     for (let i = 0; i < count; i += 1) {
       this.launch(sim, aspect, i * 0.13);
     }
-    const interval = sim.reducedMotion ? 1.05 : 0.28 + (count - 1) * 0.1;
+    const interval = sim.reducedMotion ? 1.05 : 0.6;
     this.nextLaunch = sim.time + interval + Math.random() * 0.19;
   }
 
