@@ -41,6 +41,7 @@ const BLOCKLIST = (process.env.LIVE_BLOCKLIST || '')
 
 const CITIES = [
   { id: 'harbor', name: '夜海' },
+  { id: 'harbor-v2', name: '夜海 V2' },
   { id: 'hongyadong', name: '重庆 · 洪崖洞' },
   { id: 'bund', name: '上海 · 外滩' },
   { id: 'victoria', name: '香港 · 维港' },
@@ -59,7 +60,8 @@ const WARMUP_FILE = resolve(ROOT, 'data', 'warmup.json');
 const DISPLAY_FILE = resolve(ROOT, 'data', 'display.json');
 const DISPLAY_SETTINGS = {
   textDensity: { min: 60, max: 200, step: 10, defaultValue: 140, label: '主烟花文字密度' },
-  ambientBrightness: { min: 25, max: 200, step: 5, defaultValue: 100, label: '小烟花亮度' },
+  mainBrightness: { min: 25, max: 500, step: 5, defaultValue: 100, label: '主烟花亮度' },
+  ambientBrightness: { min: 25, max: 500, step: 5, defaultValue: 100, label: '小烟花亮度' },
 };
 const WARMUP_MAX_EFFECTS = 20;
 const WARMUP_IDLE_MIN = 5;
@@ -483,6 +485,7 @@ function applyControl(body) {
       break;
     }
     case 'textDensity':
+    case 'mainBrightness':
     case 'ambientBrightness': {
       const setting = DISPLAY_SETTINGS[action];
       if (!validDisplayValue(body.value, setting)) return { ok: false, reason: `${setting.label}超出滑动范围` };

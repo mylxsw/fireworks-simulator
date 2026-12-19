@@ -120,6 +120,7 @@ export class ShowSimulation {
   spec: FireworkSpec | null = null;
   ambient = false;
   ambientBrightnessScale = 1;
+  mainBrightnessScale = 1;
   time = 0;
   stars: FireworkStar[] = [];
   sparks: Spark[] = [];
@@ -157,7 +158,7 @@ export class ShowSimulation {
   }
 
   get lightGain(): number {
-    return this.ambient ? AMBIENT_LIGHT_GAIN * this.ambientBrightnessScale : 1;
+    return this.ambient ? AMBIENT_LIGHT_GAIN * this.ambientBrightnessScale : this.mainBrightnessScale;
   }
 
   start(spec: FireworkSpec, reducedMotion: boolean, groundY = GROUND_Y, keepSmoke = false, cameraZ?: number): void {

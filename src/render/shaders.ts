@@ -340,6 +340,7 @@ uniform vec3 uLightRGB[6];
 uniform vec3 uSkyTop;
 uniform vec3 uSkyHorizon;
 uniform vec3 uHorizonGlow;
+uniform float uSkyGain;
 
 in vec2 vUv;
 out vec4 outColor;
@@ -432,7 +433,7 @@ vec4 citySample(vec2 q, vec3 sky) {
   float alpha = wall.a * (1.0 - smoothstep(0.985, 1.0, cq.y));
   if (!uBeach) alpha *= 1.0 - edge * (1.0 - detail) * 0.95;
 
-  vec3 ambient = uBeach ? vec3(0.00075, 0.0011, 0.002) : uSkyHorizon * 1.35;
+  vec3 ambient = uBeach ? vec3(0.00075, 0.0011, 0.002) * uSkyGain : uSkyHorizon * 1.35;
   vec3 response = pow(wall.rgb, vec3(2.2));
   // Keep the local contrast of the architecture without baking the orange
   // colour of street lighting into the reflected light.
@@ -448,8 +449,8 @@ vec4 citySample(vec2 q, vec3 sky) {
 
 vec3 skyColor(vec2 q, vec3 dir) {
   float elev = max(dir.y, 0.0);
-  vec3 sky = mix(uSkyHorizon, uSkyTop, smoothstep(0.0, 0.55, elev));
-  sky += uHorizonGlow * (exp(-elev * 13.0) * 0.42 + exp(-elev * 3.2) * 0.13);
+  vec3 sky = mix(uSkyHorizon, uSkyTop, smoothstep(0.0, 0.55, elev)) * uSkyGain;
+  sky += uHorizonGlow * (exp(-elev * 13.0) * 0.42 + exp(-elev * 3.2) * 0.13) * uSkyGain;
 
   // Thin, wind-sheared clouds. Sample in view space so the same wisps
   // catch the light during the flash and remain faintly visible afterwards.
@@ -462,7 +463,7 @@ vec3 skyColor(vec2 q, vec3 dir) {
   cloud += 0.26 * valueNoise(p * 4.2 + 5.3);
   cloud += 0.12 * valueNoise(p * 8.55 + uTime * 0.003);
   float cloudMask = smoothstep(0.77, 1.39, cloud) * smoothstep(0.01, 0.15, elev);
-  sky += (uHorizonGlow * 0.082 + vec3(0.00088, 0.0011, 0.0014)) * cloudMask;
+  sky += (uHorizonGlow * 0.082 + vec3(0.00088, 0.0011, 0.0014)) * cloudMask * uSkyGain;
   sky *= 1.0 - 0.13 * smoothstep(0.07, 0.43, elev);
 
   // Sparse twinkling stars, fading into haze near the horizon.
@@ -476,7 +477,7 @@ vec3 skyColor(vec2 q, vec3 dir) {
     * smoothstep(0.015, 0.12, elev);
   float starTwinkle = 0.4 + 0.6 * sin(uTime * (0.8 + fract(starHash * 7.3) * 2.1) + starHash * 71.0);
   vec3 starTint = mix(vec3(0.72, 0.84, 1.0), vec3(1.0, 0.92, 0.8), fract(starHash * 13.7));
-  sky += starTint * starMask * max(0.0, starTwinkle) * 0.016;
+  sky += starTint * starMask * max(0.0, starTwinkle) * 0.016 * uSkyGain;
 
   vec4 city = citySample(q, sky);
   float skyVisibility = uBeach ? 1.0 : 1.0 - city.a;

@@ -26,6 +26,10 @@ export interface BackdropSpec {
   skyHorizon: RGB;
   /** Scattered city glow / haze tint near the horizon. */
   horizonGlow: RGB;
+  /** Uses the coastal beach plate path (beach wash, no inland haze). */
+  beach?: boolean;
+  /** Multiplier for the unlit sky gradient, clouds, stars and coastal ambient. */
+  skyGain?: number;
 }
 
 export const BACKDROPS: BackdropSpec[] = [
@@ -47,6 +51,28 @@ export const BACKDROPS: BackdropSpec[] = [
     skyTop: [0.00032, 0.00052, 0.00135],
     skyHorizon: [0.002, 0.003, 0.0058],
     horizonGlow: [0.003, 0.0036, 0.005],
+    beach: true,
+  },
+  {
+    id: 'harbor-v2',
+    name: '夜海 V2',
+    shortName: '夜海 V2',
+    asset: '/assets/night_v2.jpg',
+    plate: '/assets/harbor-coast.png',
+    plateAspect: 4096 / 256,
+    plateWide: '/assets/harbor-coast.png',
+    plateWideAspect: 4096 / 256,
+    horizon: 0.25,
+    launchY: -5.35,
+    skyline: [0.105, 0.13],
+    lamps: 0.93,
+    roughness: 1.05,
+    current: 0.85,
+    skyTop: [0.000005, 0.000008, 0.000018],
+    skyHorizon: [0.00002, 0.00003, 0.000055],
+    horizonGlow: [0.00002, 0.000025, 0.000035],
+    beach: true,
+    skyGain: 0.04,
   },
   {
     id: 'hongyadong',

@@ -987,6 +987,14 @@
               </div>
               <div class="range-setting">
                 <div class="range-heading">
+                  <label for="mainBrightness">主烟花亮度</label>
+                  <output id="mainBrightnessValue" for="mainBrightness">100%</output>
+                </div>
+                <input id="mainBrightness" type="range" min="25" max="500" step="5" value="100" aria-describedby="mainBrightnessHint" aria-valuetext="100%" />
+                <p class="hint" id="mainBrightnessHint">松手后即时生效，100% 为原亮度。</p>
+              </div>
+              <div class="range-setting">
+                <div class="range-heading">
                   <label for="textDensity">主烟花文字密度</label>
                   <output id="textDensityValue" for="textDensity">140%</output>
                 </div>
@@ -1022,7 +1030,7 @@
                   <label for="ambientBrightness">小烟花亮度</label>
                   <output id="ambientBrightnessValue" for="ambientBrightness">100%</output>
                 </div>
-                <input id="ambientBrightness" type="range" min="25" max="200" step="5" value="100" aria-describedby="ambientBrightnessHint" aria-valuetext="100%" />
+                <input id="ambientBrightness" type="range" min="25" max="500" step="5" value="100" aria-describedby="ambientBrightnessHint" aria-valuetext="100%" />
                 <p class="hint" id="ambientBrightnessHint">松手后即时生效，100% 为原亮度。</p>
               </div>
               <details class="disclosure">
@@ -1143,6 +1151,7 @@
           showNickname: true,
           soundEnabled: true,
           textDensity: 140,
+          mainBrightness: 100,
           ambientBrightness: 100,
           city: 'harbor',
           cities: [],
@@ -1876,6 +1885,7 @@
         }
 
         const renderTextDensity = bindDisplaySlider('textDensity');
+        const renderMainBrightness = bindDisplaySlider('mainBrightness');
         const renderAmbientBrightness = bindDisplaySlider('ambientBrightness');
 
         function render() {
@@ -1885,6 +1895,7 @@
           renderCityOptions();
           citySelect.value = state.city;
           renderTextDensity();
+          renderMainBrightness();
           renderAmbientBrightness();
           renderNow();
           renderQueue();

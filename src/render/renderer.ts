@@ -457,7 +457,7 @@ export class ShowRenderer {
     const width = Math.max(1, rect.width);
     const height = Math.max(1, rect.height);
     const aspect = width / height;
-    const horizon = this.backdrop.id === 'harbor' && aspect > 0.9 ? 0.21 : this.backdrop.horizon;
+    const horizon = this.backdrop.beach && aspect > 0.9 ? 0.21 : this.backdrop.horizon;
     const tanHalf = Math.tan((CAMERA_FOV * Math.PI) / 360);
     const tanPitch = (0.5 - horizon) * 2 * tanHalf;
     const baseEyeY = this.backdrop.launchY - 0.05;
@@ -793,7 +793,7 @@ export class ShowRenderer {
 
     set2f('uResolution', this.canvas.width, this.canvas.height);
     const spec = this.backdrop;
-    gl.uniform1i(gl.getUniformLocation(program, 'uBeach'), Number(spec.id === 'harbor'));
+    gl.uniform1i(gl.getUniformLocation(program, 'uBeach'), Number(Boolean(spec.beach)));
     gl.uniform1i(gl.getUniformLocation(program, 'uIdle'), Number(idle));
     gl.uniform2fv(gl.getUniformLocation(program, 'uLightPos[0]'), this.burstLights.positions);
     gl.uniform3fv(gl.getUniformLocation(program, 'uLightRGB[0]'), this.burstLights.colors);
@@ -817,6 +817,7 @@ export class ShowRenderer {
     set3f('uSkyTop', spec.skyTop[0], spec.skyTop[1], spec.skyTop[2]);
     set3f('uSkyHorizon', spec.skyHorizon[0], spec.skyHorizon[1], spec.skyHorizon[2]);
     set3f('uHorizonGlow', spec.horizonGlow[0], spec.horizonGlow[1], spec.horizonGlow[2]);
+    set1f('uSkyGain', spec.skyGain ?? 1);
 
     gl.bindVertexArray(this.vaoFull);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
