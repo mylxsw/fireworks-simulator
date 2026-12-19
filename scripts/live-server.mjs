@@ -62,6 +62,7 @@ const DISPLAY_SETTINGS = {
   textDensity: { min: 60, max: 200, step: 10, defaultValue: 140, label: '主烟花文字密度' },
   mainBrightness: { min: 25, max: 500, step: 5, defaultValue: 100, label: '主烟花亮度' },
   ambientBrightness: { min: 25, max: 500, step: 5, defaultValue: 100, label: '小烟花亮度' },
+  ambientCount: { min: 1, max: 10, step: 1, defaultValue: 3, label: '小烟花数量' },
 };
 const WARMUP_MAX_EFFECTS = 20;
 const WARMUP_IDLE_MIN = 5;
@@ -486,7 +487,8 @@ function applyControl(body) {
     }
     case 'textDensity':
     case 'mainBrightness':
-    case 'ambientBrightness': {
+    case 'ambientBrightness':
+    case 'ambientCount': {
       const setting = DISPLAY_SETTINGS[action];
       if (!validDisplayValue(body.value, setting)) return { ok: false, reason: `${setting.label}超出滑动范围` };
       const display = Object.fromEntries(Object.keys(DISPLAY_SETTINGS).map((key) => [key, state[key]]));

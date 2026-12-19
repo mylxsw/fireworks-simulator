@@ -1027,6 +1027,14 @@
               </div>
               <div class="range-setting">
                 <div class="range-heading">
+                  <label for="ambientCount">小烟花数量</label>
+                  <output id="ambientCountValue" for="ambientCount">3 个</output>
+                </div>
+                <input id="ambientCount" type="range" min="1" max="10" step="1" value="3" aria-describedby="ambientCountHint" aria-valuetext="3 个" />
+                <p class="hint" id="ambientCountHint">每次连续发射的小烟花数量，松手后即时生效。</p>
+              </div>
+              <div class="range-setting">
+                <div class="range-heading">
                   <label for="ambientBrightness">小烟花亮度</label>
                   <output id="ambientBrightnessValue" for="ambientBrightness">100%</output>
                 </div>
@@ -1153,6 +1161,7 @@
           textDensity: 140,
           mainBrightness: 100,
           ambientBrightness: 100,
+          ambientCount: 3,
           city: 'harbor',
           cities: [],
           nowPlaying: null,
@@ -1848,7 +1857,7 @@
           }
         }
 
-        function bindDisplaySlider(name) {
+        function bindDisplaySlider(name, suffix = '%') {
           const slider = $(name);
           const output = $(`${name}Value`);
           let draft = null;
@@ -1858,7 +1867,7 @@
           function renderSlider() {
             const value = draft ?? state[name];
             if (slider.valueAsNumber !== value) slider.value = String(value);
-            const label = `${value}%`;
+            const label = `${value}${suffix}`;
             output.value = label;
             slider.setAttribute('aria-valuetext', label);
           }
@@ -1887,6 +1896,7 @@
         const renderTextDensity = bindDisplaySlider('textDensity');
         const renderMainBrightness = bindDisplaySlider('mainBrightness');
         const renderAmbientBrightness = bindDisplaySlider('ambientBrightness');
+        const renderAmbientCount = bindDisplaySlider('ambientCount', ' 个');
 
         function render() {
           pauseBtn.textContent = state.paused ? '恢复播放' : '暂停播放';
@@ -1897,6 +1907,7 @@
           renderTextDensity();
           renderMainBrightness();
           renderAmbientBrightness();
+          renderAmbientCount();
           renderNow();
           renderQueue();
           renderShows();

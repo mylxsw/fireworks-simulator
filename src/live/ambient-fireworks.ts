@@ -5,28 +5,25 @@ import { CAMERA_FOV, PALETTE, type StarKind } from '../firework/types';
 const KINDS: StarKind[] = ['willow', 'kiku', 'botan', 'crackle'];
 
 export class AmbientFireworks {
+  count = 3;
   private nextLaunch = 0;
   private slot = 0;
-  private volley = 0;
   private colorIndex = 0;
 
   reset(): void {
     this.nextLaunch = 0;
     this.slot = Math.floor(Math.random() * 12);
-    this.volley = 0;
     this.colorIndex = Math.floor(Math.random() * PALETTE.length);
   }
 
   update(sim: ShowSimulation, aspect: number): void {
     if (sim.time < this.nextLaunch) return;
 
-    this.launch(sim, aspect, 0);
-    const cascade = !sim.reducedMotion && this.volley++ % 7 === 0;
-    if (cascade) {
-      this.launch(sim, aspect, 0.12);
-      this.launch(sim, aspect, 0.26);
+    const count = sim.reducedMotion ? 1 : Math.max(1, Math.round(this.count));
+    for (let i = 0; i < count; i += 1) {
+      this.launch(sim, aspect, i * 0.13);
     }
-    const interval = sim.reducedMotion ? 1.05 : cascade ? 0.58 : 0.28;
+    const interval = sim.reducedMotion ? 1.05 : 0.28 + (count - 1) * 0.1;
     this.nextLaunch = sim.time + interval + Math.random() * 0.19;
   }
 
