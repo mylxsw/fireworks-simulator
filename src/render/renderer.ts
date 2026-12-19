@@ -25,7 +25,7 @@ import { DEFAULT_BACKDROP, type BackdropSpec } from '../backdrops';
 import { MAX_SMOKE, type ShowSimulation } from '../firework/simulation';
 
 const MAX_STARS = 6800;
-const STAR_FLOATS = 13;
+const STAR_FLOATS = 14;
 const SMOKE_FLOATS = 13;
 const BLOOM_LEVELS = 5;
 
@@ -259,6 +259,9 @@ export class ShowRenderer {
     gl.enableVertexAttribArray(7);
     gl.vertexAttribPointer(7, 1, gl.FLOAT, false, strideStar, 48);
     gl.vertexAttribDivisor(7, 1);
+    gl.enableVertexAttribArray(8);
+    gl.vertexAttribPointer(8, 1, gl.FLOAT, false, strideStar, 52);
+    gl.vertexAttribDivisor(8, 1);
     gl.bindVertexArray(null);
 
     // Smoke instancing: pos(3), size(1), rotation(1), opacity(1), layer(1), color(3), evolution(3)
@@ -609,6 +612,7 @@ export class ShowRenderer {
       trail: number,
       age: number,
       seed: number,
+      streak = 0,
     ): void => {
       if (count >= MAX_STARS || intensity <= 0.02) return;
       const base = count * STAR_FLOATS;
@@ -625,6 +629,7 @@ export class ShowRenderer {
       data[base + 10] = intensity * intensityScale;
       data[base + 11] = age;
       data[base + 12] = seed;
+      data[base + 13] = streak;
       count += 1;
     };
 
@@ -664,6 +669,7 @@ export class ShowRenderer {
         star.trail,
         star.age / Math.max(0.001, star.life),
         star.seed,
+        star.streak ?? 0,
       );
     }
     for (const spark of sim.sparks) {

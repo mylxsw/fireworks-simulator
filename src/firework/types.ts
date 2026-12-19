@@ -49,6 +49,8 @@ export interface StarSpec {
   hold?: boolean;
   /** Gravity multiplier for stars that never settle, so ambient shells linger. */
   gravity?: number;
+  /** Maximum streak length as a multiple of star width; radiant shells exceed the default. */
+  streak?: number;
 }
 
 export interface SatelliteStarSpec {

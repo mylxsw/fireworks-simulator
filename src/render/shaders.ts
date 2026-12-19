@@ -18,6 +18,7 @@ layout(location = 4) in float aSize;
 layout(location = 5) in float aIntensity;
 layout(location = 6) in float aAge;
 layout(location = 7) in float aSeed;
+layout(location = 8) in float aStreak;
 
 uniform mat4 uViewProj;
 uniform vec2 uResolution;
@@ -46,8 +47,9 @@ void main() {
   float depth = max(c1.w, 0.1);
   float widthPx = clamp(aSize * uFocal / depth, 1.32, 6.0);
   float seed = aSeed;
-  // Burning stars keep a compact body; long motion becomes a short ember tail.
-  float streakPx = clamp(lenPx, widthPx * 0.52, widthPx * (3.2 + seed * 3.5));
+  // Burning stars keep a compact body; radiant shells can ask for a long spoke.
+  float maxStreak = aStreak > 0.0 ? aStreak : (3.2 + seed * 3.5);
+  float streakPx = clamp(lenPx, widthPx * 0.52, widthPx * maxStreak);
   float capPx = widthPx * 0.52;
   float t = aCorner.y * 0.5 + 0.5;
   float headT = streakPx / max(0.001, streakPx + capPx);

@@ -1,7 +1,14 @@
 import catalog from '../../shared/firework-catalog.json';
 import { buildHalo, buildSatellite, buildShapeStars, mulberry32 } from './compiler';
 import { solveInitialVelocity } from './physics';
-import { SPHERE_SHOW_PREVIEW, buildSphericalShellBurst } from './shells';
+import {
+  SPHERE_SHOW_PREVIEW,
+  buildAuroraSphereBurst,
+  buildClusterShellBurst,
+  buildCrimsonWillowBurst,
+  buildDottedPistilBurst,
+  buildGoldChrysanthemumBurst,
+} from './shells';
 import { buildShapePreset } from '../presets';
 import {
   BURST_TIME,
@@ -51,6 +58,8 @@ export interface StagedShow {
   liveFx?: boolean;
   /** Seconds after the last shell bursts when the photo is taken. */
   peakDelay?: number;
+  /** Optional total show length; defaults to the single-shell duration plus part delays. */
+  duration?: number;
 }
 
 /** Photo moment after the first burst: every shell has landed and the first one still glows. */
@@ -102,42 +111,46 @@ const SHOW_DEFINITIONS: Record<string, ShowDefinition> = {
     parts: [
       {
         x: 0,
-        y: 0.85,
+        y: -1.35,
         delay: 0,
-        burst: (rng) => buildSphericalShellBurst(
-          { primary: 'red', secondary: 'gold', accent: 'white', willow: 'gold' },
-          rng,
-        ),
+        scale: 1.25,
+        burst: (rng) => buildGoldChrysanthemumBurst(rng),
       },
       {
-        x: -2.75,
-        y: 0.25,
-        delay: 0.5,
-        scale: 0.76,
-        burst: (rng) => buildSphericalShellBurst(
-          { primary: 'blue', secondary: 'violet', accent: 'white', willow: 'gold' },
-          rng,
-        ),
+        x: 0.05,
+        y: -1.2,
+        delay: 1.32,
+        scale: 1.25,
+        burst: (rng) => buildDottedPistilBurst(rng),
       },
       {
-        x: 2.75,
-        y: 0.45,
-        delay: 0.86,
-        scale: 0.76,
-        burst: (rng) => buildSphericalShellBurst(
-          { primary: 'pink', secondary: 'gold', accent: 'white', willow: 'yellow' },
-          rng,
-        ),
+        x: -0.05,
+        y: -1.45,
+        delay: 2.66,
+        scale: 1.25,
+        burst: (rng) => buildClusterShellBurst(rng),
+      },
+      {
+        x: 0.08,
+        y: -1.3,
+        delay: 4.0,
+        scale: 1.25,
+        burst: (rng) => buildCrimsonWillowBurst(rng),
+      },
+      {
+        x: -0.04,
+        y: -1.27,
+        delay: 5.36,
+        scale: 1.25,
+        burst: (rng) => buildAuroraSphereBurst(rng),
       },
     ],
-    satellites: [
-      { delay: 0.52, x: -2.9, y: 1.95, flare: 1.25, palette: ['gold', 'white', 'red'] },
-      { delay: 0.88, x: 2.9, y: 1.85, flare: 1.25, palette: ['gold', 'white', 'pink'] },
-    ],
-    halo: ['gold', 'white', 'red'],
+    satellites: [],
+    halo: [],
     preview: SPHERE_SHOW_PREVIEW,
     liveFx: true,
-    peakDelay: 1.15,
+    peakDelay: 1.05,
+    duration: 9.5,
   },
 };
 
@@ -218,7 +231,7 @@ export function buildShow(
       });
     }
   }
-  stars.push(...buildHalo(show.halo, rng));
+  if (show.halo.length) stars.push(...buildHalo(show.halo, rng));
 
   const lastDelay = Math.max(0, ...parts.map((part) => part.delay));
   return {
@@ -229,8 +242,8 @@ export function buildShow(
     seed,
     centers: parts.map((part) => ({ x: part.x, y: part.y, delay: part.delay })),
     burstTime: BURST_TIME,
-    duration: SHOW_DURATION + lastDelay,
-    peakDelay: (show.peakDelay ?? SHOW_PEAK_DELAY) + lastDelay,
+    duration: options.single ? SHOW_DURATION : (show.duration ?? SHOW_DURATION + lastDelay),
+    peakDelay: show.peakDelay ?? SHOW_PEAK_DELAY + lastDelay,
     sourceCount,
     colorCount: colors.size,
     title: options.single ? show.shapeName : show.name,

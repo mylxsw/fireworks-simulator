@@ -35,6 +35,7 @@ export interface FireworkStar {
   smokeDistance?: number;
   hold: boolean;
   gravity: number;
+  streak?: number;
 }
 
 interface FlyingShell extends FireworkStar {
@@ -92,6 +93,7 @@ const CAMERA_SETTLE = 0.35;
 const AMBIENT_ASCENT_GAIN = 0.36;
 const AMBIENT_LIGHT_GAIN = 0.78;
 const AMBIENT_SMOKE = { coreCount: 0.6, trailShare: 0.08, size: 0.7, opacity: 0.72, life: 0.65 };
+const LIVE_FX_SMOKE = { size: 0.5, opacity: 0.2, life: 0.32 };
 
 function mkRng(seed: number): () => number {
   let a = seed >>> 0;
@@ -407,6 +409,9 @@ export class ShowSimulation {
     this.justBurst = true;
 
     const coreRgb: [number, number, number] = [1.0, 0.82, 0.58];
+    const liveFx = this.spec?.liveFx === true;
+    const flashSize = liveFx ? 0.66 : 1;
+    const flashLife = liveFx ? 0.72 : 1;
     for (let i = 0; i < 4; i += 1) {
       this.stars.push({
         x: x + (this.rng() - 0.5) * 0.25 * scale,
@@ -416,9 +421,9 @@ export class ShowSimulation {
         vy: (this.rng() - 0.5) * 0.2,
         vz: 0,
         age: 0,
-        life: 0.16 + this.rng() * 0.12,
-        size: (0.2 + this.rng() * 0.12) * scale,
-        baseIntensity: (6 + this.rng() * 2.5) * scale,
+        life: (0.16 + this.rng() * 0.12) * flashLife,
+        size: (0.2 + this.rng() * 0.12) * scale * flashSize,
+        baseIntensity: (6 + this.rng() * 2.5) * scale * (liveFx ? 0.8 : 1),
         intensity: 6 * scale,
         trail: 0.02,
         rgb: coreRgb,
@@ -434,11 +439,11 @@ export class ShowSimulation {
     }
 
     const live = this.isLive;
-    const shellScale = this.spec?.liveFx ? 0.7 : 1;
+    const shellScale = this.spec?.liveFx ? 0.18 : 1;
     const count = (this.reducedMotion ? 4 : 10) * scale * shellScale;
     const puffCount = this.ambient
       ? Math.max(1, Math.round(count * AMBIENT_SMOKE.coreCount))
-      : Math.max(3, Math.round(count));
+      : Math.max(1, Math.round(count));
     this.addSmoke(x, y, puffCount, (live ? 0.68 : 1) * scale, (live ? 0.72 : 1) * scale);
   }
 
@@ -452,7 +457,7 @@ export class ShowSimulation {
     star.smokeDistance -= 0.16;
     const curl = 0.12 * Math.sin(19 * star.age + star.seed * 42);
     const rand = this.smokeRng;
-    const profile = this.ambient ? AMBIENT_SMOKE : undefined;
+    const profile = this.ambient ? AMBIENT_SMOKE : this.spec?.liveFx ? LIVE_FX_SMOKE : undefined;
     this.smoke.push({
       x: star.x, y: star.y, z: star.z,
       vx: star.vx * 0.09 + curl, vy: star.vy * 0.08 - curl, vz: star.vz * 0.06,
@@ -488,6 +493,7 @@ export class ShowSimulation {
       shedTimer: free ? star.seed * 0.04 : 0.05 + star.seed * 0.25,
       hold: star.hold !== false,
       gravity: free ? (star.gravity ?? 1) : 1,
+      streak: star.streak,
     });
   }
 
@@ -503,7 +509,7 @@ export class ShowSimulation {
 
   private addSmoke(cx: number, cy: number, count: number, spread: number, sizeScale: number): void {
     const rand = this.smokeRng;
-    const profile = this.ambient ? AMBIENT_SMOKE : undefined;
+    const profile = this.ambient ? AMBIENT_SMOKE : this.spec?.liveFx ? LIVE_FX_SMOKE : undefined;
     const overflow = this.smoke.length + count - MAX_SMOKE;
     if (overflow > 0) this.smoke.splice(0, overflow);
     for (let i = 0; i < count; i += 1) {
@@ -582,7 +588,7 @@ export class ShowSimulation {
     const smokeShare = this.ambient
       ? AMBIENT_SMOKE.trailShare
       : this.spec?.liveFx
-        ? 0.07
+        ? 0.018
         : live ? 0.44 : 0.16;
     let alive = 0;
     for (let i = 0; i < this.stars.length; i += 1) {
@@ -648,11 +654,15 @@ export class ShowSimulation {
         // quickly, so the tail follows the turn and keeps falling on its own.
         star.shedTimer -= dt;
         if (star.shedTimer <= 0 && star.age < star.life * 0.82) {
-          star.shedTimer = (0.009 + this.rng() * 0.017 + star.age * 0.017) * (this.ambient ? 1.7 : 1);
+          const shellScale = this.spec?.liveFx ? 1.6 : 1;
+          star.shedTimer = (0.009 + this.rng() * 0.017 + star.age * 0.017) * (this.ambient ? 1.7 : shellScale);
+          const emberRgb: [number, number, number] = this.spec?.liveFx
+            ? [star.rgb[0], star.rgb[1], star.rgb[2]]
+            : [1, 0.45 + this.rng() * 0.26, 0.12];
           this.addSpark(star.x, star.y, star.z,
             star.vx * 0.12 + (this.rng() - 0.5) * 0.15,
             star.vy * 0.19, star.vz * 0.1, 0.18 + this.rng() * 0.36,
-            0.012 + this.rng() * 0.014, [1, 0.45 + this.rng() * 0.26, 0.12],
+            0.012 + this.rng() * 0.014, emberRgb,
             star.intensity * (0.22 + this.rng() * 0.35), 0.014, 0.075);
         }
       } else if (live && star.hold) {
