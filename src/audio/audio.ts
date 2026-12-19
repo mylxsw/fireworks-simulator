@@ -7,11 +7,11 @@ const nf = (midi: number): number => 440 * Math.pow(2, (midi - 69) / 12);
 
 export type SfxPreset = 'default' | 'whistle-boom' | 'whistle' | 'boom';
 
-const SFX_LIFT_STYLE: Record<SfxPreset, 'rush' | 'whistle'> = {
-  default: 'rush',
+const SFX_LIFT_STYLE: Record<SfxPreset, 'thump' | 'whistle'> = {
+  default: 'thump',
   'whistle-boom': 'whistle',
   whistle: 'whistle',
-  boom: 'rush',
+  boom: 'thump',
 };
 
 const SFX_BURST_STYLE: Record<SfxPreset, 'crack' | 'boom'> = {
@@ -20,6 +20,10 @@ const SFX_BURST_STYLE: Record<SfxPreset, 'crack' | 'boom'> = {
   whistle: 'crack',
   boom: 'boom',
 };
+
+// Sound travels ~190 m before it reaches the viewer: the flash shows first,
+// then the boom rolls in.
+const DISTANCE_DELAY = 0.55;
 
 interface ArpNote {
   at: number;
@@ -545,7 +549,7 @@ export class ShowAudio {
   ): void {
     const lifts = this.fireworks!.lifts[SFX_LIFT_STYLE[this.sfx]];
     const buffer = lifts[this.liftVariant++ % lifts.length];
-    const time = start + 0.035;
+    const time = start + 0.035 + DISTANCE_DELAY;
     const duration = Math.min(buffer.duration, cutoff - time);
     if (duration <= 0) return;
 
@@ -574,6 +578,6 @@ export class ShowAudio {
     source.connect(gain);
     gain.connect(destination);
     // The flash reaches the viewer first. The quieter satellites feel farther away.
-    source.start(burst + 0.075 + (1 - scale) * 0.09);
+    source.start(burst + 0.075 + (1 - scale) * 0.09 + DISTANCE_DELAY);
   }
 }
