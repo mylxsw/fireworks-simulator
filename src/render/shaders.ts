@@ -351,6 +351,7 @@ uniform vec3 uSkyTop;
 uniform vec3 uSkyHorizon;
 uniform vec3 uHorizonGlow;
 uniform float uSkyGain;
+uniform bool uBlueNight;
 
 in vec2 vUv;
 out vec4 outColor;
@@ -498,7 +499,11 @@ vec3 skyColor(vec2 q, vec3 dir) {
       vec2 diff = (q - uLightPos[i]) * vec2(uAspect, 1.0);
       float r2 = dot(diff, diff);
       col += skyVisibility * uLightRGB[i] * ((0.002 + 0.018 * cloudMask) * exp(-r2 * 16.0) + 0.005 * exp(-r2 * 165.0));
-      if (i == 5) col += skyVisibility * uLightRGB[i] * 0.32 * exp(-r2 * 1300.0);
+      if (i == 5) {
+        float halo = uBlueNight ? 0.11 * exp(-r2 * 75.0) + 0.14 * exp(-r2 * 710.0)
+                               : 0.32 * exp(-r2 * 1300.0);
+        col += skyVisibility * uLightRGB[i] * halo;
+      }
     }
   }
   if (!uIdle) {
@@ -596,7 +601,7 @@ vec3 shadeWater(vec2 uv, vec3 ray) {
       float width = 0.019 + height * 0.095 + depth * 0.062;
       float band = exp(-dx * dx / (width * width));
       band *= 0.48 + 1.08 * gust;
-      water += uLightRGB[i] * band * (0.005 + sparkle * 0.73)
+      water += uLightRGB[i] * band * (uBlueNight ? 0.011 + sparkle * 0.92 : 0.005 + sparkle * 0.73)
         * (0.5 + swell) * exp(-depth * 1.25);
     }
   }

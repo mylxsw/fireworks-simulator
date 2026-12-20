@@ -423,40 +423,92 @@ export function compileFirework(
 }
 
 // Keep a separate launch point for each inscription, on one shared show clock.
-export function combineLiveShows(
-  parts: FireworkSpec[], aspect: number, timing?: { bursts: number[]; seconds: number },
-): FireworkSpec {
+export interface BlessingTiming {
+  bursts: number[];
+  offsets: number[];
+  seconds: number;
+  scale: number;
+  petals: boolean;
+  finale: boolean;
+}
+
+function bloom(x: number, y: number, delay: number, radius: number, gold: boolean, seed: number): StarSpec[] {
+  const random = mulberry32(seed);
+  const colors: ColorId[] = ['pink', 'blue', 'violet', 'green', 'red', 'yellow'];
+  const stars: StarSpec[] = [];
+  for (let layer = 0; layer < (gold ? 1 : 2); layer++) {
+    const count = gold ? 120 : 96;
+    for (let i = 0; i < count; i++) {
+      const angle = i / count * Math.PI * 2 + layer * Math.PI / 12;
+      const lobe = 0.84 + 0.16 * Math.cos(12 * angle + layer * Math.PI);
+      const speed = radius * (gold ? 6.7 + random() * 3.4 : (6.2 + layer * 2.7) * lobe);
+      const color = gold ? 'gold' : colors[(Math.round(i * 12 / count) + layer * 2) % colors.length];
+      stars.push({
+        x, y, vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed + (gold ? 2 : 0.5),
+        kind: gold ? 'willow' : 'kiku', color, rgb: COLOR_BY_ID[color].rgb,
+        size: gold ? 0.048 : 0.036, life: (gold ? 2.42 : 1.18) + random() * 0.54,
+        intensity: gold ? 3.8 : 4.2, trail: gold ? 0.47 : 0.16,
+        delay: delay + layer * 0.26 + random() * 0.065, seed: random(), hold: false,
+        gravity: gold ? 0.39 : 0.1, streak: gold ? 40 : 10, flat: !gold,
+      });
+    }
+  }
+  return stars;
+}
+
+export function combineLiveShows(parts: FireworkSpec[], aspect: number, timing?: BlessingTiming): FireworkSpec {
   if (!parts.length) throw new Error('empty-show');
-  if (parts.length === 1 || !timing) return parts[0];
-  const count = parts.length;
-  const portrait = aspect < 0.9;
-  // Alternate high and low so a fading word never occupies the next one's centre.
+  if (!timing) return parts[0]; // Idle warm-up.
+  const { offsets, bursts, petals, finale } = timing;
+  const solo = parts.length === 1;
   const sweep = Math.min(1, aspect / 0.56);
-  const positions = portrait
-    ? [[-0.85, 2.95], [0.95, -0.95], [0.35, 2.55], [-0.9, -1.2], [0.85, 3.1], [0, -0.65]]
-    : [[-3.4, 2.4], [3, 0], [-1.8, 3], [2.25, -0.9], [-3.3, 1.9], [2, 3]];
-  const burstTime = timing.bursts[0];
+  const radius = [0, 0.72, 1, 1.25][timing.scale] * (solo ? 1 : 0.76);
+  const burstTime = bursts[0];
   const centers = parts.map((_, i) => ({
-    x: positions[i][0] * sweep, y: positions[i][1], delay: timing.bursts[i] - burstTime,
+    x: solo ? 0 : (i % 2 ? 1 : -1) * (aspect < 0.9 ? 0.46 * sweep : 2.8),
+    y: solo ? 1.15 : i % 2 ? -0.9 : 2.85,
+    delay: bursts[i] - burstTime, color: 'white' as ColorId,
   }));
-  const stars = parts.flatMap((part, i) => {
-    const { x, y } = centers[i];
+  const satellites: SatelliteSpec[] = [];
+  const stars: StarSpec[] = [];
+  parts.forEach((part, i) => {
+    const center = centers[i];
+    const { x, y } = center;
     const dots = part.stars.filter(star => star.hold);
     const xs = dots.map(dot => dot.x);
     const ys = dots.map(dot => dot.y);
     const cx = (Math.min(...xs) + Math.max(...xs)) / 2;
     const cy = (Math.min(...ys) + Math.max(...ys)) / 2;
-    const scale = Math.min(1, 2.65 * sweep / Math.max(0.1, Math.max(...xs) - cx),
-      1.5 / Math.max(0.1, Math.max(...ys) - cy));
-    return part.stars.map(star => {
-      const v = star.hold ? textVelocity((star.x - cx) * scale, (star.y - cy) * scale)
-        : { x: star.vx * 0.82, y: star.vy * 0.82 };
-      return { ...star, x, y, vx: v.x, vy: v.y, size: star.size * Math.max(0.56, scale),
-        life: star.hold ? 2.1 + 0.52 * star.seed : star.life, delay: star.delay + centers[i].delay };
+    const halfWidth = Math.max(0.1, Math.max(...xs) - cx);
+    const fit = Math.min(solo ? 1.1 : 0.88, (solo ? 3.45 : 2.72) * sweep / halfWidth,
+      (solo ? 2 : 1.4) / Math.max(0.1, Math.max(...ys) - cy));
+    const inks: ColorId[] = ['blue', 'violet', 'pink', 'red', 'orange'];
+    offsets.forEach((offset, stage) => {
+      const delay = center.delay + offset;
+      const silver = offsets.length === 3 && stage === 0;
+      const last = stage === offsets.length - 1;
+      const gold = last && finale;
+      const tint = silver ? 'white' : gold ? 'gold' : 'pink';
+      if (stage === 0) center.color = tint;
+      else satellites.push({ x, y, delay, flare: 1.1, stars: [], color: tint });
+      for (const dot of dots) {
+        const ink = inks[Math.min(4, Math.floor((dot.x - cx) / halfWidth * 2.49 + 2.5))];
+        const v = textVelocity((dot.x - cx) * fit, (dot.y - cy) * fit);
+        stars.push({ ...dot, x, y, vx: v.x, vy: v.y, delay: delay + dot.delay * 0.45,
+          rgb: silver ? [0.68, 0.82, 1] : gold ? [1, 0.81, 0.46] : COLOR_BY_ID[ink].rgb,
+          size: dot.size * Math.max(0.62, fit) * (silver ? 0.84 : 1),
+          life: (last ? 2.42 : 2.04) + dot.seed * 0.35 });
+      }
+      if (!silver && petals && (!last || offsets.length === 1 || !finale)) {
+        stars.push(...bloom(x, y, delay, radius, false, part.seed));
+      }
+      if (gold) stars.push(...bloom(x, y, delay, radius, true, part.seed));
+      if (!gold && (silver || !petals)) {
+        stars.push(...buildLiveCrown(tint, x, y, mulberry32(part.seed + stage), radius)
+          .map(star => ({ ...star, delay, rgb: COLOR_BY_ID[tint].rgb })));
+      }
     });
   });
-  return {
-    ...parts[0], centers, stars, burstTime, coastTime: 0.12, duration: timing.seconds + 0.55,
-    sourceCount: count, colorCount: count,
-  };
+  return { ...parts[0], centers, stars, satellites, burstTime, blessing: true, liveFx: true, coastTime: 0.12,
+    duration: timing.seconds + 0.55, sourceCount: parts.length, colorCount: parts.length };
 }

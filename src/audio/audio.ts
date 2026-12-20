@@ -159,7 +159,8 @@ export class ShowAudio {
     if (value in SFX_LIFT_STYLE) this.sfx = value as SfxPreset;
   }
 
-  playShow(burstTime = BURST_TIME, satelliteDelays: number[] = [], coastTime = 0, followUps: number[] = [], withMusic = true): void {
+  playShow(burstTime = BURST_TIME, satelliteDelays: number[] = [], coastTime = 0, followUps: number[] = [], withMusic = true, elapsed?: number): void {
+    const synchronized = elapsed !== undefined;
     if (!this.enabled) return;
     const ctx = this.ensure();
     if (!ctx) return;
@@ -169,7 +170,7 @@ export class ShowAudio {
     this.stopShow(0.05);
     this.fireworks ??= makeFireworkSounds(ctx);
 
-    const start = ctx.currentTime + 0.08;
+    const start = ctx.currentTime + (synchronized ? -elapsed : 0.08);
     const burst = start + burstTime;
     const showGain = ctx.createGain();
     showGain.gain.value = 1;
@@ -180,14 +181,17 @@ export class ShowAudio {
       const music = this.scheduleMusic(showGain, start);
       this.scheduleChimes(music, start, burst);
     }
-    this.scheduleLaunch(ctx, showGain, start, burst - coastTime);
-    this.scheduleBurst(ctx, showGain, burst, 1);
-    for (const delay of followUps) {
-      this.scheduleLaunch(ctx, showGain, start + delay, burst + delay - coastTime);
-      this.scheduleBurst(ctx, showGain, burst + delay, 0.85);
+    for (const delay of [0, ...followUps]) {
+      if (delay >= (elapsed ?? 0)) {
+        this.scheduleLaunch(ctx, showGain, start + delay, burst + delay - coastTime, synchronized);
+      }
+      if (burstTime + delay >= (elapsed ?? 0)) {
+        this.scheduleBurst(ctx, showGain, burst + delay, delay ? 0.85 : 1, synchronized);
+      }
     }
     for (const delay of satelliteDelays) {
-      this.scheduleBurst(ctx, showGain, burst + delay, 0.5);
+      if (burstTime + delay < (elapsed ?? 0)) continue;
+      this.scheduleBurst(ctx, showGain, burst + delay, synchronized ? 0.95 : 0.5, synchronized);
     }
   }
 
@@ -548,11 +552,12 @@ export class ShowAudio {
     destination: AudioNode,
     start: number,
     cutoff: number,
+    synchronized: boolean,
   ): void {
     const style = SFX_LIFT_STYLE[this.sfx];
     const lifts = this.fireworks!.lifts[style];
     const buffer = lifts[this.liftVariant++ % lifts.length];
-    const time = start + 0.035 + (style === 'classic' ? 0 : DISTANCE_DELAY);
+    const time = start + 0.035 + (synchronized || style === 'classic' ? 0 : DISTANCE_DELAY);
     const duration = Math.min(buffer.duration, cutoff - time);
     if (duration <= 0) return;
 
@@ -572,6 +577,7 @@ export class ShowAudio {
     destination: AudioNode,
     burst: number,
     scale: number,
+    synchronized: boolean,
   ): void {
     const style = SFX_BURST_STYLE[this.sfx];
     const bursts = this.fireworks!.bursts[style];
@@ -583,6 +589,6 @@ export class ShowAudio {
     gain.connect(destination);
     // The classic default lands with the flash; the experimental presets
     // include the travel time of the sound.
-    source.start(burst + 0.075 + (1 - scale) * 0.09 + (style === 'classic' ? 0 : DISTANCE_DELAY));
+    source.start(synchronized ? burst : burst + 0.075 + (1 - scale) * 0.09 + (style === 'classic' ? 0 : DISTANCE_DELAY));
   }
 }

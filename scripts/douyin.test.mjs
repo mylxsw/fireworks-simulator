@@ -102,6 +102,14 @@ async function startMockUpstream() {
         res.end(typeof data === 'string' ? data : JSON.stringify(data));
       };
 
+      if (url.pathname === '/v1/systemone') {
+        const { state, questions } = JSON.parse(raw);
+        const comments = questions.firework_request ? { firework_request: state } : JSON.parse(state).comments;
+        send(200, { answers: Object.fromEntries(Object.keys(questions).map(key =>
+          [key, { noul: comments[key] === '晚上好' ? 0 : 1 }])) });
+        return;
+      }
+
       if (url.pathname === '/api/apps/v2/token' && req.method === 'POST') {
         send(200, { err_no: 0, data: { access_token: 'mock-access-token', expires_in: 7200 } });
         return;
@@ -443,8 +451,8 @@ test('live server ingests signed Douyin callbacks end to end with a mock upstrea
       LIVE_BLOCKLIST: '',
       LIVE_PUBLIC_URL: publicUrl,
       LIVE_DANMAKU_MODE: 'official',
-      TYPESAFE_API_KEY: '',
-      TYPESAFE_API_URL: '',
+      TYPESAFE_API_KEY: 'local-test',
+      TYPESAFE_API_URL: upstream.base,
       DOUYIN_APP_ID: 'tt-e2e-app',
       DOUYIN_APP_SECRET: 'e2e-app-secret',
       DOUYIN_PUSH_SECRET: BASE_ENV.DOUYIN_PUSH_SECRET,
@@ -525,9 +533,9 @@ test('live server ingests signed Douyin callbacks end to end with a mock upstrea
   });
 
   const payload = [
-    { msg_id: 'e2e-1', sec_openid: 'open-a', content: '烟花 新年快乐', nickname: '小明', timestamp: NOW },
+    { msg_id: 'e2e-1', sec_openid: 'open-a', content: '新年快乐', nickname: '小明', timestamp: NOW },
     { msg_id: 'e2e-2', sec_openid: 'open-b', content: '晚上好', nickname: '路人', timestamp: NOW },
-    { msg_id: 'e2e-1', sec_openid: 'open-a', content: '烟花 新年快乐', nickname: '小明', timestamp: NOW },
+    { msg_id: 'e2e-1', sec_openid: 'open-a', content: '新年快乐', nickname: '小明', timestamp: NOW },
     { msg_id: 'e2e-3', sec_openid: 'open-a', content: '烟花 平安喜乐', nickname: '小明', timestamp: NOW },
     { msg_id: 'e2e-4', sec_openid: '', content: '烟花 万事如意', nickname: '匿名', timestamp: NOW },
     { msg_id: 'e2e-5', sec_openid: 'open-b', content: '烟花：平安喜乐', nickname: '小红', timestamp: NOW },

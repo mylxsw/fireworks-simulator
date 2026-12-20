@@ -267,12 +267,15 @@ async function startMockTypeSafe() {
         res.end(JSON.stringify(data));
       };
       const state = body?.state || '';
+      if (state === '超时祝福') return;
       if (state === '帮我放个坏掉的') {
         send(500, { error: 'upstream unavailable' });
         return;
       }
       const probabilities = {
-        '帮我放个新年快乐': 0.96,
+        '愿妈妈身体健康': 0.96,
+        '烟花 平安喜乐': 0.95,
+        '新年快乐': 0.96,
         '大家晚上好': 0.04,
         '帮我放个🫰': 0.91,
       };
@@ -290,7 +293,7 @@ async function startMockTypeSafe() {
   return { server, base: `http://127.0.0.1:${port}`, requests };
 }
 
-test('default firework commands accept Chinese and English separators in full and half widths', async (t) => {
+test('unconfigured AI rejects all audience commands while manual playback remains available', async (t) => {
   const livePort = await freePort();
   const pushSecret = 'default-command-secret';
   const child = spawn(process.execPath, ['scripts/live-server.mjs'], {
@@ -369,7 +372,11 @@ test('default firework commands accept Chinese and English separators in full an
       body: rawBody,
     });
     assert.equal(response.status, 200);
-    assert.deepEqual(await response.json(), { ok: true, accepted: 1, duplicates: 0, ignored: 0, rejected: 0 });
+    assert.deepEqual(await response.json(), { ok: true, accepted: 0, duplicates: 0, ignored: 1, rejected: 0 });
+    const manual = await fetch(base + '/api/live/manual', {
+      method: 'POST', body: JSON.stringify({ user: '观众' + (index + 1), text: content }),
+    });
+    assert.equal((await manual.json()).ok, true);
   }
 
   const state = await (await fetch(`${base}/api/live/state`)).json();
@@ -398,7 +405,7 @@ test('default firework commands accept Chinese and English separators in full an
   assert.equal((await settings({ size: 7 })).ok, false);
   assert.equal((await settings({ size: 1, batches: 1 })).ok, true);
   assert.equal((await post('next')).members.length, 5);
-  assert.deepEqual(await post('messages', { user: '路人', text: '烟花 测试' }), {
+  assert.deepEqual(await post('manual', { user: '路人', text: '烟花 测试' }), {
     ok: false, reason: '待播队列已满，稍后再来',
   });
   assert.equal((await post('done', { id: show.id })).ok, true);
@@ -414,17 +421,42 @@ test('default firework commands accept Chinese and English separators in full an
   const updated = await (await fetch(`${base}/api/live/state`)).json();
   assert.equal('cooldown' in updated.settings, false);
   const manual = { user: '观众2', text: '烟花 再来' };
-  const afterPlaying = await post('messages', { ...manual, userId: 'dyhub:u-default-2' });
+  const afterPlaying = await post('manual', { ...manual, userId: 'dyhub:u-default-2' });
   assert.equal(afterPlaying.ok, true);
-  const submissions = await Promise.all([post('messages', manual), post('messages', manual)]);
+  const submissions = await Promise.all([post('manual', manual), post('manual', manual)]);
   assert.ok(submissions.every(result => result.ok));
   const encore = await post('next');
   assert.deepEqual(encore.members.map(item => item.text), ['再来', '再来', '再来']);
   assert.equal(new Set(encore.members.map(item => item.id)).size, 3);
-  assert.equal((await post('messages', manual)).ok, true);
+  assert.equal((await post('manual', manual)).ok, true);
+  assert.equal(encore.timing.offsets.length, 2);
+  await post('done', { id: encore.id, startedAt: encore.startedAt });
+  const snapshot = async () => (await fetch(base + '/api/live/state')).json();
+  assert.equal((await settings({ repeats: 4 })).ok, false);
+  assert.equal((await settings({ smart: 'false' })).ok, false);
+  assert.equal((await settings({ size: 6, smart: false, repeats: 3 })).ok, true);
+  for (let i = 0; i < 5; i++) assert.ok((await post('manual', manual)).ok);
+  const before = await snapshot();
+  const sample = await (await fetch(base + '/api/live/preview')).json();
+  assert.equal(sample.timing.seconds, 9);
+  assert.deepEqual(await snapshot(), before);
+  const long = await post('next');
+  assert.equal(long.members.length, 6);
+  assert.equal(long.timing.offsets.length, 3);
+  assert.ok(long.timing.seconds > 20);
+  assert.equal((await settings({ scale: 3, repeats: 1 })).ok, true);
+  assert.deepEqual((await post('next')).timing, long.timing);
+  await post('done', { id: long.id, startedAt: long.startedAt });
+  await settings({ batches: 2 });
+  await post('manual', manual);
+  await post('manual', manual);
+  const giant = await post('next');
+  assert.equal(giant.members.length, 1);
+  assert.equal(giant.timing.offsets.length, 1);
+  assert.equal((await snapshot()).queue.length, 1);
 });
 
-test('live server classifies arbitrary danmaku with Jev and keeps legacy commands as a shortcut', async (t) => {
+test('live server classifies arbitrary danmaku with Jev including legacy commands', async (t) => {
   const typeSafe = await startMockTypeSafe();
   const livePort = await freePort();
   const pushSecret = 'intent-e2e-secret';
@@ -442,6 +474,7 @@ test('live server classifies arbitrary danmaku with Jev and keeps legacy command
       TYPESAFE_API_URL: typeSafe.base,
       TYPESAFE_API_KEY: SECRET_KEY,
       TYPESAFE_MODEL: 'jev-test',
+      TYPESAFE_TIMEOUT_MS: '650',
       TYPESAFE_THRESHOLD: '0.5',
       DOUYIN_APP_ID: '',
       DOUYIN_APP_SECRET: '',
@@ -515,7 +548,7 @@ test('live server classifies arbitrary danmaku with Jev and keeps legacy command
   const natural = event({
     id: 'intent-1',
     user: { id: 'u-natural', nickname: '自然语言观众' },
-    data: { content: '帮我放个新年快乐' },
+    data: { content: '愿妈妈身体健康' },
   });
   const naturalResult = await sendEvent(natural);
   assert.equal(naturalResult.status, 200);
@@ -524,7 +557,7 @@ test('live server classifies arbitrary danmaku with Jev and keeps legacy command
   assert.equal(typeSafe.requests[0].url, '/v1/systemone');
   assert.equal(typeSafe.requests[0].headers.authorization, `Bearer ${SECRET_KEY}`);
   assert.equal(typeSafe.requests[0].body.model, 'jev-test');
-  assert.equal(typeSafe.requests[0].body.state, '帮我放个新年快乐');
+  assert.equal(typeSafe.requests[0].body.state, '愿妈妈身体健康');
   assert.equal(typeSafe.requests[0].body.questions.firework_request.type, 'noul');
 
   const repeat = await sendEvent({ ...natural, id: 'intent-repeat' });
@@ -541,45 +574,53 @@ test('live server classifies arbitrary danmaku with Jev and keeps legacy command
     event({ id: 'intent-3', user: { id: 'u-legacy', nickname: '老格式观众' }, data: { content: '烟花 平安喜乐' } }),
   );
   assert.deepEqual(legacyResult.body, { ok: true, accepted: 1, duplicates: 0, ignored: 0, rejected: 0 });
-  assert.equal(typeSafe.requests.length, 2, 'legacy command should bypass TypeSafe');
+  assert.equal(typeSafe.requests.length, 3, 'legacy command must pass TypeSafe');
 
   const emojiResult = await sendEvent(
     event({ id: 'intent-4', user: { id: 'u-emoji', nickname: '比心观众' }, data: { content: '帮我放个[比心]' } }),
   );
   assert.deepEqual(emojiResult.body, { ok: true, accepted: 1, duplicates: 0, ignored: 0, rejected: 0 });
-  assert.equal(typeSafe.requests.length, 3);
-  assert.equal(typeSafe.requests[2].body.state, '帮我放个🫰');
+  assert.equal(typeSafe.requests.length, 4);
+  assert.equal(typeSafe.requests[3].body.state, '帮我放个🫰');
 
   const duplicateResult = await sendEvent(natural);
   assert.deepEqual(duplicateResult.body, { ok: true, accepted: 0, duplicates: 1, ignored: 0, rejected: 0 });
-  assert.equal(typeSafe.requests.length, 3, 'duplicate events should not call TypeSafe');
+  assert.equal(typeSafe.requests.length, 4, 'duplicate events should not call TypeSafe');
 
   const errorResult = await sendEvent(
     event({ id: 'intent-5', user: { id: 'u-error', nickname: '异常观众' }, data: { content: '帮我放个坏掉的' } }),
   );
   assert.deepEqual(errorResult.body, { ok: true, accepted: 0, duplicates: 0, ignored: 1, rejected: 0 });
-  assert.equal(typeSafe.requests.length, 4);
+  assert.equal(typeSafe.requests.length, 5);
 
   const liveState = await (await fetch(`${base}/api/live/state`)).json();
   assert.deepEqual(
     liveState.queue.map((item) => [item.user, item.text]),
     [
-      ['自然语言观众', '新年快乐'],
-      ['自然语言观众', '新年快乐'],
+      ['自然语言观众', '愿妈妈身体健康'],
+      ['自然语言观众', '愿妈妈身体健康'],
       ['老格式观众', '平安喜乐'],
       ['比心观众', '🫰'],
     ],
   );
 
   const after = await (await fetch(`${base}/api/live/danmaku/status`)).json();
-  assert.equal(after.intent.metrics.checked, 4);
-  assert.equal(after.intent.metrics.accepted, 2);
+  assert.equal(after.intent.metrics.checked, 5);
+  assert.equal(after.intent.metrics.accepted, 3);
   assert.equal(after.intent.metrics.rejected, 1);
   assert.equal(after.intent.metrics.errors, 1);
   assert.match(after.intent.metrics.lastError, /HTTP 500/);
   assert.equal(JSON.stringify(after).includes(SECRET_KEY), false);
   assert.equal(output.includes(SECRET_KEY), false);
   assert.equal(output.includes(pushSecret), false);
+  const submit = async text => (await fetch(base + '/api/live/messages', {
+    method: 'POST', body: JSON.stringify({ user: '观众', text }),
+  })).json();
+  assert.equal((await submit('烟花 加群领红包')).ok, false);
+  assert.equal((await submit('超时祝福')).ok, false);
+  assert.equal((await submit('新年快乐')).ok, true);
+  const round = await (await fetch(base + '/api/live/next', { method: 'POST' })).json();
+  assert.deepEqual(round.members.map(m => m.text), [...liveState.queue.map(m => m.text), '新年快乐']);
 });
 
 test('Jev shares duplicate decisions, correlates answers by key and isolates missing scores', async () => {

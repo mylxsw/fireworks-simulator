@@ -2,7 +2,7 @@ import './live.css';
 import { AmbientFireworks } from './ambient-fireworks';
 import { BACKDROPS, DEFAULT_BACKDROP, type BackdropSpec } from '../backdrops';
 import { ShowAudio } from '../audio/audio';
-import { combineLiveShows, compileFirework } from '../firework/compiler';
+import { type BlessingTiming, combineLiveShows, compileFirework } from '../firework/compiler';
 import {
   AMBIENT_STYLE_CATALOG,
   AMBIENT_STYLE_IDS,
@@ -26,6 +26,7 @@ interface LiveRequest {
   createdAt: number;
   index: number;
   startedAt?: number;
+  elapsed?: number;
   restartPending?: boolean;
   textDensity?: number;
   textFont?: string;
@@ -34,7 +35,7 @@ interface LiveRequest {
   mode?: 'single' | 'full';
   source?: string;
   members?: LiveRequest[];
-  timing?: { bursts: number[]; seconds: number };
+  timing?: BlessingTiming;
 }
 
 interface LiveCity {
@@ -100,6 +101,7 @@ const liveNotice = byId<HTMLElement>('liveNotice');
 const liveAudioHint = byId<HTMLButtonElement>('liveAudioHint');
 
 const params = new URLSearchParams(window.location.search);
+const preview = params.get('preview') === '1';
 const urlToken = params.get('token');
 if (urlToken) sessionStorage.setItem('hanabi-live-token', urlToken);
 const token = urlToken ?? sessionStorage.getItem('hanabi-live-token') ?? '';
@@ -175,6 +177,7 @@ async function postJSON(path: string, body: unknown): Promise<Response | null> {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(body),
+      signal: AbortSignal.timeout(3000),
     });
   } catch (error) {
     console.error(error);
@@ -375,7 +378,7 @@ function updateChrome(): void {
         ? `还有 ${state.shows.length} 个特效排队`
         : '特效烟花';
     } else if (warmupPlaying) {
-      liveNowUser.textContent = '发弹幕「烟花 新年快乐」放你自己的烟花';
+      liveNowUser.textContent = '发一句祝福，排队放烟花';
       liveNowText.textContent = livePlaying.text;
       liveNowMeta.textContent = state.queue.length
         ? `已有 ${state.queue.length} 条弹幕等待播放`
@@ -474,6 +477,12 @@ function stopPlayback(): void {
   hideNotice();
 }
 
+function syncFeatured(spec: FireworkSpec): void {
+  const previous = featured;
+  while (spec.centers?.[featured + 1] && sim.time >= spec.burstTime + spec.centers[featured + 1].delay) featured++;
+  if (previous !== featured) updateChrome();
+}
+
 function tick(now: number): void {
   rafId = 0;
   const delta = lastFrame ? (now - lastFrame) / 1000 : 1 / 60;
@@ -487,11 +496,7 @@ function tick(now: number): void {
   if (ambientSim.ambient) {
     ambient.update(ambientSim, window.innerWidth / Math.max(1, window.innerHeight));
   }
-  const next = currentSpec?.centers?.[featured + 1];
-  if (currentSpec && next && sim.time >= currentSpec.burstTime + next.delay) {
-    featured++;
-    updateChrome();
-  }
+  if (currentSpec) syncFeatured(currentSpec);
   renderer?.render(sim, ambientSim.hasEffects ? ambientSim : undefined);
 
   if (currentSpec && sim.time >= currentSpec.duration - 0.55) {
@@ -526,9 +531,9 @@ function failShow(request: LiveRequest, message: string): void {
   syncAmbient();
   audio.stopShow(0.2);
   updateChrome();
-  void postJSON('/api/live/done', { id: request.id, startedAt: request.startedAt });
+  if (preview) return;
   nextAllowedAt = Date.now() + 1000;
-  scheduleNext(1000);
+  void acknowledge(request);
 }
 
 async function startShow(request: LiveRequest, warmup: WarmupEffect | null = null): Promise<void> {
@@ -587,11 +592,20 @@ async function startShow(request: LiveRequest, warmup: WarmupEffect | null = nul
     return;
   }
   app.dataset.rendered = '1';
+  lastFrame = 0;
   currentSpec = spec;
   hideNotice();
   instance.resize();
   const cameraZ = !sim.hasEffects && ambientSim.hasEffects ? ambientSim.cameraZ : undefined;
   sim.start(spec, reducedMotion, citySpec.launchY, sceneCity === citySpec && sim.smoke.length > 0, cameraZ);
+  if (spec.blessing && request.elapsed) {
+    sim.update(request.elapsed);
+    syncFeatured(spec);
+    if (sim.time >= spec.duration - 0.55) {
+      finishShow();
+      return;
+    }
+  }
   sceneCity = citySpec;
   syncAmbient();
   instance.render(sim, ambientSim.hasEffects ? ambientSim : undefined);
@@ -609,6 +623,7 @@ async function startShow(request: LiveRequest, warmup: WarmupEffect | null = nul
         spec.coastTime,
         spec.centers?.slice(1).map(center => center.delay),
         false,
+        spec.blessing ? sim.time : undefined,
       );
     }
   });
@@ -639,17 +654,35 @@ function finishShow(): void {
   app.dataset.playing = '0';
   audio.stopShow(0.7);
   state.nowPlaying = null;
+  if (preview) {
+    updateChrome();
+    liveNext.textContent = '预览结束 · 刷新重播';
+    return;
+  }
   const gap = (state.settings?.gap ?? 1.3) * 1000;
   nextAllowedAt = Date.now() + gap;
   lastActivityAt = Date.now();
   updateChrome();
+  void acknowledge(request);
+}
+
+// A dropped response may mean the server already finished this exact playback.
+// The id and start time protect the next round and any replay after a pause.
+async function acknowledge(request: LiveRequest): Promise<void> {
   nextPending = true;
-  void postJSON('/api/live/done', { id: request.id, startedAt: request.startedAt }).finally(() => {
+  try {
+    const receipt = { id: request.id, startedAt: request.startedAt };
+    const first = await postJSON('/api/live/done', receipt);
+    if (!first?.ok) {
+      const retry = await postJSON('/api/live/done', receipt);
+      if (!retry?.ok) await refreshState();
+    }
+  } finally {
     nextPending = false;
     scheduleNext(0);
     syncWarmup();
     syncAmbient();
-  });
+  }
 }
 
 function abortShow(): void {
@@ -687,7 +720,7 @@ async function maybeStartNext(): Promise<void> {
   nextPending = true;
   const revision = playbackRevision;
   try {
-    const response = await api('/api/live/next', { method: 'POST' });
+    const response = await api('/api/live/next', { method: 'POST', signal: AbortSignal.timeout(5000) });
     if (response.status === 204) {
       if (!state.paused && (state.queue.length || state.shows.length || state.nowPlaying)) {
         scheduleNext(1500);
@@ -716,7 +749,7 @@ async function maybeStartNext(): Promise<void> {
 
 async function refreshState(): Promise<void> {
   try {
-    const response = await api('/api/live/state');
+    const response = await api('/api/live/state', { signal: AbortSignal.timeout(5000) });
     if (!response.ok) throw new Error(`state failed: ${response.status}`);
     const data = (await response.json()) as StateEvent;
     applyState(data);
@@ -782,6 +815,18 @@ function connectEvents(): void {
 }
 
 async function bootstrap(): Promise<void> {
+  if (preview) {
+    try {
+      const [snapshot, sample] = await Promise.all([api('/api/live/state'), api('/api/live/preview')]);
+      if (!snapshot.ok || !sample.ok) throw new Error();
+      const { city, textDensity, textFont, mainBrightness, sfx, soundEnabled } = await snapshot.json();
+      applyState({ ...state, city, textDensity, textFont, mainBrightness, sfx, soundEnabled });
+      await startShow(await sample.json());
+    } catch {
+      showNotice('预览加载失败，请刷新重试', true);
+    }
+    return;
+  }
   updateChrome();
   showNotice('正在连接直播服务…');
   await refreshState();
@@ -813,7 +858,7 @@ window.addEventListener('resize', () => {
 });
 
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden) lastFrame = 0;
+  if (!document.hidden && !currentSpec?.blessing) lastFrame = 0;
 });
 
 window.addEventListener('beforeunload', () => {

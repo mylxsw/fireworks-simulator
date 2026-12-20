@@ -842,6 +842,7 @@ export class ShowRenderer {
     set3f('uSkyTop', spec.skyTop[0], spec.skyTop[1], spec.skyTop[2]);
     set3f('uSkyHorizon', spec.skyHorizon[0], spec.skyHorizon[1], spec.skyHorizon[2]);
     set3f('uHorizonGlow', spec.horizonGlow[0], spec.horizonGlow[1], spec.horizonGlow[2]);
+    gl.uniform1i(gl.getUniformLocation(program, 'uBlueNight'), Number(Boolean(spec.blueNight)));
     set1f('uSkyGain', spec.skyGain ?? 1);
 
     gl.bindVertexArray(this.vaoFull);

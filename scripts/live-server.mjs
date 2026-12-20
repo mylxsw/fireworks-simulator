@@ -1,3 +1,4 @@
+import { planBlessings } from './blessing.mjs';
 import { createServer } from 'node:http';
 import { createReadStream, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { stat } from 'node:fs/promises';
@@ -116,23 +117,17 @@ function defaultWarmup() {
 }
 
 const settings = {
+  repeats: 3, scale: 2, smart: true, petals: true, finale: true,
   together: true, size: 5, batches: 2, target: 10, gap: 1.3,
   jevSize: 8, jevWindow: 120,
 };
 const limits = {
+  repeats: [1, 3], scale: [1, 3],
   size: [1, 6], batches: [1, 10], target: [1, 120], gap: [0, 10],
   jevSize: [1, 16], jevWindow: [0, 500],
 };
-const batchSize = () => settings.together ? settings.size : 1;
+const batchSize = () => settings.together && settings.scale !== 3 ? settings.size : 1;
 const capacity = () => Math.min(MAX_QUEUE, batchSize() * settings.batches);
-// Seconds from launch. Vary the beat slightly and leave the last inscription time to fade.
-function showTiming(count) {
-  if (count === 1) return { bursts: [3.35], seconds: 6.85 };
-  const beat = [0, 0, 1.65, 1.45, 1.3, 1.12, 1.04][count];
-  const bursts = Array.from({ length: count }, (_, i) =>
-    1.55 + i * beat + (i % 2 ? 0.07 : 0));
-  return { bursts, seconds: bursts.at(-1) + 2.6 };
-}
 const state = {
   settings,
   paused: false,
@@ -176,7 +171,7 @@ function normalizeDanmakuInput(value) {
 async function matchesDanmaku(value) {
   const raw = normalizeDanmakuInput(value);
   if (!raw) return false;
-  if (DANMAKU_COMMAND_RE.test(raw)) return true;
+  if (BLOCKLIST.some(word => raw.includes(word)) || Array.from(raw).length > 600) return false;
   if (!hasQueueSpace()) return false;
   if (!parseDanmaku(raw, { loose: true }).ok) return false;
   const decision = await fireworkIntent.classify(raw, danmakuMode === 'official' ? 1600 : undefined);
@@ -195,7 +190,8 @@ function parseDanmaku(value, { loose = false } = {}) {
     return { ok: false, reason: '格式不对，请发送「烟花 新年快乐」' };
   }
 
-  let content = (match ? match[1] : extractFireworkContent(raw))
+  const phrase = /放|烟花|礼花|花火/u.test(raw) ? extractFireworkContent(raw) : raw;
+  let content = (match ? match[1] : phrase)
     .replace(/[\u0000-\u001f\u007f]/g, '')
     .replace(DANMAKU_CONTENT_CLEAN_RE, '')
     .replace(/\s+/g, ' ')
@@ -205,10 +201,7 @@ function parseDanmaku(value, { loose = false } = {}) {
     content = content.replace(DANMAKU_EDGE_PUNCTUATION_RE, '').trim();
   }
 
-  if (!content) {
-    if (match) return { ok: false, reason: '在“烟花”后面写上想放的内容' };
-    content = '烟花';
-  }
+  if (!content) return { ok: false, reason: '请写一句祝福' };
   if (BLOCKLIST.some((word) => content.includes(word))) {
     return { ok: false, reason: '这句话不适合在直播间放' };
   }
@@ -327,9 +320,14 @@ function publicRequest(request) {
 
 function lastLaunchDelay() {
   if (!state.queue.length) return 0;
-  const count = (state.queue.length - 1) % batchSize() + 1;
-  const { bursts } = showTiming(count);
-  return bursts.at(-1) - bursts[0];
+  let delay = 0;
+  let waiting = state.queue.length;
+  while (waiting > 0) {
+    const plan = planBlessings(settings, waiting);
+    waiting -= plan.bursts.length;
+    if (!waiting) return delay + plan.bursts.at(-1) - plan.bursts[0];
+    delay += plan.seconds + settings.gap;
+  }
 }
 
 function statePayload() {
@@ -338,7 +336,7 @@ function statePayload() {
     ...state,
     batchSize: Math.min(MAX_QUEUE, batchSize()),
     capacity: capacity(),
-    fullShowSeconds: showTiming(Math.min(MAX_QUEUE, batchSize())).seconds,
+    fullShowSeconds: planBlessings(settings, Math.min(MAX_QUEUE, batchSize())).seconds,
     lastLaunchDelay: lastLaunchDelay(),
     nowPlaying: publicRequest(state.nowPlaying),
     queue: state.queue.map(publicRequest),
@@ -424,10 +422,11 @@ function claimNext() {
       return { ...state.nowPlaying, resumed: true };
     }
     const age = Date.now() - (state.nowPlaying.startedAt || 0);
-    if (age < STALE_SHOW_MS) {
-      return { ...state.nowPlaying, resumed: true };
+    if (age < Math.max(STALE_SHOW_MS, state.nowPlaying.timing.seconds * 1000 + 5000)) {
+      return { ...state.nowPlaying, resumed: true, elapsed: age / 1000 };
     }
     state.nowPlaying = null;
+    broadcastState();
   }
 
   // Staged shows play alone and jump ahead of the danmaku queue.
@@ -438,7 +437,7 @@ function claimNext() {
       ...request,
       index: state.playedCount,
       startedAt: Date.now(),
-      timing: showTiming(1),
+      timing: { bursts: [3.35], seconds: 6.85 },
       textDensity: state.textDensity,
       textFont: state.textFont,
     };
@@ -446,19 +445,17 @@ function claimNext() {
     return state.nowPlaying;
   }
 
-  const members = state.queue.splice(0, batchSize());
+  if (!state.queue.length) return null;
+  const timing = planBlessings(settings, state.queue.length);
+  const members = state.queue.splice(0, timing.bursts.length);
   const request = members[0];
-  if (!request) {
-    broadcastState();
-    return null;
-  }
 
   const startedAt = Date.now();
   state.playedCount += 1;
   state.nowPlaying = {
     ...request,
     index: state.playedCount,
-    members, startedAt, timing: showTiming(members.length), textDensity: state.textDensity,
+    members, startedAt, timing, textDensity: state.textDensity,
     textFont: state.textFont,
   };
   broadcastState();
@@ -489,7 +486,7 @@ function applyControl(body) {
       // Older clients may still send cooldown alongside current playback settings.
       const { cooldown: _cooldown, ...updates } = body.settings ?? {};
       const next = { ...settings, ...updates };
-      if (typeof next.together !== 'boolean' || Object.keys(next).length !== Object.keys(settings).length ||
+      if (['together', 'smart', 'petals', 'finale'].some(key => typeof next[key] !== 'boolean') || Object.keys(next).length !== Object.keys(settings).length ||
           Object.entries(limits).some(([key, [min, max]]) => {
             const value = next[key];
             return !Number.isFinite(value) || value < min || value > max ||
@@ -972,10 +969,21 @@ async function handleApi(req, res, url) {
     return;
   }
 
-  if (pathname === '/api/live/messages' && req.method === 'POST') {
+  if (pathname === '/api/live/preview' && req.method === 'GET') {
+    respondJson(res, 200, {
+      id: 'preview', user: '预览', text: '平安喜乐', index: 1, createdAt: Date.now(),
+      timing: planBlessings(settings, 1),
+    });
+    return;
+  }
+
+  if (['/api/live/messages', '/api/live/manual'].includes(pathname) && req.method === 'POST') {
     try {
       const body = await readJson(req);
-      const result = addMessage(body.user, body.text);
+      const manual = pathname === '/api/live/manual';
+      const result = manual || await matchesDanmaku(body.text)
+        ? addMessage(body.user, body.text, { loose: !manual })
+        : { ok: false, reason: '弹幕未通过祝福审核或队列已满' };
       respondJson(res, 200, result);
     } catch {
       respondJson(res, 400, { ok: false, reason: '请求内容无法解析' });
@@ -999,7 +1007,7 @@ async function handleApi(req, res, url) {
       res.writeHead(204, { 'cache-control': 'no-store' }).end();
       return;
     }
-    respondJson(res, 200, { ...publicRequest(request), resumed: request.resumed });
+    respondJson(res, 200, { ...publicRequest(request), resumed: request.resumed, elapsed: request.elapsed });
     return;
   }
 
@@ -1096,11 +1104,11 @@ server.listen(PORT, HOST, () => {
   const intentStatus = fireworkIntent.status();
   if (intentStatus.configured) {
     console.log(
-      `  Jev 意图  已配置（模型 ${intentStatus.model}，阈值 ${intentStatus.threshold}，接口 ${intentStatus.apiUrl}），支持自然语言烟花请求。`,
+      `  Jev 意图  已配置（模型 ${intentStatus.model}，阈值 ${intentStatus.threshold}，接口 ${intentStatus.apiUrl}），支持自然语言祝福。`,
     );
   } else {
     console.log(
-      `  Jev 意图  未配置（在 .env 中补齐 ${intentStatus.missing.join('、')} 后重启即可识别自然语言烟花请求；当前仅识别「烟花 内容」格式）。`,
+      `  Jev 意图  未配置（在 .env 中补齐 ${intentStatus.missing.join('、')} 后重启即可识别自然语言祝福；当前暂停观众弹幕入队）。`,
     );
   }
   console.log('');

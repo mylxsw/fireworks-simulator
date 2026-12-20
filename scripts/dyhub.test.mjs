@@ -401,6 +401,14 @@ async function startMockDyhub() {
         res.end(JSON.stringify(data));
       };
 
+      if (url.pathname === '/v1/systemone') {
+        const { state, questions } = JSON.parse(raw);
+        const comments = questions.firework_request ? { firework_request: state } : JSON.parse(state).comments;
+        send(200, { answers: Object.fromEntries(Object.keys(questions).map(key =>
+          [key, { noul: comments[key] === '晚上好' ? 0 : 1 }])) });
+        return;
+      }
+
       if (url.pathname === '/api/webhooks' && req.method === 'GET') {
         send(200, { webhooks: [...webhooks.values()] });
         return;
@@ -461,8 +469,8 @@ test('live server switches modes and ingests signed dyhub webhooks end to end', 
       LIVE_BLOCKLIST: '',
       LIVE_PUBLIC_URL: publicUrl,
       LIVE_DANMAKU_MODE: 'dyhub',
-      TYPESAFE_API_KEY: '',
-      TYPESAFE_API_URL: '',
+      TYPESAFE_API_KEY: 'local-test',
+      TYPESAFE_API_URL: upstream.base,
       DOUYIN_APP_ID: '',
       DOUYIN_APP_SECRET: '',
       DOUYIN_PUSH_SECRET: '',
@@ -618,13 +626,13 @@ test('live server switches modes and ingests signed dyhub webhooks end to end', 
     rejected: 0,
   });
 
-  const manualEmoji = await api('/api/live/messages', {
+  const manualEmoji = await api('/api/live/manual', {
     method: 'POST',
     body: JSON.stringify({ user: '手动观众', text: '烟花 [比心][玫瑰]' }),
   });
   assert.deepEqual(await manualEmoji.json().then((body) => body.ok), true);
   const longEmoji = '👨‍👩‍👧‍👦'.repeat(13);
-  const manualLong = await api('/api/live/messages', {
+  const manualLong = await api('/api/live/manual', {
     method: 'POST',
     body: JSON.stringify({ user: '长弹幕', text: `烟花 ${longEmoji}` }),
   });

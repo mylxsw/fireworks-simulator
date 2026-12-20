@@ -51,6 +51,7 @@ export interface StarSpec {
   gravity?: number;
   /** Maximum streak length as a multiple of star width; radiant shells exceed the default. */
   streak?: number;
+  flat?: boolean;
 }
 
 export interface SatelliteStarSpec {
@@ -66,6 +67,7 @@ export interface SatelliteStarSpec {
 }
 
 export interface SatelliteSpec {
+  color?: ColorId;
   delay: number;
   x: number;
   y: number;
@@ -90,7 +92,7 @@ export interface ShowBurst {
 export interface FireworkSpec {
   /** Shared centre of the rising shell, flash, smoke and expanding text. */
   burstY?: number;
-  centers?: { x: number; y: number; delay: number }[];
+  centers?: { x: number; y: number; delay: number; color?: ColorId }[];
   stars: StarSpec[];
   satellites: SatelliteSpec[];
   seed: number;
@@ -106,6 +108,7 @@ export interface FireworkSpec {
   peakDelay?: number;
   /** Staged shows with procedural bursts use live-style free-star physics and glow. */
   liveFx?: boolean;
+  blessing?: boolean;
 }
 
 export const PALETTE: PaletteColor[] = [

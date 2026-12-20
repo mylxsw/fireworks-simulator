@@ -30,6 +30,7 @@ export interface BackdropSpec {
   beach?: boolean;
   /** Multiplier for the unlit sky gradient, clouds, stars and coastal ambient. */
   skyGain?: number;
+  blueNight?: boolean;
 }
 
 export const BACKDROPS: BackdropSpec[] = [
@@ -68,11 +69,11 @@ export const BACKDROPS: BackdropSpec[] = [
     lamps: 0.93,
     roughness: 1.05,
     current: 0.85,
-    skyTop: [0.000005, 0.000008, 0.000018],
-    skyHorizon: [0.00002, 0.00003, 0.000055],
-    horizonGlow: [0.00002, 0.000025, 0.000035],
+    skyTop: [0.00045, 0.0019, 0.0108],
+    skyHorizon: [0.0021, 0.0105, 0.038],
+    horizonGlow: [0.003, 0.006, 0.011],
     beach: true,
-    skyGain: 0.04,
+    blueNight: true,
   },
   {
     id: 'hongyadong',

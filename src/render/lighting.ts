@@ -1,3 +1,4 @@
+import { COLOR_BY_ID } from '../firework/types';
 import type { ShowSimulation } from '../firework/simulation';
 import { projectPoint } from './glutil';
 
@@ -33,7 +34,8 @@ export class BurstLights {
       for (const shell of source.shells) {
         add(shell.x, shell.y, shell.z, shell.rgb, shell.intensity * 0.007 * lightGain, source.launchY);
       }
-      const scale = 0.75 * lightGain / Math.max(90, source.ambient ? 360 : source.spec?.stars.length ?? 0);
+      const population = source.spec?.blessing ? source.stars.length : source.spec?.stars.length;
+      const scale = 0.75 * lightGain / Math.max(90, source.ambient ? 360 : population ?? 0);
       for (const star of source.stars) {
         if (!star.active) continue;
         const gain = star.hold ? 1 : source.isLive ? 0.72 : 0.26;
@@ -52,6 +54,8 @@ export class BurstLights {
     positions[10] = 0.5 + 0.5 * flash.x / flash.w;
     positions[11] = 0.5 + 0.5 * flash.y / flash.w;
     const intensity = flashSource.flash * (flashSource.reducedMotion ? 0.15 : 0.68) * flashSource.lightGain;
-    colors.set([intensity, intensity * 0.82, intensity * 0.62], 15);
+    const tint = flashSource.flashColor;
+    const rgb = tint === 'white' ? [0.68, 0.82, 1] : tint ? COLOR_BY_ID[tint].rgb : [1, 0.82, 0.62];
+    colors.set(rgb.map(channel => intensity * channel), 15);
   }
 }

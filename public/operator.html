@@ -575,6 +575,7 @@
         margin: 0;
       }
 
+      .settings-grid select.input { width: 112px; }
       .settings-grid .input {
         width: 74px;
         height: 34px;
@@ -969,14 +970,26 @@
                 <p class="hint" id="douyinConfig"></p>
                 <p class="hint" id="intentConfig"></p>
                 <p class="hint">默认来源由 <code>LIVE_DANMAKU_MODE</code> 设置，在操作台切换仅对本次运行生效。</p>
-                <p class="hint">观众可发 <code>烟花 新年快乐</code>、<code>烟花：新年快乐</code> 或 <code>烟花，新年快乐</code>，也支持 Emoji 和抖音表情。展示内容最多 12 个字符。配置 Jev 后也可直接评论「帮我放个新年快乐」。</p>
+                <p class="hint">观众直接发送祝福，审核通过后自动排队，最多展示 12 个字符。</p>
                 <p class="hint">外部服务可调用 <code>POST /api/live/messages</code>，参数为 <code>{ user, text }</code>。</p>
               </details>
             </section>
 
             <details class="card">
-              <summary>多人合放与识别 <small id="saveStatus" role="status"></small></summary>
+              <summary>主烟花与弹幕识别 <small id="saveStatus" role="status"></small></summary>
               <form id="batchSettings">
+                <fieldset>
+                  <legend>主烟花 · 下一轮生效</legend>
+                  <div class="settings-grid">
+                    <label class="toggle">绽放次数<select name="repeats" class="input"><option value="1">单爆</option><option value="2">双爆</option><option value="3">三重奏</option></select></label>
+                    <label class="toggle">规模<select name="scale" class="input"><option value="1">小型</option><option value="2">大型</option><option value="3">巨型独享</option></select></label>
+                    <label class="toggle">千轮花开<input name="petals" type="checkbox" /></label>
+                    <label class="toggle">黄金天幕压轴<input name="finale" type="checkbox" /></label>
+                    <label class="toggle">智能调节<input name="smart" type="checkbox" /></label>
+                  </div>
+                  <p class="hint">开启后，排队 3 人起最多双爆，5 人起单爆。预览按已应用的单人配置播放。</p>
+                  <a id="previewBlessing" href="/live.html?preview=1" target="_blank" rel="noopener">独立预览</a>
+                </fieldset>
                 <label class="toggle">合并下一轮弹幕<input name="together" type="checkbox" /></label>
                 <fieldset>
                   <legend>播放参数</legend>
@@ -1269,6 +1282,7 @@
         } catch {}
 
         if (token) {
+          $('previewBlessing').href += '&token=' + encodeURIComponent(token);
           openLive.href = `/live.html?token=${encodeURIComponent(token)}`;
         }
 
@@ -1417,7 +1431,7 @@
             if (intentMetrics.accepted) details.push(`命中 ${intentMetrics.accepted} 条`);
             if (intentMetrics.rejected) details.push(`跳过 ${intentMetrics.rejected} 条`);
             if (intentMetrics.errors) details.push(`异常 ${intentMetrics.errors} 条`);
-            intentConfig.append(`${details.length ? `；${details.join('，')}` : ''}）。普通评论会先判断是否为烟花请求，命中后自动入队。`);
+            intentConfig.append(`${details.length ? `；${details.join('，')}` : ''}）。普通评论会先判断是否为祝福，命中后自动入队。`);
           } else {
             const file = document.createElement('code');
             file.textContent = '.env';
@@ -1428,7 +1442,7 @@
               file,
               ' 中补齐 ',
               keys,
-              ' 后重启）；当前仅接受「烟花 内容」格式。',
+              ' 后重启）；观众弹幕暂停入队。',
             );
           }
 
@@ -1712,8 +1726,8 @@
         settingsForm.addEventListener('submit', async event => {
           event.preventDefault();
           const settings = {};
-          for (const field of settingsForm.querySelectorAll('input')) {
-            settings[field.name] = field.type === 'checkbox' ? field.checked : field.valueAsNumber;
+          for (const field of settingsForm.querySelectorAll('input, select')) {
+            settings[field.name] = field.type === 'checkbox' ? field.checked : Number(field.value);
           }
           if (await control('settings', { settings })) {
             dirty = false;
@@ -1728,9 +1742,8 @@
             info.textContent = '';
             return;
           }
-          const cycle = state.fullShowSeconds + state.settings.gap;
           const remaining = state.nowPlaying ? Math.max(0, state.nowPlaying.timing.seconds + state.settings.gap - (Date.now() - state.nowPlaying.startedAt) / 1000) : 0;
-          const wait = Math.ceil(remaining + state.lastLaunchDelay + Math.floor((state.queue.length - 1) / state.batchSize) * cycle);
+          const wait = Math.ceil(remaining + state.lastLaunchDelay);
           const late = wait > state.settings.target;
           info.dataset.late = String(late);
           info.textContent = '下一轮 ' + Math.min(state.batchSize, state.queue.length) + '/' + state.batchSize +
@@ -1743,7 +1756,7 @@
           renderWait();
           $('playBtn').disabled = !!state.nowPlaying || !state.queue.length;
           if (!dirty && state.settings) {
-            for (const field of settingsForm.querySelectorAll('input')) {
+            for (const field of settingsForm.querySelectorAll('input, select')) {
               if (field.type === 'checkbox') field.checked = state.settings[field.name];
               else field.value = state.settings[field.name];
             }
@@ -2135,7 +2148,7 @@
           contentInput.focus();
           setFeedback('正在加入队列…');
           try {
-            const response = await api('/api/live/messages', {
+            const response = await api('/api/live/manual', {
               method: 'POST',
               headers: { 'content-type': 'application/json' },
               body: JSON.stringify({ user, text: `烟花 ${content}` }),

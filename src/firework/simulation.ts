@@ -1,6 +1,7 @@
 import { rk4Step, TEXT_DRAG, TERMINAL_VY } from './physics';
 import {
   BURST_TIME,
+  type ColorId,
   GRAVITY,
   SHOW_DURATION,
   TARGET_TIME,
@@ -130,6 +131,7 @@ export class ShowSimulation {
   shells: FlyingShell[] = [];
   flash = 0;
   flashAge = 0;
+  flashColor?: ColorId;
   flashX = 0;
   flashY = 0;
   justBurst = false;
@@ -266,13 +268,16 @@ export class ShowSimulation {
     this.sparks = [];
     this.shells = [];
     this.flash = 0;
+    this.flashColor = undefined;
     this.shakeX = 0;
     this.shakeY = 0;
     if (!keepSmoke) this.smoke = [];
   }
 
   update(delta: number): void {
-    const dt = Math.min(0.05, Math.max(0, delta));
+    // Audio runs on wall time. Catch up missed frames using fixed physics steps.
+    const blessing = this.spec?.blessing;
+    const dt = Math.min(blessing ? this.spec!.duration - this.time : 0.05, Math.max(0, delta));
     if (!this.spec && !this.ambient) {
       this.updateSmoke(dt);
       // Keep the visible plume in the same framing until it has dispersed.
@@ -283,7 +288,7 @@ export class ShowSimulation {
     }
     this.accumulator += dt;
     let steps = 0;
-    while (this.accumulator >= DT && steps < 8) {
+    while (this.accumulator >= DT && (blessing || steps < 8)) {
       this.step(DT);
       this.accumulator -= DT;
       steps += 1;
@@ -387,6 +392,7 @@ export class ShowSimulation {
     const spec = this.spec;
     if (!spec) return;
     const origin = spec.centers?.[index];
+    this.flashColor = origin?.color;
     this.burstCore(origin?.x ?? 0, origin?.y ?? spec.burstY ?? 0);
     // All later inscriptions already have absolute spawn times in the same queue.
     if (index > 0) return;
@@ -477,7 +483,7 @@ export class ShowSimulation {
       x: free || this.spec?.centers ? star.x : origin?.x ?? 0,
       y: free || this.spec?.centers ? star.y : origin?.y ?? this.spec?.burstY ?? 0,
       z: 0,
-      ...(free ? spreadVelocity(star.vx, star.vy, star.seed) : { vx: star.vx, vy: star.vy, vz: 0 }),
+      ...(free && !star.flat ? spreadVelocity(star.vx, star.vy, star.seed) : { vx: star.vx, vy: star.vy, vz: 0 }),
       age: 0,
       life: star.life,
       size: star.size,
@@ -572,6 +578,7 @@ export class ShowSimulation {
         gravity: 0.5,
       });
     }
+    this.flashColor = sat.color;
     this.flash = Math.max(this.flash, sat.flare);
     this.flashAge = 0;
     this.flashX = sat.x;
@@ -618,9 +625,9 @@ export class ShowSimulation {
         }
         continue;
       }
-      if (this.ambient) this.stars[alive++] = star;
+      if (this.ambient || this.spec?.blessing) this.stars[alive++] = star;
       if (live && star.hold) {
-        const drift = smoothstep(TARGET_TIME - 0.1, TARGET_TIME + 0.95, star.age);
+        const drift = (this.spec?.blessing ? 0.42 : 1) * smoothstep(TARGET_TIME - 0.1, TARGET_TIME + 0.95, star.age);
         const wind = drift * (0.22 + 0.56 * (star.seed - 0.5));
         const fall = TERMINAL_VY - drift * (0.08 + 0.95 * ((star.seed * 13.7) % 1));
         star.x += wind * dt + (star.vx - wind) * travel;
@@ -661,7 +668,7 @@ export class ShowSimulation {
             : [1, 0.45 + this.rng() * 0.26, 0.12];
           this.addSpark(star.x, star.y, star.z,
             star.vx * 0.12 + (this.rng() - 0.5) * 0.15,
-            star.vy * 0.19, star.vz * 0.1, 0.18 + this.rng() * 0.36,
+            star.vy * 0.19, star.vz * 0.1, (this.spec?.blessing && star.kind === 'willow' ? 0.48 : 0.18) + this.rng() * 0.36,
             0.012 + this.rng() * 0.014, emberRgb,
             star.intensity * (0.22 + this.rng() * 0.35), 0.014, 0.075);
         }
@@ -722,7 +729,7 @@ export class ShowSimulation {
         }
       }
     }
-    if (this.ambient) this.stars.length = alive;
+    if (this.ambient || this.spec?.blessing) this.stars.length = alive;
     this.starIndex += dt;
   }
 
