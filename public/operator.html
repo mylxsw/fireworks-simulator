@@ -353,42 +353,9 @@
       }
 
       .input:focus,
-      select:focus,
-      .prefix-row:focus-within {
+      select:focus {
         border-color: rgba(255, 196, 107, 0.55);
         background: #0a101b;
-      }
-
-      .prefix-row {
-        display: flex;
-        align-items: stretch;
-        overflow: hidden;
-        border: 1px solid var(--line);
-        border-radius: 9px;
-        background: var(--panel-2);
-      }
-
-      .prefix {
-        display: flex;
-        align-items: center;
-        padding: 0 10px;
-        border-right: 1px solid var(--line);
-        color: var(--gold-soft);
-        font-family: var(--serif);
-        font-size: 12px;
-        letter-spacing: 0.06em;
-        white-space: nowrap;
-      }
-
-      .prefix-row .input {
-        height: 34px;
-        border: 0;
-        border-radius: 0;
-        background: transparent;
-      }
-
-      .prefix-row .input:focus-visible {
-        outline-offset: -2px;
       }
 
       .quick {
@@ -1378,26 +1345,31 @@
                   <span>观众昵称</span>
                   <input class="input" id="userInput" maxlength="24" value="测试观众" autocomplete="off" />
                 </label>
-                <div class="field">
-                  <label for="contentInput">弹幕内容</label>
-                  <div class="prefix-row">
-                    <span class="prefix" aria-hidden="true">烟花</span>
-                    <input
-                      class="input"
-                      id="contentInput"
-                      maxlength="12"
-                      placeholder="新年快乐"
-                      autocomplete="off"
-                    />
-                  </div>
-                </div>
+                <label class="field">
+                  <span>弹幕内容</span>
+                  <input
+                    class="input"
+                    id="contentInput"
+                    maxlength="12"
+                    placeholder="新年快乐"
+                    autocomplete="off"
+                  />
+                </label>
                 <button class="primary send-btn" id="sendBtn" type="submit">加入队列</button>
               </div>
               <div class="quick" id="quick">
+                <button type="button" data-text="暴富">暴富</button>
+                <button type="button" data-text="安康">安康</button>
                 <button type="button" data-text="新年快乐">新年快乐</button>
                 <button type="button" data-text="生日快乐">生日快乐</button>
                 <button type="button" data-text="平安喜乐">平安喜乐</button>
                 <button type="button" data-text="心想事成">心想事成</button>
+                <button type="button" data-text="岁岁常欢愉">岁岁常欢愉</button>
+                <button type="button" data-text="愿你万事顺遂">愿你万事顺遂</button>
+                <button type="button" data-text="新的一岁万事胜意">新的一岁万事胜意</button>
+                <button type="button" data-text="愿你被世界温柔以待">愿你被世界温柔以待</button>
+                <button type="button" data-text="所求皆如愿所行化坦途">所求皆如愿所行化坦途</button>
+                <button type="button" data-text="天天开心不止今天">天天开心不止今天</button>
               </div>
               <p class="feedback" id="feedback" role="status"></p>
             </form>
@@ -2649,24 +2621,22 @@
           }
 
           const submission = ++latestSubmission;
-          contentInput.value = '';
           contentInput.focus();
           setFeedback('正在加入队列…');
           try {
             const response = await api('/api/live/manual', {
               method: 'POST',
               headers: { 'content-type': 'application/json' },
-              body: JSON.stringify({ user, text: `烟花 ${content}` }),
+              body: JSON.stringify({ user, text: content }),
             });
             const data = await response.json().catch(() => ({}));
             if (!response.ok || !data.ok) {
               throw new Error(data.reason || '请重试');
             }
-            if (submission === latestSubmission) setFeedback(`已加入队列：烟花 ${content}`, 'ok');
+            if (submission === latestSubmission) setFeedback(`已加入队列：${content}`, 'ok');
           } catch (error) {
             console.error(error);
-            if (submission === latestSubmission && !contentInput.value) contentInput.value = content;
-            setFeedback(`「烟花 ${content}」加入失败：${error.message || '请重试'}`, 'error');
+            setFeedback(`「${content}」加入失败：${error.message || '请重试'}`, 'error');
           }
         });
 

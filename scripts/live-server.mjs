@@ -183,8 +183,31 @@ const DANMAKU_CONTENT_CLEAN_RE =
 const DANMAKU_EDGE_PUNCTUATION_RE =
   /^[\s，。！？、：；,.!?:;'"“”‘’（）()【】\[\]《》<>·—…\-~]+|[\s，。！？、：；,.!?:;'"“”‘’（）()【】\[\]《》<>·—…\-~]+$/gu;
 
-function parseDanmaku(value, { loose = false } = {}) {
+function finishDanmakuContent(content) {
+  if (!content) return { ok: false, reason: '请写一句祝福' };
+  if (BLOCKLIST.some((word) => content.includes(word))) {
+    return { ok: false, reason: '这句话不适合在直播间放' };
+  }
+
+  content = truncateGraphemes(content, MAX_TEXT).trim();
+  if (!content) {
+    return { ok: false, reason: '文字里没有可以放上天的字符' };
+  }
+  return { ok: true, content };
+}
+
+function parseDanmaku(value, { loose = false, direct = false } = {}) {
   const raw = normalizeDanmakuInput(value);
+  if (direct) {
+    const legacy = raw.match(/^#?\s*烟花(?:\s+|[:：,，]\s*)(.+)$/u);
+    const content = (legacy ? legacy[1] : raw)
+      .replace(/[\u0000-\u001f\u007f]/g, '')
+      .replace(DANMAKU_CONTENT_CLEAN_RE, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    return finishDanmakuContent(content);
+  }
+
   const match = raw.match(DANMAKU_COMMAND_RE);
   if (!match && !loose) {
     return { ok: false, reason: '格式不对，请发送「烟花 新年快乐」' };
@@ -201,16 +224,7 @@ function parseDanmaku(value, { loose = false } = {}) {
     content = content.replace(DANMAKU_EDGE_PUNCTUATION_RE, '').trim();
   }
 
-  if (!content) return { ok: false, reason: '请写一句祝福' };
-  if (BLOCKLIST.some((word) => content.includes(word))) {
-    return { ok: false, reason: '这句话不适合在直播间放' };
-  }
-
-  content = truncateGraphemes(content, MAX_TEXT).trim();
-  if (!content) {
-    return { ok: false, reason: '文字里没有可以放上天的字符' };
-  }
-  return { ok: true, content };
+  return finishDanmakuContent(content);
 }
 
 function normalizeWarmupEffects(value) {
@@ -981,9 +995,11 @@ async function handleApi(req, res, url) {
     try {
       const body = await readJson(req);
       const manual = pathname === '/api/live/manual';
-      const result = manual || await matchesDanmaku(body.text)
-        ? addMessage(body.user, body.text, { loose: !manual })
-        : { ok: false, reason: '弹幕未通过祝福审核或队列已满' };
+      const result = manual
+        ? addMessage(body.user, body.text, { direct: true })
+        : await matchesDanmaku(body.text)
+          ? addMessage(body.user, body.text, { loose: true })
+          : { ok: false, reason: '弹幕未通过祝福审核或队列已满' };
       respondJson(res, 200, result);
     } catch {
       respondJson(res, 400, { ok: false, reason: '请求内容无法解析' });

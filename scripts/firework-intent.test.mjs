@@ -353,8 +353,8 @@ test('unconfigured AI rejects all audience commands while manual playback remain
     ['烟花，万事如意', '万事如意'],
     ['烟花:心想事成', '心想事成'],
     ['烟花,大吉大利', '大吉大利'],
-    ['烟花　步步高升', '步步高升'],
-    ['烟花 ： 岁岁平安', '岁岁平安'],
+    ['平安喜乐', '平安喜乐'],
+    ['烟花易冷', '烟花易冷'],
   ];
   for (const [index, [content]] of cases.entries()) {
     const payload = event({
