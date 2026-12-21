@@ -1468,7 +1468,7 @@
             <div class="tabs" role="tablist" aria-label="直播设置分类">
               <button class="tab" id="tab-display" type="button" role="tab" aria-selected="true" aria-controls="panel-display">画面</button>
               <button class="tab" id="tab-warmup" type="button" role="tab" aria-selected="false" aria-controls="panel-warmup" tabindex="-1">暖场</button>
-              <button class="tab" id="tab-festival" type="button" role="tab" aria-selected="false" aria-controls="panel-festival" tabindex="-1">跨年</button>
+              <button class="tab" id="tab-festival" type="button" role="tab" aria-selected="false" aria-controls="panel-festival" tabindex="-1">倒计时</button>
               <button class="tab" id="tab-advanced" type="button" role="tab" aria-selected="false" aria-controls="panel-advanced" tabindex="-1">高级</button>
             </div>
             <div class="tab-panels">
@@ -1587,26 +1587,36 @@
                 <p class="hint" id="festivalClock"></p>
                 <form id="festivalForm">
                   <fieldset id="festivalFields" class="compact-fields">
-                    <label class="field wide"><span>跨年时刻 · 北京时间 UTC+8</span>
+                    <label class="field wide"><span>场景</span><select name="preset" required></select></label>
+                    <label class="field wide"><span>目标时刻 · 北京时间 UTC+8</span>
                       <input class="input" name="target" type="datetime-local" step="1" required></label>
                     <label class="field"><span>倒计时（秒）</span><input class="input" name="count" type="number" min="3" max="30" value="10" required></label>
                     <label class="field"><span>推流提前（秒）</span><input class="input" name="lead" type="number" min="0" max="30" value="0" required></label>
-                    <label class="field wide"><span>零点祝福</span><input class="input" name="title" maxlength="18" value="新年快乐" required></label>
-                    <label class="field wide"><span>愿我们所有人的愿望</span><input class="input" name="closing" maxlength="18" value="都能在新的一年实现" required></label>
-                    <label class="toggle">显示年份<input type="checkbox" name="year" checked></label>
+                    <label class="field"><span>主祝福</span><input class="input" name="title" maxlength="18" required></label>
+                    <label class="field"><span>副标题</span><input class="input" name="subtitle" maxlength="18" placeholder="姓名或寄语（选填）"></label>
+                    <details class="disclosure wide">
+                      <summary>开场与收尾</summary>
+                      <div class="compact-fields">
+                        <label class="field"><span>开场 · 上句</span><input class="input" name="opening" maxlength="18" required></label>
+                        <label class="field"><span>开场 · 下句</span><input class="input" name="invitation" maxlength="18" required></label>
+                        <label class="field"><span>收尾 · 上句</span><input class="input" name="ending" maxlength="18" required></label>
+                        <label class="field"><span>收尾 · 下句</span><input class="input" name="closing" maxlength="18" required></label>
+                      </div>
+                    </details>
+                    <label class="toggle">副标题显示年份<input type="checkbox" name="year"></label>
                     <label class="toggle">观众合燃<input type="checkbox" name="crowd" checked></label>
                     <label class="field"><span>最多人数</span><input class="input" name="limit" type="number" min="1" max="100" value="100" required></label>
                     <label class="field"><span>回溯（分钟）</span><input class="input" name="minutes" type="number" min="1" max="60" value="60" required></label>
                     <label class="field"><span>合燃（秒）</span><input class="input" name="duration" type="number" min="8" max="20" value="10" required></label>
                     <p class="hint">倒计时优先，每人一朵。个人排队保留。</p>
                   </fieldset>
-                  <button class="primary" id="festivalBook" type="submit">预约跨年演出</button>
+                  <button class="primary" id="festivalBook" type="submit">预约倒计时演出</button>
                   <div class="controls" id="festivalPreview">
                     <select aria-label="彩排人数" name="samples"><option value="100">模拟 100 人</option><option value="50">模拟 50 人</option><option value="10">模拟 10 人</option><option value="0">无人</option></select>
                     <button type="button" id="shortPreview">从 5 秒开始</button>
                     <button type="button" id="fullPreview" class="accent">完整彩排</button>
                   </div>
-                  <p class="hint">彩排在新窗口播放，不影响直播。正式演出按服务器时间自动开始，暂停不会延后零点。</p>
+                  <p class="hint">彩排在新窗口播放，不影响直播。正式演出按服务器时间自动开始，暂停不会延后点火。</p>
                   <p class="feedback" role="status" id="festivalFeedback"></p>
                 </form>
               </div>
@@ -2197,7 +2207,7 @@
           if (!now) {
             const empty = document.createElement('span');
             empty.className = 'now-empty';
-            empty.textContent = state.paused ? '播放已暂停' : festivalActive() ? '跨年演出 · ' + state.festival.title : '暂无演出';
+            empty.textContent = state.paused ? '播放已暂停' : festivalActive() ? '倒计时演出 · ' + state.festival.title : '暂无演出';
             nowBox.appendChild(empty);
             skipBtn.disabled = true;
             return;
@@ -2252,7 +2262,7 @@
             return;
           }
           if (!state.nowPlaying && state.festival && state.festival.start - Date.now() - serverOffset <= (state.nextRoundSeconds + 2) * 1000) {
-            info.textContent = state.paused ? '暂停中' : '跨年演出结束后继续排队 · 约 ' +
+            info.textContent = state.paused ? '暂停中' : '倒计时演出结束后继续排队 · 约 ' +
               Math.max(0, Math.ceil((state.festival.end - Date.now() - serverOffset) / 1000)) + ' 秒';
             return;
           }
@@ -2584,7 +2594,40 @@
         const festivalForm = $('festivalForm');
         const fields = festivalForm.elements;
         const beijing = ms => new Date(ms + 8 * 3600000).toISOString().slice(0, 19);
-        fields.target.value = (Number(beijing(Date.now()).slice(0, 4)) + 1) + '-01-01T00:00:00';
+        const scriptKeys = ['opening', 'invitation', 'title', 'ending', 'closing'];
+        let automaticTime = '';
+        const drafts = new Map();
+        let currentPreset;
+        function choosePreset() {
+          if (currentPreset) drafts.set(currentPreset, {
+            ...Object.fromEntries(scriptKeys.map(key => [key, fields[key].value])),
+            year: fields.year.checked, subtitle: fields.subtitle.value,
+          });
+          currentPreset = fields.preset.value;
+          const preset = drafts.get(currentPreset) ?? state.countdownPresets[currentPreset];
+          fields.subtitle.value = preset.subtitle ?? '';
+          for (const key of scriptKeys) fields[key].value = preset[key];
+          fields.year.checked = preset.year;
+          if (fields.target.value === automaticTime) {
+            const now = Date.now() + serverOffset;
+            const nextHour = Math.ceil((now + 120000) / 3600000) * 3600000;
+            const target = fields.preset.value === 'newYear'
+              ? (Number(beijing(now).slice(0, 4)) + 1) + '-01-01T00:00:00' : beijing(nextHour);
+            fields.target.value = target;
+            automaticTime = fields.target.value;
+          }
+          updateSubtitle();
+        }
+        function updateSubtitle() {
+          fields.subtitle.disabled = fields.year.checked;
+          fields.subtitle.placeholder = fields.year.checked ? '自动使用目标年份' : '姓名或寄语（选填）';
+        }
+        fields.preset.onchange = choosePreset;
+        fields.year.onchange = updateSubtitle;
+        festivalForm.addEventListener('invalid', e => {
+          const group = e.target.closest('details');
+          if (group) group.open = true;
+        }, true);
         let activeBooking;
         let serverOffset = 0;
         let screenInfo = '';
@@ -2604,7 +2647,8 @@
         function festivalOptions() {
           return {
             target: Date.parse(fields.target.value + '+08:00'),
-            title: fields.title.value, closing: fields.closing.value,
+            preset: fields.preset.value, subtitle: fields.year.checked ? '' : fields.subtitle.value.trim(),
+            ...Object.fromEntries(scriptKeys.map(key => [key, fields[key].value])),
             year: fields.year.checked, crowd: fields.crowd.checked,
             count: +fields.count.value, lead: +fields.lead.value, limit: +fields.limit.value,
             minutes: +fields.minutes.value, duration: +fields.duration.value, samples: +fields.samples.value,
@@ -2612,6 +2656,12 @@
         }
         function festivalStatus() {
           const f = state.festival;
+          if (!fields.preset.options.length && state.countdownPresets) {
+            for (const [id, preset] of Object.entries(state.countdownPresets)) {
+              fields.preset.add(new Option(preset.name, id));
+            }
+            choosePreset();
+          }
           for (const key of ['minutes', 'duration', 'limit', 'samples']) fields[key].disabled = !fields.crowd.checked;
           const now = Date.now() + serverOffset;
           const left = f ? Math.ceil((f.zero - now) / 1000) : 0;
@@ -2624,12 +2674,14 @@
           if (f?.id === activeBooking) return;
           activeBooking = f?.id;
           $('festivalFields').disabled = Boolean(f);
-          $('festivalBook').textContent = !f ? '预约跨年演出' : '取消跨年演出';
+          $('festivalBook').textContent = !f ? '预约倒计时演出' : '取消倒计时演出';
+          if (f) currentPreset = f.preset;
           if (f) for (const key of Object.keys(festivalOptions())) {
             if (key === 'samples') continue;
             if (typeof f[key] === 'boolean') fields[key].checked = f[key];
             else fields[key].value = key === 'target' ? beijing(f.target) : f[key];
           }
+          updateSubtitle();
         }
         fields.crowd.onchange = festivalStatus;
         setInterval(festivalStatus, 1000);
@@ -2637,12 +2689,12 @@
           e.preventDefault();
           const f = state.festival;
           const options = festivalOptions();
-          if (!confirm(f ? '取消本次跨年演出并恢复普通播放？' :
-            '确认预约 ' + beijing(options.target).replace('T', ' ') + '（北京时间），提前 ' + options.lead + ' 秒点火？')) return;
+          if (!confirm(f ? '取消本次倒计时演出并恢复普通播放？' :
+            '确认预约「' + options.title + '」于 ' + beijing(options.target).replace('T', ' ') + '（北京时间），提前 ' + options.lead + ' 秒点火？')) return;
           $('festivalBook').disabled = true;
           $('festivalFeedback').textContent = '';
           try {
-            const response = await api('/api/live/new-year', { method: 'POST', body: JSON.stringify(f ? { cancel: f.id } : options) });
+            const response = await api('/api/live/countdown', { method: 'POST', body: JSON.stringify(f ? { cancel: f.id } : options) });
             const data = await response.json();
             if (!data.ok) $('festivalFeedback').textContent = data.reason || '操作失败';
             await loadState();

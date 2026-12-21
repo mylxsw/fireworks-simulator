@@ -921,7 +921,7 @@ async function bootstrap(): Promise<void> {
     try {
       const options = JSON.parse(decodeURIComponent(location.hash.slice(1)));
       const [snapshot, sample] = await Promise.all([
-        api('/api/live/state'), postJSON('/api/live/new-year', { ...options, preview: true }), ensureRenderer(),
+        api('/api/live/state'), postJSON('/api/live/countdown', { ...options, preview: true }), ensureRenderer(),
       ]);
       if (!snapshot.ok || !sample?.ok) throw new Error();
       const { city, soundEnabled, showNickname, sfx } = await snapshot.json();

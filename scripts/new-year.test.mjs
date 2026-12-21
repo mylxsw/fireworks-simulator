@@ -70,3 +70,36 @@ test('no eligible participants, cutoff, shortened show and disabled crowd', () =
   assert.equal(event.people, null);
   assert.equal(program({ ...config, samples: 0 }, 0, true).people.length, 0);
 });
+
+test('countdown presets support arbitrary times, names, rehearsal and custom copy', () => {
+  const { title, year, closing, ...timing } = config;
+  timing.target = Date.parse('2027-06-03T18:32:14+08:00');
+  for (const preset of ['custom', 'birthday', 'holiday', 'newYear']) {
+    const options = { ...timing, preset, subtitle: '小满', samples: 10 };
+    const event = program(options, 0);
+    assert.equal(event.zero, timing.target - 4000);
+    assert.equal(event.year, preset === 'newYear');
+    assert.equal(event.subtitle, '小满');
+    const sample = program(options, 0, true);
+    assert.equal(sample.title, event.title);
+    if (preset !== 'newYear') assert.doesNotMatch(JSON.stringify(sample), /新年|跨年|新的一年/);
+  }
+  const custom = { ...timing, preset: 'holiday', opening: '今夜月圆', title: '中秋快乐', closing: '千里共婵娟' };
+  assert.equal(program(custom, 0).title, '中秋快乐');
+  for (const bad of [{ preset: 'oops' }, { opening: '  ' }, { subtitle: '长'.repeat(19) }]) {
+    assert.throws(() => program({ ...custom, ...bad }, 0));
+  }
+});
+
+test('legacy bookings retain time and title, new bookings survive restart', () => {
+  const legacy = { ...config, id: 'old', zero: config.target - 4000, end: config.target + 21000, title: '新春如意' };
+  let saved = { event: legacy };
+  const restore = () => createNewYear({ saved, now: () => 0, save: value => { saved = value; } });
+  const show = restore();
+  assert.equal(show.snapshot(true).preset, 'newYear');
+  assert.equal(show.snapshot(true).title, legacy.title);
+  assert.equal(show.snapshot(true).zero, legacy.zero);
+  show.configure({ cancel: legacy.id });
+  show.configure({ ...config, preset: 'birthday', year: false, title: '生日快乐', subtitle: '小满' });
+  assert.deepEqual(restore().snapshot(true), show.snapshot(true));
+});

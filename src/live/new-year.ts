@@ -5,7 +5,11 @@ export interface Festival {
   end: number;
   target: number;
   count: number;
+  opening: string;
+  invitation: string;
   title: string;
+  subtitle: string;
+  ending: string;
   year: boolean;
   closing: string;
   crowd: boolean;
@@ -298,8 +302,8 @@ export class NewYearScene {
     const intro = t + count + 5;
     if (intro < 5) {
       this.shell(-count - 4, .5, .36, .22, gold, 2.5);
-      this.wordBurst('这一年，辛苦了。', .5, .36, .09, .88, intro - 1, 4);
-      this.wordBurst('一起迎接新的一年', .5, .49, .058, .76, intro - 1.3, 3.7, ivory, .36);
+      this.wordBurst(event.opening, .5, .36, .09, .88, intro - 1, 4);
+      this.wordBurst(event.invitation, .5, .49, .058, .76, intro - 1.3, 3.7, ivory, .36);
     }
     for (let i = Math.min(count, left + 2); i >= Math.max(2, left - 1); i--) {
       const color = i <= 3 ? gold : colors[Math.floor((count - i) / count * 5)];
@@ -322,12 +326,14 @@ export class NewYearScene {
       const stage = Math.floor(t / 2);
       const tint = [gold, '#ff83ab', gold][stage];
       this.wordBurst(event.title, .5, .345, .185, .89, t % 2, 2, tint);
-      if (event.year) this.wordBurst(String(new Date(event.target + 8 * 3600000).getUTCFullYear()), .5, .535, .088, .55, t % 2, 2, ivory, .345);
+      const subtitle = event.year ? String(new Date(event.target + 8 * 3600000).getUTCFullYear()) : event.subtitle;
+      if (subtitle) this.wordBurst(subtitle, .5, .535, .088, .55, t % 2, 2, ivory, .345);
     }
     if (event.crowd) this.shell(6, .5, .34, .18, ivory, 1.6);
     if (event.crowd && t >= 6 && t < 9) {
       const n = event.people?.length;
-      this.wordBurst(n ? '来自 ' + n + ' 位朋友的新年祝福' : '愿新年，常有好事发生', .5, .34, .08, .89, t - 6, 3);
+      const message = n ? '来自 ' + n + ' 位朋友的祝福' : '愿美好如期而至';
+      this.wordBurst(message, .5, .34, .08, .89, t - 6, 3);
       this.wordBurst('此刻，一起绽放', .5, .47, .06, .72, t - 6.2, 2.8, ivory, .34);
     }
     if (event.crowd && t >= 8 && t < finale + 3) {
@@ -337,7 +343,7 @@ export class NewYearScene {
     this.shell(finale, .5, .31, .34, gold, 4, true);
     this.shell(finale + 2, .5, .35, .21, gold, 2);
     if (t >= finale + 2) {
-      this.wordBurst('愿我们所有人的愿望', .5, .35, .089, .91, t - finale - 2, 5);
+      this.wordBurst(event.ending, .5, .35, .089, .91, t - finale - 2, 5);
       this.wordBurst(event.closing, .5, .48, .089, .91, t - finale - 2.4, 4.6, ivory, .35);
     }
   }

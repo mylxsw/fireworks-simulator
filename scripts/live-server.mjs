@@ -1,4 +1,4 @@
-import { createNewYear, program } from './new-year.mjs';
+import { countdownPresets, createNewYear, program } from './new-year.mjs';
 import { planBlessings } from './blessing.mjs';
 import { createServer } from 'node:http';
 import { createReadStream, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
@@ -153,7 +153,7 @@ if (existsSync(festivalFile)) {
     }
     savedFestival = data;
   } catch {
-    console.warn('[跨年] 预约文件无法读取');
+    console.warn('[倒计时] 预约文件无法读取');
   }
 }
 if (savedFestival.event?.end > Date.now() && savedFestival.waiting) {
@@ -181,7 +181,7 @@ function persistFestival(force = false) {
     festival.flush(force);
     storageError = false;
   } catch {
-    if (!storageError) console.warn('[跨年] 无法保存预约和祝福');
+    if (!storageError) console.warn('[倒计时] 无法保存预约和祝福');
     storageError = true;
   }
 }
@@ -409,6 +409,7 @@ function lastLaunchDelay() {
 function statePayload() {
   return {
     type: 'state',
+    countdownPresets,
     festival: festival.snapshot(state.showNickname),
     storageError,
     ...(festival.scheduled() ? {
@@ -490,7 +491,7 @@ function enqueueShow(body) {
     index: 0,
   };
   if (body.when === 'now') {
-    if (festival.reserved(9)) return { ok: false, reason: '跨年演出已留场，请加入特效队列' };
+    if (festival.reserved(9)) return { ok: false, reason: '倒计时演出已留场，请加入特效队列' };
     // Playing now also lifts a pause, otherwise no display could claim the show.
     state.paused = false;
     skipShow();
@@ -593,7 +594,7 @@ function applyControl(body) {
       break;
     }
     case 'play':
-      if (festival.reserved(planBlessings(settings, state.queue.length || 1).seconds + 2)) return { ok: false, reason: '跨年演出已留场' };
+      if (festival.reserved(planBlessings(settings, state.queue.length || 1).seconds + 2)) return { ok: false, reason: '倒计时演出已留场' };
       if (state.nowPlaying || !state.queue.length) return { ok: false, reason: '只能在空闲时立即开播待播批次' };
       state.paused = false;
       broadcast({ type: 'play' });
@@ -1047,7 +1048,7 @@ async function handleApi(req, res, url) {
     return;
   }
 
-  if (pathname === '/api/live/new-year' && req.method === 'POST') {
+  if (['/api/live/countdown', '/api/live/new-year'].includes(pathname) && req.method === 'POST') {
     try {
       const body = await readJson(req);
       if (body.preview) {

@@ -4,21 +4,52 @@ const hour = 3600_000;
 const range = (n, min, max) => Number.isInteger(n) && n >= min && n <= max;
 const line = value => typeof value === 'string' && value.trim() && Array.from(value).length <= 18 && !/[\u0000-\u001f]/.test(value);
 
+export const countdownPresets = {
+  custom: { name: '自定义', opening: '这一刻，与你分享', invitation: '一起倒数吧', title: '美好如约而至',
+    ending: '愿此刻的星光', closing: '照亮每一段旅程', year: false },
+  birthday: { name: '生日', opening: '今天，你是主角', invitation: '闭上眼睛，许个愿吧', title: '生日快乐',
+    ending: '愿你岁岁有欢喜', closing: '年年都自在', year: false },
+  holiday: { name: '节日', opening: '今夜，烟花为你而开', invitation: '一起庆祝吧', title: '节日快乐',
+    ending: '愿你与牵挂的人', closing: '常相聚，常欢喜', year: false },
+  newYear: { name: '跨年', opening: '这一年，辛苦了。', invitation: '一起迎接新的一年', title: '新年快乐',
+    ending: '愿我们所有人的愿望', closing: '都能在新的一年实现', year: true },
+};
+
+// Bookings made before scene selection existed were all New Year shows.
+function countdownCopy(input) {
+  const preset = input.preset === undefined ? 'newYear' : input.preset;
+  if (typeof preset !== 'string' || !Object.hasOwn(countdownPresets, preset)) throw new Error('未知倒计时场景');
+  const defaults = countdownPresets[preset];
+  const result = { preset };
+  for (const key of ['opening', 'invitation', 'title', 'ending', 'closing']) {
+    const value = input[key] === undefined ? defaults[key] : input[key];
+    if (!line(value)) throw new Error('每行祝福请填写 1–18 个字');
+    result[key] = value.trim();
+  }
+  const subtitle = input.subtitle ?? '';
+  if (subtitle !== '' && !line(subtitle)) throw new Error('副标题最多 18 个字');
+  result.subtitle = subtitle.trim();
+  return result;
+}
+
 export function program(input, now, rehearsal = false) {
-  const { target, lead, count, title, closing, year, crowd, limit, minutes, duration } = input;
+  const copy = countdownCopy(input);
+  const { target, lead, count, year = countdownPresets[copy.preset].year, crowd, limit, minutes, duration } = input;
   if (!range(count, 3, 30) || !range(lead, 0, 30) || !range(limit, 1, 100) ||
-      !range(minutes, 1, 60) || !range(duration, 8, 20) || !line(title) || !line(closing) ||
+      !range(minutes, 1, 60) || !range(duration, 8, 20) ||
       typeof year !== 'boolean' || typeof crowd !== 'boolean' || !range(target, 1, 8640000000000000)) {
-    throw new Error('请检查跨年时间、文案与参数范围');
+    throw new Error('请检查倒计时时间与参数范围');
   }
   const zero = rehearsal ? now + (input.short ? 5 : count + 5) * 1000 : target - lead * 1000;
   const start = zero - (count + 5) * 1000;
   if (!rehearsal && start <= now) throw new Error('时间太近，请留出倒计时、提前量和 5 秒开场');
   const end = zero + (crowd ? 15 + duration : 12) * 1000;
-  const event = { id: randomUUID(), target, lead, count, title: title.trim(), closing: closing.trim(),
+  const event = { id: randomUUID(), target, lead, count, ...copy,
     year, crowd, limit, minutes, duration, zero, start, end, people: null };
   if (rehearsal) {
-    const samples = ['愿家人健康', '新的一年万事顺意', '平安喜乐', '所愿皆成', '我们毕业啦', '愿你一路有光'];
+    const samples = copy.preset === 'birthday'
+      ? ['生日快乐', '永远开心', '愿你天天有惊喜', '所愿皆成', '健康快乐', '愿你一路有光']
+      : ['愿家人健康', '万事顺意', '平安喜乐', '所愿皆成', '天天开心', '愿你一路有光'];
     event.people = Array.from({ length: crowd && [10, 50, 100].includes(input.samples) ? input.samples : 0 },
       (_, i) => ({ user: '彩排观众' + (i + 1), text: samples[i % samples.length] }));
   }
@@ -43,8 +74,16 @@ export function selectPeople(history, event) {
 
 export function createNewYear({ saved = {}, now = Date.now, save, blocked }) {
   let event = saved.event ?? null;
+  if (event) {
+    try {
+      event = { ...event, ...countdownCopy(event) };
+    } catch {
+      console.warn('[倒计时] 预约文案无法读取，已停用该预约');
+      event = null;
+    }
+  }
   let history = (saved.history ?? []).filter(item => !blocked(item.text));
-  let dirty = history.length !== (saved.history?.length ?? 0);
+  let dirty = Boolean(saved.event && !event) || history.length !== (saved.history?.length ?? 0);
   function prune() {
     const cutoff = now() - hour;
     // Keep the full lookback available through the six-second review grace period.
