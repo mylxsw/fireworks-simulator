@@ -892,7 +892,7 @@ function drawText(
   ctx: CanvasRenderingContext2D,
   text: string,
   font: TextFont,
-  layout: TextLayout,
+  layout: TextLayout | 'lines',
 ): void {
   ctx.fillStyle = '#ffffff';
   ctx.strokeStyle = '#ffffff';
@@ -900,11 +900,12 @@ function drawText(
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
 
-  const paragraphs = splitTextLines(text);
+  // Countdown scripts already specify line breaks, including the signature.
+  const paragraphs = layout === 'lines' ? text.split('\n').filter(Boolean) : splitTextLines(text);
   if (!paragraphs.length) return;
 
-  if (layout === 'row') {
-    const lines = paragraphs.length > 1 ? paragraphs : splitRowLines(ctx, paragraphs[0], font);
+  if (layout === 'row' || layout === 'lines') {
+    const lines = layout === 'lines' || paragraphs.length > 1 ? paragraphs : splitRowLines(ctx, paragraphs[0], font);
     textFont(ctx, 100, font);
     let maxWidth = 1;
     for (const line of lines) {
@@ -1007,7 +1008,7 @@ function drawText(
   });
 }
 
-function sampleDots(text: string, font: TextFont, layout: TextLayout, limit: number, fillDotBudget: boolean): StrokePoint[] {
+function sampleDots(text: string, font: TextFont, layout: TextLayout | 'lines', limit: number, fillDotBudget: boolean): StrokePoint[] {
   const canvas = document.createElement('canvas');
   canvas.width = TEXT_W;
   canvas.height = TEXT_H;
@@ -1064,7 +1065,7 @@ function sampleDots(text: string, font: TextFont, layout: TextLayout, limit: num
 export function buildTextPreset(
   text: string,
   font: TextFont,
-  layout: TextLayout,
+  layout: TextLayout | 'lines',
   color: ColorId,
   kind: StarKind,
   dotLimit = 1400,

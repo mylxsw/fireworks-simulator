@@ -173,20 +173,39 @@ export class ShowSimulation {
     this.spec = spec;
     this.satellites = spec.satellites.map((sat) => ({ spec: sat, fired: false }));
 
+    this.addShells(spec, 0);
+  }
+
+  // A timed production can learn its participants after the first launch.
+  // Append in launch order without resetting the camera, stars, smoke or light.
+  queueLive(spec: FireworkSpec, launchAt: number): void {
+    if (!this.spec?.blessing || !this.spec.centers || !spec.centers) throw new Error('missing live timeline');
+    this.spec.centers.push(...spec.centers);
+    this.addShells(spec, launchAt);
+    const burst = launchAt + spec.burstTime;
+    for (const star of spec.stars) this.pending.push({ at: burst + star.delay, star });
+    this.pending.sort((a, b) => a.at - b.at);
+    for (const sat of spec.satellites) {
+      const delay = burst - this.spec.burstTime + sat.delay;
+      this.satellites.push({ spec: { ...sat, delay }, fired: false });
+    }
+  }
+
+  private addShells(spec: FireworkSpec, launchAt: number): void {
     const initial = this.makeShell();
     const centers = spec.centers ?? [{ x: 0, y: spec.burstY ?? 0, delay: 0 }];
-    this.shells = centers.map(center => ({
+    for (const center of centers) this.shells.push({
       ...initial,
       x: center.x * 0.55,
       // Live text sheds no rising shell; staged shows keep theirs.
       intensity: spec.centers && spec.burstY !== undefined ? 0 : initial.intensity,
       targetX: center.x,
       targetY: center.y,
-      launchAt: center.delay,
+      launchAt: launchAt + center.delay,
       flightTime: spec.burstTime,
       coastTime: spec.coastTime ?? 0,
       trailCutoff: spec.centers ? 0.14 : 0.47,
-    }));
+    });
   }
 
   startAmbient(reducedMotion: boolean, groundY: number, keepSmoke = false): void {

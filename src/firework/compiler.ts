@@ -456,17 +456,28 @@ function bloom(x: number, y: number, delay: number, radius: number, gold: boolea
   return stars;
 }
 
-export function combineLiveShows(parts: FireworkSpec[], aspect: number, timing?: BlessingTiming): FireworkSpec {
+export interface BurstPlacement {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  radius: number;
+  life?: number;
+  color?: ColorId;
+}
+
+export function combineLiveShows(parts: FireworkSpec[], aspect: number, timing?: BlessingTiming,
+  placement?: BurstPlacement): FireworkSpec {
   if (!parts.length) throw new Error('empty-show');
   if (!timing) return parts[0]; // Idle warm-up.
   const { offsets, bursts, petals, finale } = timing;
   const solo = parts.length === 1;
   const sweep = Math.min(1, aspect / 0.56);
-  const radius = [0, 0.72, 1, 1.25][timing.scale] * (solo ? 1 : 0.76);
+  const radius = placement?.radius ?? [0, 0.72, 1, 1.25][timing.scale] * (solo ? 1 : 0.76);
   const burstTime = bursts[0];
   const centers = parts.map((_, i) => ({
-    x: solo ? 0 : (i % 2 ? 1 : -1) * (aspect < 0.9 ? 0.46 * sweep : 2.8),
-    y: solo ? 1.15 : i % 2 ? -0.9 : 2.85,
+    x: placement?.x ?? (solo ? 0 : (i % 2 ? 1 : -1) * (aspect < 0.9 ? 0.46 * sweep : 2.8)),
+    y: placement?.y ?? (solo ? 1.15 : i % 2 ? -0.9 : 2.85),
     delay: bursts[i] - burstTime, color: 'white' as ColorId,
   }));
   const satellites: SatelliteSpec[] = [];
@@ -480,24 +491,26 @@ export function combineLiveShows(parts: FireworkSpec[], aspect: number, timing?:
     const cx = (Math.min(...xs) + Math.max(...xs)) / 2;
     const cy = (Math.min(...ys) + Math.max(...ys)) / 2;
     const halfWidth = Math.max(0.1, Math.max(...xs) - cx);
-    const fit = Math.min(solo ? 1.1 : 0.88, (solo ? 3.45 : 2.72) * sweep / halfWidth,
-      (solo ? 2 : 1.4) / Math.max(0.1, Math.max(...ys) - cy));
+    const halfHeight = Math.max(0.1, Math.max(...ys) - cy);
+    const fit = placement ? Math.min(placement.width / (2 * halfWidth), placement.height / (2 * halfHeight))
+      : Math.min(solo ? 1.1 : 0.88, (solo ? 3.45 : 2.72) * sweep / halfWidth,
+        (solo ? 2 : 1.4) / halfHeight);
     const inks: ColorId[] = ['blue', 'violet', 'pink', 'red', 'orange'];
     offsets.forEach((offset, stage) => {
       const delay = center.delay + offset;
       const silver = offsets.length === 3 && stage === 0;
       const last = stage === offsets.length - 1;
       const gold = last && finale;
-      const tint = silver ? 'white' : gold ? 'gold' : 'pink';
+      const tint = placement?.color ?? (silver ? 'white' : gold ? 'gold' : 'pink');
       if (stage === 0) center.color = tint;
       else satellites.push({ x, y, delay, flare: 1.1, stars: [], color: tint });
       for (const dot of dots) {
         const ink = inks[Math.min(4, Math.floor((dot.x - cx) / halfWidth * 2.49 + 2.5))];
         const v = textVelocity((dot.x - cx) * fit, (dot.y - cy) * fit);
         stars.push({ ...dot, x, y, vx: v.x, vy: v.y, delay: delay + dot.delay * 0.45,
-          rgb: silver ? [0.68, 0.82, 1] : gold ? [1, 0.81, 0.46] : COLOR_BY_ID[ink].rgb,
-          size: dot.size * Math.max(0.62, fit) * (silver ? 0.84 : 1),
-          life: (last ? 2.42 : 2.04) + dot.seed * 0.35 });
+          rgb: placement?.color ? COLOR_BY_ID[placement.color].rgb : silver ? [0.68, 0.82, 1] : gold ? [1, 0.81, 0.46] : COLOR_BY_ID[ink].rgb,
+          size: dot.size * Math.max(0.62, Math.min(1.25, fit)) * (silver ? 0.84 : 1),
+          life: placement?.life ? placement.life * (.89 + dot.seed * .11) : (last ? 2.42 : 2.04) + dot.seed * 0.35 });
       }
       if (!silver && petals && (!last || offsets.length === 1 || !finale)) {
         stars.push(...bloom(x, y, delay, radius, false, part.seed));

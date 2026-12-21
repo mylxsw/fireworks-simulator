@@ -1,4 +1,4 @@
-import { NewYearScene, type Festival } from './new-year';
+import { CountdownScene, type Festival } from './new-year';
 import './live.css';
 import { AmbientFireworks } from './ambient-fireworks';
 import { BACKDROPS, DEFAULT_BACKDROP, type BackdropSpec } from '../backdrops';
@@ -403,7 +403,7 @@ function updateChrome(): void {
   updateSoundHint();
 }
 
-let festivalScene: NewYearScene | null = null;
+let festivalScene: CountdownScene | null = null;
 let festivalFrame = 0;
 let preloadedCity: BackdropSpec | null = null;
 let festivalTimer = 0;
@@ -441,7 +441,10 @@ function festivalTick(): void {
     syncFestival();
     return;
   }
-  festivalScene.draw(event, serverTime(), selectedCity().horizon);
+  if (renderer && app.dataset.rendered) {
+    festivalScene.advance(event, serverTime());
+    renderer.render(sim, ambientSim);
+  }
   festivalFrame = requestAnimationFrame(festivalTick);
 }
 
@@ -451,24 +454,31 @@ function syncFestival(): void {
   if (!state.paused && event && reserving(0)) {
     if (festivalScene) return;
     stopPlayback();
-    const scene = festivalScene = new NewYearScene((level, note) => audio.festivalBeat(level, note));
-    app.append(scene.canvas);
+    const scene = festivalScene = new CountdownScene(sim, ambientSim, selectedCity().launchY,
+      reducedMotion, resolveTextFont(state.textFont), state.textDensity / 100,
+      (level, note) => audio.festivalBeat(level, note));
     app.dataset.festival = '1';
     const city = selectedCity();
     void ensureRenderer().then(async instance => {
-      if (!instance || festivalScene !== scene) return;
+      if (festivalScene !== scene) return;
+      if (!instance) throw new Error('WebGL unavailable');
       await instance.setBackdrop(city, () => festivalScene === scene);
       if (festivalScene !== scene) return;
       sceneCity = city;
-      instance.render(sim);
       app.dataset.rendered = '1';
-    }).catch(console.error);
+    }).catch(error => {
+      if (festivalScene !== scene) return;
+      console.error(error);
+      delete app.dataset.festival;
+      showNotice('倒计时画面加载失败，请刷新重试', true);
+    });
     festivalTick();
     return;
   }
   if (festivalScene) {
     cancelAnimationFrame(festivalFrame);
-    festivalScene.canvas.remove();
+    sim.end();
+    ambientSim.end();
     festivalScene = null;
     delete app.dataset.festival;
     delete app.dataset.rendered;
@@ -477,6 +487,7 @@ function syncFestival(): void {
     updateChrome();
     syncAmbient();
     syncWarmup();
+    hideNotice();
     if (rehearsal) showNotice('彩排结束 · 刷新可重播', true);
     else if (!state.paused) scheduleNext(0);
   }
@@ -924,11 +935,11 @@ async function bootstrap(): Promise<void> {
         api('/api/live/state'), postJSON('/api/live/countdown', { ...options, preview: true }), ensureRenderer(),
       ]);
       if (!snapshot.ok || !sample?.ok) throw new Error();
-      const { city, soundEnabled, showNickname, sfx } = await snapshot.json();
+      const { city, soundEnabled, showNickname, sfx, textDensity, textFont, mainBrightness, ambientBrightness } = await snapshot.json();
       const { festival } = await sample.json();
       if (!showNickname) for (const person of festival.people) person.user = '';
       clock = (options.short ? festival.zero - 5000 : festival.start) - performance.now();
-      applyState({ ...state, city, soundEnabled, showNickname, sfx, festival });
+      applyState({ ...state, city, soundEnabled, showNickname, sfx, festival, textDensity, textFont, mainBrightness, ambientBrightness });
     } catch { showNotice('彩排加载失败，请检查配置', true); }
     return;
   }
