@@ -378,7 +378,7 @@ function updateChrome(): void {
         ? `还有 ${state.shows.length} 个特效排队`
         : '特效烟花';
     } else if (warmupPlaying) {
-      liveNowUser.textContent = '发一句祝福，排队放烟花';
+      liveNowUser.textContent = '发一句祝福，燃放你的烟花';
       liveNowText.textContent = livePlaying.text;
       liveNowMeta.textContent = state.queue.length
         ? `已有 ${state.queue.length} 条弹幕等待播放`
