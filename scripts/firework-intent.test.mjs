@@ -276,6 +276,7 @@ async function startMockTypeSafe() {
         '愿妈妈身体健康': 0.96,
         '烟花 平安喜乐': 0.95,
         '新年快乐': 0.96,
+        '新年快乐呀': 0.96,
         '大家晚上好': 0.04,
         '帮我放个🫰': 0.91,
       };
@@ -391,6 +392,7 @@ test('unconfigured AI rejects all audience commands while manual playback remain
     method: 'POST', body: JSON.stringify(body),
   })).json();
   const settings = values => post('control', { action: 'settings', settings: values });
+  assert.deepEqual(await post('messages', { text: '烟花 平安喜乐' }), { ok: false, reason: 'AI 未配置' });
   const show = await post('next');
   assert.deepEqual(show.members.map(m => m.text), cases.slice(0, 5).map(([_, text]) => text));
   assert.equal(JSON.stringify(show).includes('userKey'), false);
@@ -468,7 +470,7 @@ test('live server classifies arbitrary danmaku with Jev including legacy command
       LIVE_HOST: '127.0.0.1',
       LIVE_TOKEN: '',
       LIVE_MAX_QUEUE: '30',
-      LIVE_BLOCKLIST: '',
+      LIVE_BLOCKLIST: '屏蔽样例',
       LIVE_PUBLIC_URL: 'https://live.example.test',
       LIVE_DANMAKU_MODE: 'dyhub',
       TYPESAFE_API_URL: typeSafe.base,
@@ -616,11 +618,45 @@ test('live server classifies arbitrary danmaku with Jev including legacy command
   const submit = async text => (await fetch(base + '/api/live/messages', {
     method: 'POST', body: JSON.stringify({ user: '观众', text }),
   })).json();
-  assert.equal((await submit('烟花 加群领红包')).ok, false);
-  assert.equal((await submit('超时祝福')).ok, false);
+  const before = typeSafe.requests.length;
+  assert.match((await submit('今天是个好日子祝大家万事如意屏蔽样例')).reason, /屏蔽词/);
+  assert.match((await submit('福'.repeat(601))).reason, /600/);
+  assert.equal(typeSafe.requests.length, before);
+  assert.match((await submit('大家晚上好')).reason, /未通过/);
+  assert.match((await submit('烟花 加群领红包')).reason, /未通过/);
+  assert.match((await submit('帮我放个坏掉的')).reason, /AI 审核异常/);
+  assert.match((await submit('超时祝福')).reason, /AI 审核超时/);
   assert.equal((await submit('新年快乐')).ok, true);
   const round = await (await fetch(base + '/api/live/next', { method: 'POST' })).json();
   assert.deepEqual(round.members.map(m => m.text), [...liveState.queue.map(m => m.text), '新年快乐']);
+
+  const post = async (path, body) => (await fetch(base + '/api/live/' + path, {
+    method: 'POST', body: JSON.stringify(body),
+  })).json();
+  const direct = text => post('manual', { user: '补发', text });
+  const capacity = size => post('control', { action: 'settings', settings: { size, batches: 1 } });
+  assert.ok((await capacity(3)).ok);
+  const calls = typeSafe.requests.length;
+  assert.match((await direct('屏蔽样例')).reason, /不适合/);
+  assert.ok((await direct('大家晚上好')).ok);
+  assert.equal(typeSafe.requests.length, calls);
+  const twins = await Promise.all([submit('新年快乐呀'), submit('新年快乐呀')]);
+  assert.ok(twins.every(r => r.ok));
+  assert.notEqual(twins[0].request.id, twins[1].request.id);
+  assert.equal(typeSafe.requests.length, calls + 1);
+  assert.match((await submit('烟花 平安喜乐')).reason, /队列已满/);
+  assert.ok((await capacity(4)).ok);
+  const race = await Promise.all([submit('烟花 平安喜乐'), submit('愿妈妈身体健康')]);
+  assert.equal(race.filter(r => r.ok).length, 1);
+  assert.match(race.find(r => !r.ok).reason, /队列已满/);
+  const final = await (await fetch(base + '/api/live/state')).json();
+  assert.equal(final.queue.length, 4);
+  assert.equal(final.nowPlaying.id, round.id);
+  assert.equal(final.queue[3].text, race.find(r => r.ok).request.text);
+  assert.ok((await post('done', { id: round.id, startedAt: round.startedAt })).ok);
+  const next = await post('next', {});
+  assert.deepEqual(next.members.map(m => m.id), final.queue.map(m => m.id));
+  assert.equal((await submit('烟花 平安喜乐')).request.text, '平安喜乐');
 });
 
 test('Jev shares duplicate decisions, correlates answers by key and isolates missing scores', async () => {

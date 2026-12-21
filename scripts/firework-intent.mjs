@@ -128,7 +128,7 @@ export function createFireworkIntentClassifier({
     lastError: '',
   };
 
-  function recordError(message) {
+  function recordError(message, code = 'unavailable') {
     const changed = metrics.lastError !== message;
     metrics.errors += 1;
     metrics.lastCheckedAt = now();
@@ -136,7 +136,7 @@ export function createFireworkIntentClassifier({
     metrics.lastDecision = 'error';
     metrics.lastError = message;
     if (changed) console.warn(`[intent] ${message}`);
-    return { ok: false, accepted: false, probability: null, error: message };
+    return { ok: false, accepted: false, probability: null, error: message, code };
   }
 
   const cache = new Map();
@@ -156,7 +156,8 @@ export function createFireworkIntentClassifier({
   function classify(text, budgetMs = config.timeoutMs) {
     const state = truncateGraphemes(String(text ?? '').trim(), MAX_STATE_LENGTH);
     const skipped = { ok: false, accepted: false, probability: null, skipped: true };
-    if (!state || !config.configured) return Promise.resolve(skipped);
+    if (!config.configured) return Promise.resolve({ ...skipped, code: 'unconfigured' });
+    if (!state) return Promise.resolve(skipped);
     const cached = cache.get(state);
     if (cached?.expires > now() || pending.has(state)) {
       metrics.reused++;
@@ -177,7 +178,7 @@ export function createFireworkIntentClassifier({
         waiting.splice(index, 1);
         pending.delete(state);
         metrics.overloaded++;
-        resolve(skipped);
+        resolve({ ...skipped, code: 'timeout' });
         schedule();
       }, budget);
     });
@@ -201,7 +202,7 @@ export function createFireworkIntentClassifier({
       for (const item of batch) {
         pending.delete(item.state);
         metrics.overloaded++;
-        item.resolve({ ok: false, accepted: false, probability: null, skipped: true });
+        item.resolve({ ok: false, accepted: false, probability: null, skipped: true, code: remaining <= 0 ? 'timeout' : 'full' });
       }
       schedule();
       return;
@@ -224,7 +225,7 @@ export function createFireworkIntentClassifier({
     metrics.checked += batch.length;
     const data = await request(state, questions, remaining);
     for (const [i, item] of batch.entries()) {
-      const result = data.error ? recordError(data.error) : decide(data, keys[i]);
+      const result = data.error ? recordError(data.error, data.code) : decide(data, keys[i]);
       pending.delete(item.state);
       if (result.ok) {
         if (cache.size >= 512) cache.delete(cache.keys().next().value);
@@ -237,7 +238,8 @@ export function createFireworkIntentClassifier({
   }
 
   async function request(state, questions, remaining) {
-    const failure = error => ({ error });
+    const failure = (error, code) => ({ error, code });
+    const signal = AbortSignal.timeout(remaining);
     let response;
     try {
       response = await fetchImpl(config.endpoint, {
@@ -252,14 +254,13 @@ export function createFireworkIntentClassifier({
           state,
           questions,
         }),
-        signal: AbortSignal.timeout(remaining),
+        signal,
       });
     } catch (error) {
-      const message =
-        error?.name === 'TimeoutError' || error?.name === 'AbortError'
-          ? 'TypeSafe Jev 请求超时'
-          : `无法连接 TypeSafe Jev：${error?.message || error}`;
-      return failure(message);
+      if (signal.aborted || error?.name === 'TimeoutError' || error?.name === 'AbortError') {
+        return failure('TypeSafe Jev 请求超时', 'timeout');
+      }
+      return failure(`无法连接 TypeSafe Jev：${error?.message || error}`);
     }
 
     if (!response.ok) {
@@ -276,6 +277,7 @@ export function createFireworkIntentClassifier({
     try {
       data = await response.json();
     } catch {
+      if (signal.aborted) return failure('TypeSafe Jev 请求超时', 'timeout');
       return failure('TypeSafe Jev 返回了无法解析的响应');
     }
 

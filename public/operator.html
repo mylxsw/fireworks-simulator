@@ -1337,7 +1337,11 @@
 
           <section class="card send-card" aria-labelledby="sendHeading">
             <div class="card-head">
-              <h2 id="sendHeading">手动发弹幕 <small>测试或补发</small></h2>
+              <h2 id="sendHeading">手动发弹幕</h2>
+              <label class="toggle">
+                <input type="checkbox" id="simulateAudience" autocomplete="off" />
+                模拟观众 · AI 审核
+              </label>
             </div>
             <form id="sendForm">
               <div class="send-fields">
@@ -1758,7 +1762,7 @@
           feedback.textContent = message || '';
           feedback.className = `feedback${kind ? ` ${kind}` : ''}`;
           clearTimeout(feedbackTimer);
-          if (message) {
+          if (message && kind !== 'pending') {
             feedbackTimer = setTimeout(() => {
               feedback.textContent = '';
               feedback.className = 'feedback';
@@ -2609,34 +2613,61 @@
           };
         }
 
+        const simulateAudience = $('simulateAudience');
+        const sendBtn = $('sendBtn');
+        const simulationKey = 'hanabi-simulate-audience';
         let latestSubmission = 0;
+
+        function syncSendMode() {
+          sendBtn.textContent = simulateAudience.checked ? '审核并入队' : '直接入队';
+          // Check the entire comment, including anything after the 12 displayed characters.
+          if (simulateAudience.checked) contentInput.removeAttribute('maxlength');
+          else contentInput.maxLength = 12;
+        }
+        try {
+          simulateAudience.checked = sessionStorage.getItem(simulationKey) === '1';
+        } catch {}
+        syncSendMode();
+        simulateAudience.addEventListener('change', () => {
+          try {
+            sessionStorage.setItem(simulationKey, simulateAudience.checked ? '1' : '0');
+          } catch {}
+          latestSubmission++;
+          syncSendMode();
+          setFeedback('');
+        });
+
         sendForm.addEventListener('submit', async (event) => {
           event.preventDefault();
+          if (sendBtn.disabled) return;
           const user = userInput.value.trim() || '测试观众';
           const content = contentInput.value.trim();
-          if (!content) {
-            setFeedback('先写点想放的内容', 'error');
-            contentInput.focus();
-            return;
-          }
-
+          const simulate = simulateAudience.checked;
           const submission = ++latestSubmission;
           contentInput.focus();
-          setFeedback('正在加入队列…');
+          if (!content) return setFeedback('先写点想放的内容', 'error');
+          if (!simulate && content.length > 12) return setFeedback('直接补发限 12 字，请缩短内容', 'error');
+
+          // Prevent a double click during review without blocking rapid direct submissions.
+          sendBtn.disabled = simulateAudience.disabled = simulate;
+          setFeedback(simulate ? 'AI 审核中…' : '正在加入队列…', 'pending');
           try {
-            const response = await api('/api/live/manual', {
+            const response = await api(simulate ? '/api/live/messages' : '/api/live/manual', {
               method: 'POST',
               headers: { 'content-type': 'application/json' },
               body: JSON.stringify({ user, text: content }),
+              signal: AbortSignal.timeout(35000),
             });
-            const data = await response.json().catch(() => ({}));
-            if (!response.ok || !data.ok) {
-              throw new Error(data.reason || '请重试');
-            }
-            if (submission === latestSubmission) setFeedback(`已加入队列：${content}`, 'ok');
-          } catch (error) {
-            console.error(error);
-            setFeedback(`「${content}」加入失败：${error.message || '请重试'}`, 'error');
+            const data = await response.json();
+            if (submission !== latestSubmission) return;
+            if (data.ok === false) return setFeedback(`${data.reason || '发送失败'}，未入队`, 'error');
+            if (!response.ok || !data.ok || !data.request?.id) throw new Error();
+            const status = simulate ? 'AI 审核通过，已入队' : '已加入队列';
+            setFeedback(`${status}：${data.request.text}`, 'ok');
+          } catch {
+            if (submission === latestSubmission) setFeedback('无法确认是否入队，请核对队列', 'error');
+          } finally {
+            if (simulate) sendBtn.disabled = simulateAudience.disabled = false;
           }
         });
 

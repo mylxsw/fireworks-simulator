@@ -168,14 +168,33 @@ function normalizeDanmakuInput(value) {
   return replaceDouyinEmojiPlaceholders(normalized);
 }
 
-async function matchesDanmaku(value) {
+const QUEUE_FULL = '待播队列已满，稍后再来';
+const REVIEW_FAILURES = {
+  unconfigured: 'AI 未配置',
+  timeout: 'AI 审核超时，请重试',
+  full: QUEUE_FULL,
+  unavailable: 'AI 审核异常，请稍后重试',
+};
+
+// Both platform callbacks and operator simulations use this gate. Only the
+// operator needs a reason. Never forward raw provider errors to the browser.
+async function reviewDanmaku(value) {
   const raw = normalizeDanmakuInput(value);
-  if (!raw) return false;
-  if (BLOCKLIST.some(word => raw.includes(word)) || Array.from(raw).length > 600) return false;
-  if (!hasQueueSpace()) return false;
-  if (!parseDanmaku(raw, { loose: true }).ok) return false;
+  if (!raw) return { ok: false, reason: '请写一句祝福' };
+  if (BLOCKLIST.some(word => raw.includes(word))) return { ok: false, reason: '包含屏蔽词' };
+  if (Array.from(raw).length > 600) return { ok: false, reason: '弹幕超过 600 字' };
+  if (!hasQueueSpace()) return { ok: false, reason: QUEUE_FULL };
+  const parsed = parseDanmaku(raw, { loose: true });
+  if (!parsed.ok) return parsed;
   const decision = await fireworkIntent.classify(raw, danmakuMode === 'official' ? 1600 : undefined);
-  return Boolean(decision.ok && decision.accepted);
+  if (!decision.ok) {
+    return { ok: false, reason: REVIEW_FAILURES[decision.code] ?? 'AI 审核繁忙，请稍后重试' };
+  }
+  return decision.accepted ? { ok: true } : { ok: false, reason: '未通过 AI 祝福审核' };
+}
+
+async function matchesDanmaku(value) {
+  return (await reviewDanmaku(value)).ok;
 }
 
 const DANMAKU_CONTENT_CLEAN_RE =
@@ -381,7 +400,7 @@ function broadcastState() {
 function addMessage(userValue, textValue, options) {
   const parsed = parseDanmaku(textValue, options);
   if (!parsed.ok) return parsed;
-  if (!hasQueueSpace()) return { ok: false, reason: '待播队列已满，稍后再来' };
+  if (!hasQueueSpace()) return { ok: false, reason: QUEUE_FULL };
   const request = {
     id: randomUUID(),
     user: sanitizeUser(userValue),
@@ -995,11 +1014,12 @@ async function handleApi(req, res, url) {
     try {
       const body = await readJson(req);
       const manual = pathname === '/api/live/manual';
-      const result = manual
-        ? addMessage(body.user, body.text, { direct: true })
-        : await matchesDanmaku(body.text)
-          ? addMessage(body.user, body.text, { loose: true })
-          : { ok: false, reason: '弹幕未通过祝福审核或队列已满' };
+      if (!manual) {
+        const review = await reviewDanmaku(body.text);
+        if (!review.ok) return respondJson(res, 200, review);
+      }
+      // Queue capacity can change while AI is running. Only addMessage confirms admission.
+      const result = addMessage(body.user, body.text, manual ? { direct: true } : { loose: true });
       respondJson(res, 200, result);
     } catch {
       respondJson(res, 400, { ok: false, reason: '请求内容无法解析' });
