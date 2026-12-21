@@ -60,12 +60,18 @@ function rangeValue(rng: Rng, value: Range | number): number {
   return typeof value === 'number' ? value : value[0] + rng() * (value[1] - value[0]);
 }
 
-function addLayer(stars: StarSpec[], rng: Rng, layer: ShellLayer): void {
+function addLayer(stars: StarSpec[], rng: Rng, layer: ShellLayer, spherical = false): void {
+  const tilt = spherical ? rng() * Math.PI : 0;
+  const sin = Math.sin(tilt);
+  const cos = Math.cos(tilt);
   const phase = layer.phase ?? rng() * TAU;
   const spacing = TAU / layer.count;
   for (let i = 0; i < layer.count; i += 1) {
     let angle: number;
-    if (layer.randomAngle) {
+    if (spherical) {
+      // Golden-angle turns with small packing errors, one point per equal-area band.
+      angle = phase + i * 2.39996323 + (rng() - 0.5) * 1.6 / Math.sqrt(layer.count);
+    } else if (layer.randomAngle) {
       angle = rng() * TAU;
     } else if (layer.angleRange) {
       const [min, max] = layer.angleRange;
@@ -76,6 +82,9 @@ function addLayer(stars: StarSpec[], rng: Rng, layer: ShellLayer): void {
     }
     const t = Math.pow(rng(), layer.speedPower ?? 1);
     const speed = layer.speed[0] + t * (layer.speed[1] - layer.speed[0]);
+    const h = spherical ? 1 - 2 * (i + rng()) / layer.count : 0;
+    const radial = speed * Math.sqrt(1 - h * h);
+    const y = radial * Math.sin(angle);
     const color = typeof layer.colors === 'function'
       ? layer.colors(i, angle)
       : layer.colors[Math.floor(rng() * layer.colors.length)];
@@ -83,8 +92,10 @@ function addLayer(stars: StarSpec[], rng: Rng, layer: ShellLayer): void {
     stars.push({
       x: layer.x ?? 0,
       y: layer.y ?? 0,
-      vx: Math.cos(angle) * speed,
-      vy: Math.sin(angle) * speed,
+      vx: Math.cos(angle) * radial,
+      // Rotate the shell off the viewing axis and retain a little upward momentum.
+      vy: spherical ? y * cos - speed * h * sin + 0.36 : y,
+      vz: spherical ? y * sin + speed * h * cos : undefined,
       kind: layer.kind,
       color,
       rgb: COLOR_BY_ID[color].rgb,
@@ -133,106 +144,23 @@ function addPistil(
   });
 }
 
-/**
- * Gold chrysanthemum sphere: a bright core, hundreds of fine radial spokes
- * and a crisp outer rim of long burning tips (reference 10.0s / 17.5s).
- */
 export function buildGoldChrysanthemumBurst(rng: Rng): ShowBurst {
   const stars: StarSpec[] = [];
-
   addLayer(stars, rng, {
-    count: 18,
-    speed: [0.65, 1.5],
-    colors: ['white', 'gold', 'yellow'],
-    kind: 'botan',
-    size: [0.08, 0.11],
-    life: [0.88, 1.32],
-    intensity: [4.6, 6.0],
-    trail: [0.05, 0.09],
-    gravity: 0.14,
-    streak: 8,
-    randomAngle: true,
-  });
-
+    count: 268, speed: [5.14, 5.62], colors: ['gold', 'gold', 'yellow', 'white'],
+    kind: 'kiku', size: [0.047, 0.064], life: [1.58, 2.22], intensity: [3.8, 5.7],
+    trail: [0.16, 0.29], gravity: [0.115, 0.16], delay: [0, 0.038], streak: 36,
+  }, true);
   addLayer(stars, rng, {
-    count: 100,
-    speed: [2.0, 5.1],
-    speedPower: 0.85,
-    colors: ['gold', 'gold', 'yellow', 'white'],
-    kind: 'kiku',
-    size: [0.044, 0.058],
-    life: [1.18, 1.7],
-    intensity: [3.0, 4.2],
-    trail: [0.3, 0.4],
-    gravity: 0.12,
-    streak: 44,
-    delay: [0, 0.05],
-    jitter: 1.05,
-  });
-
+    count: 83, speed: [2.65, 3.18], colors: ['orange', 'gold'],
+    kind: 'botan', size: [0.05, 0.068], life: [1.02, 1.49], intensity: [3, 4.6],
+    trail: [0.04, 0.11], gravity: 0.135, delay: [0.025, 0.07], streak: 9,
+  }, true);
   addLayer(stars, rng, {
-    count: 105,
-    speed: [4.3, 6.1],
-    speedPower: 0.9,
-    colors: ['gold', 'gold', 'yellow', 'white'],
-    kind: 'kiku',
-    size: [0.048, 0.064],
-    life: [1.28, 1.82],
-    intensity: [3.4, 4.8],
-    trail: [0.34, 0.45],
-    gravity: 0.13,
-    streak: 55,
-    delay: [0.02, 0.08],
-    jitter: 0.8,
-  });
-
-  addLayer(stars, rng, {
-    count: 180,
-    speed: [6.45, 7.0],
-    colors: (i) => (i % 5 === 0 ? 'white' : i % 4 === 0 ? 'yellow' : 'gold'),
-    kind: 'kiku',
-    size: [0.056, 0.074],
-    life: [1.4, 1.95],
-    intensity: [4.0, 5.6],
-    trail: [0.38, 0.5],
-    gravity: 0.16,
-    streak: 66,
-    delay: [0.03, 0.09],
-    jitter: 0.24,
-  });
-
-  addLayer(stars, rng, {
-    count: 130,
-    speed: [6.86, 7.02],
-    colors: (i) => (i % 4 === 0 ? 'white' : i % 3 === 0 ? 'yellow' : 'gold'),
-    kind: 'kiku',
-    size: [0.062, 0.082],
-    life: [1.35, 1.85],
-    intensity: [4.6, 6.2],
-    trail: [0.05, 0.1],
-    gravity: 0.15,
-    streak: 10,
-    delay: [0.05, 0.12],
-    jitter: 0.16,
-  });
-
-  addLayer(stars, rng, {
-    count: 24,
-    speed: [5.55, 6.5],
-    colors: ['gold', 'yellow', 'white'],
-    kind: 'willow',
-    size: [0.05, 0.066],
-    life: [1.9, 2.6],
-    intensity: [3.2, 4.4],
-    trail: [0.36, 0.48],
-    gravity: [0.4, 0.6],
-    streak: 46,
-    delay: [0.08, 0.18],
-    jitter: 0.8,
-  });
-
-  addPistil(stars, rng, -0.95, 0.65, ['white', 'yellow', 'gold'], 16);
-
+    count: 46, speed: [4.9, 5.48], colors: ['gold', 'yellow'],
+    kind: 'willow', size: [0.04, 0.054], life: [2.05, 2.86], intensity: [3, 4.5],
+    trail: [0.25, 0.4], gravity: [0.18, 0.25], delay: [0, 0.05], streak: 38,
+  }, true);
   return { stars, colors: uniqueColors(stars), sourceCount: stars.length };
 }
 
@@ -459,137 +387,23 @@ export function buildClusterShellBurst(rng: Rng): ShowBurst {
   return { stars, colors: uniqueColors(stars), sourceCount: stars.length };
 }
 
-/**
- * Crimson sphere with a near-solid glowing inner ball and weeping golden
- * willow arcs (reference 23-24s).
- */
 export function buildCrimsonWillowBurst(rng: Rng): ShowBurst {
   const stars: StarSpec[] = [];
-
   addLayer(stars, rng, {
-    count: 150,
-    speed: [1.4, 3.8],
-    colors: (i) => (i % 11 === 0 ? 'white' : i % 7 === 0 ? 'gold' : i % 3 === 0 ? 'red' : 'orange'),
-    kind: 'kiku',
-    size: [0.046, 0.062],
-    life: [1.12, 1.64],
-    intensity: [4.2, 5.6],
-    trail: [0.24, 0.34],
-    gravity: 0.15,
-    streak: 34,
-    delay: [0.02, 0.08],
-    randomAngle: true,
-  });
-
+    count: 264, speed: [4.08, 4.42], colors: ['red', 'red', 'red', 'orange'],
+    kind: 'botan', size: [0.069, 0.087], life: [1.5, 2.03], intensity: [5.2, 7.2],
+    trail: [0.055, 0.13], gravity: [0.12, 0.16], delay: [0.01, 0.06], streak: 12,
+  }, true);
   addLayer(stars, rng, {
-    count: 96,
-    speed: [0.5, 2.7],
-    colors: (i) => (i % 9 === 0 ? 'white' : i % 4 === 0 ? 'gold' : i % 3 === 0 ? 'yellow' : 'orange'),
-    kind: 'botan',
-    size: [0.058, 0.08],
-    life: [0.88, 1.38],
-    intensity: [4.4, 5.8],
-    trail: [0.14, 0.22],
-    gravity: 0.14,
-    streak: 16,
-    delay: [0.02, 0.08],
-    randomAngle: true,
-  });
-
+    count: 124, speed: [5.25, 5.65], colors: ['gold', 'gold', 'yellow'],
+    kind: 'willow', size: [0.045, 0.066], life: [2.2, 3.13], intensity: [3.75, 5.6],
+    trail: [0.24, 0.42], gravity: [0.18, 0.265], delay: [0, 0.043], streak: 42,
+  }, true);
   addLayer(stars, rng, {
-    count: 300,
-    speed: [2.3, 5.3],
-    colors: (i) => (i % 11 === 0 ? 'white' : i % 7 === 0 ? 'gold' : i % 4 === 0 ? 'orange' : 'red'),
-    kind: 'kiku',
-    size: [0.052, 0.07],
-    life: [1.2, 1.78],
-    intensity: [4.6, 6.2],
-    trail: [0.28, 0.4],
-    gravity: 0.14,
-    streak: 42,
-    delay: [0, 0.05],
-    jitter: 0.42,
-  });
-
-  addLayer(stars, rng, {
-    count: 175,
-    speed: [6.9, 8.0],
-    colors: (i) => (i % 7 === 0 ? 'white' : i % 5 === 0 ? 'orange' : i % 3 === 0 ? 'gold' : 'red'),
-    kind: 'kiku',
-    size: [0.036, 0.048],
-    life: [1.35, 1.98],
-    intensity: [3.0, 4.2],
-    trail: [0.48, 0.62],
-    gravity: 0.3,
-    streak: 68,
-    delay: [0.02, 0.08],
-    jitter: 0.5,
-  });
-
-  addLayer(stars, rng, {
-    count: 38,
-    speed: [6.2, 7.4],
-    colors: ['gold', 'gold', 'yellow', 'white'],
-    kind: 'willow',
-    size: [0.056, 0.074],
-    life: [2.1, 2.8],
-    intensity: [4.0, 5.4],
-    trail: [0.52, 0.68],
-    gravity: [0.62, 0.88],
-    streak: 58,
-    delay: [0.1, 0.22],
-    angleRange: [Math.PI + 0.08, TAU - 0.06],
-    jitter: 0.48,
-  });
-
-  const droopArcs: Range[] = [
-    [0.0, 0.95],
-    [Math.PI - 0.95, Math.PI + 0.02],
-  ];
-  for (const angleRange of droopArcs) {
-    addLayer(stars, rng, {
-      count: 24,
-      speed: [6.2, 7.4],
-      colors: ['gold', 'yellow', 'white', 'gold'],
-      kind: 'willow',
-      size: [0.056, 0.074],
-      life: [2.3, 3.1],
-      intensity: [4.2, 5.6],
-      trail: [0.58, 0.76],
-      gravity: [0.86, 1.12],
-      streak: 60,
-      delay: [0.08, 0.2],
-      angleRange,
-      jitter: 0.5,
-    });
-  }
-
-  addLayer(stars, rng, {
-    count: 16,
-    speed: [6.0, 7.0],
-    colors: ['gold', 'yellow', 'white'],
-    kind: 'willow',
-    size: [0.054, 0.07],
-    life: [2.2, 2.9],
-    intensity: [4.0, 5.2],
-    trail: [0.56, 0.72],
-    gravity: [0.92, 1.16],
-    streak: 56,
-    delay: [0.12, 0.24],
-    angleRange: [1.15, 1.95],
-    jitter: 0.5,
-  });
-
-  const pistils: { x: number; y: number; colors: ColorId[] }[] = [
-    { x: 0, y: 0.06, colors: ['white', 'gold', 'orange'] },
-    { x: -0.36, y: 0.34, colors: ['white', 'gold', 'orange'] },
-    { x: 0.32, y: 0.14, colors: ['white', 'yellow', 'orange'] },
-    { x: -0.06, y: -0.42, colors: ['white', 'gold', 'red'] },
-  ];
-  for (const pistil of pistils) {
-    addPistil(stars, rng, pistil.x, pistil.y, pistil.colors, 12, [0.02, 0.1]);
-  }
-
+    count: 54, speed: [1.88, 2.36], colors: ['yellow', 'white'],
+    kind: 'kiku', size: [0.04, 0.056], life: [0.84, 1.24], intensity: [2.6, 4.2],
+    trail: [0.075, 0.14], gravity: 0.15, delay: [0.035, 0.09], streak: 14,
+  }, true);
   return { stars, colors: uniqueColors(stars), sourceCount: stars.length };
 }
 

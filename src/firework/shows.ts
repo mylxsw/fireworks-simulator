@@ -151,6 +151,7 @@ export function showPreviewStrokes(show: StagedShow): Stroke[] {
 export interface ShowOptions {
   /** Play only the main shape, without the companion shells and side bursts. */
   single?: boolean;
+  aspect?: number;
 }
 
 export function buildShow(
@@ -170,6 +171,8 @@ export function buildShow(
     if (part.burst) {
       hasBurst = true;
       const burst = part.burst(rng);
+      // Keep a round silhouette even on phones narrower than the 9:16 framing.
+      const fit = scale * Math.min(1, (options.aspect ?? 1) / 0.5625);
       for (const color of burst.colors) colors.add(color);
       sourceCount += burst.sourceCount ?? burst.stars.length;
       const stride = part.maxStars ? Math.max(1, burst.stars.length / part.maxStars) : 1;
@@ -179,8 +182,9 @@ export function buildShow(
           ...star,
           x: part.x + star.x * scale,
           y: part.y + star.y * scale,
-          vx: star.vx * scale,
-          vy: star.vy * scale,
+          vx: star.vx * fit,
+          vy: star.vy * fit,
+          vz: star.vz === undefined ? undefined : star.vz * fit,
           size: star.size * (0.6 + 0.4 * scale),
           delay: star.delay + part.delay,
           hold: false,

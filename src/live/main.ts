@@ -553,7 +553,7 @@ async function startShow(request: LiveRequest, warmup: WarmupEffect | null = nul
     if (request.show) {
       const show = STAGED_SHOWS.find((item) => item.id === request.show);
       if (!show) throw new Error(`unknown show: ${request.show}`);
-      spec = buildShow(show, undefined, { single: request.mode === 'single' });
+      spec = buildShow(show, undefined, { single: request.mode === 'single', aspect: window.innerWidth / window.innerHeight });
     } else {
       const parts = group.map((item, i) => {
         const baseLimit = Math.min(720, 240 + Array.from(item.text).length * 100);

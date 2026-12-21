@@ -37,6 +37,7 @@ export interface FireworkStar {
   hold: boolean;
   gravity: number;
   streak?: number;
+  spherical?: boolean;
 }
 
 interface FlyingShell extends FireworkStar {
@@ -87,6 +88,7 @@ export interface SmokePuff {
 
 export const MAX_SMOKE = 1024;
 const GROUND_Y = -3.35;
+export const SPHERE_DRAG = 1.52;
 const DT = 1 / 120;
 const IDLE_CAMERA_Z = 20.6;
 const BURST_CAMERA_Z = IDLE_CAMERA_Z - 2.6;
@@ -276,8 +278,8 @@ export class ShowSimulation {
 
   update(delta: number): void {
     // Audio runs on wall time. Catch up missed frames using fixed physics steps.
-    const blessing = this.spec?.blessing;
-    const dt = Math.min(blessing ? this.spec!.duration - this.time : 0.05, Math.max(0, delta));
+    const catchUp = this.spec?.liveFx;
+    const dt = Math.min(catchUp ? this.spec!.duration - this.time : 0.05, Math.max(0, delta));
     if (!this.spec && !this.ambient) {
       this.updateSmoke(dt);
       // Keep the visible plume in the same framing until it has dispersed.
@@ -288,7 +290,7 @@ export class ShowSimulation {
     }
     this.accumulator += dt;
     let steps = 0;
-    while (this.accumulator >= DT && (blessing || steps < 8)) {
+    while (this.accumulator >= DT && (catchUp || steps < 8)) {
       this.step(DT);
       this.accumulator -= DT;
       steps += 1;
@@ -483,7 +485,10 @@ export class ShowSimulation {
       x: free || this.spec?.centers ? star.x : origin?.x ?? 0,
       y: free || this.spec?.centers ? star.y : origin?.y ?? this.spec?.burstY ?? 0,
       z: 0,
-      ...(free && !star.flat ? spreadVelocity(star.vx, star.vy, star.seed) : { vx: star.vx, vy: star.vy, vz: 0 }),
+      spherical: star.vz !== undefined,
+      ...(free && !star.flat && star.vz === undefined
+        ? spreadVelocity(star.vx, star.vy, star.seed)
+        : { vx: star.vx, vy: star.vy, vz: star.vz ?? 0 }),
       age: 0,
       life: star.life,
       size: star.size,
@@ -591,6 +596,8 @@ export class ShowSimulation {
     const live = this.isLive;
     const drag = Math.exp(-TEXT_DRAG * dt);
     const travel = (1 - drag) / TEXT_DRAG;
+    const sphereDrag = Math.exp(-SPHERE_DRAG * dt);
+    const sphereTravel = (1 - sphereDrag) / SPHERE_DRAG;
     const crownDrag = Math.exp(-1.65 * dt);
     const smokeShare = this.ambient
       ? AMBIENT_SMOKE.trailShare
@@ -626,7 +633,16 @@ export class ShowSimulation {
         continue;
       }
       if (this.ambient || this.spec?.blessing) this.stars[alive++] = star;
-      if (live && star.hold) {
+      if (star.spherical) {
+        // Solve linear drag on all three axes, with gravity only on Y.
+        const fall = -GRAVITY * star.gravity / SPHERE_DRAG;
+        star.x += star.vx * sphereTravel;
+        star.y += fall * dt + (star.vy - fall) * sphereTravel;
+        star.z += star.vz * sphereTravel;
+        star.vx *= sphereDrag;
+        star.vy = fall + (star.vy - fall) * sphereDrag;
+        star.vz *= sphereDrag;
+      } else if (live && star.hold) {
         const drift = (this.spec?.blessing ? 0.42 : 1) * smoothstep(TARGET_TIME - 0.1, TARGET_TIME + 0.95, star.age);
         const wind = drift * (0.22 + 0.56 * (star.seed - 0.5));
         const fall = TERMINAL_VY - drift * (0.08 + 0.95 * ((star.seed * 13.7) % 1));
@@ -656,7 +672,17 @@ export class ShowSimulation {
       if (!this.reducedMotion && !star.hold && star.age < 0.82 && star.seed < smokeShare) {
         this.shedSmoke(star);
       }
-      if (live && !star.hold && !this.reducedMotion) {
+      if (star.spherical) {
+        // Spend the ember budget on the long-burning trails, not the red heads.
+        star.shedTimer -= dt;
+        if (!this.reducedMotion && star.kind !== 'botan' && star.shedTimer <= 0 && star.age < star.life * 0.87) {
+          const willow = star.kind === 'willow';
+          star.shedTimer = (willow ? 0.032 : 0.066) + this.rng() * 0.036;
+          this.addSpark(star.x, star.y, star.z, star.vx * 0.08, star.vy * 0.12, star.vz * 0.08,
+            (willow ? 0.55 : 0.29) + this.rng() * 0.22, 0.019 + this.rng() * 0.014,
+            [1, 0.43 + this.rng() * 0.2, 0.09], star.intensity * (0.38 + this.rng() * 0.55), 0.033, 0.12);
+        }
+      } else if (live && !star.hold && !this.reducedMotion) {
         // Record real positions along each arc. Shed sparks lose momentum
         // quickly, so the tail follows the turn and keeps falling on its own.
         star.shedTimer -= dt;
@@ -735,6 +761,11 @@ export class ShowSimulation {
 
   private starFade(star: FireworkStar): number {
     const t = star.age / star.life;
+    if (star.spherical) {
+      const ignition = smoothstep(0, 0.16 + 0.12 * star.seed, star.age);
+      const cooling = Math.exp(-0.58 * t);
+      return ignition * cooling * (1 - smoothstep(0.56 + 0.2 * star.seed, 1, t));
+    }
     let fade = 1;
     if (this.spec?.burstY !== undefined && star.hold && star.life > 0.5) {
       const onset = this.spec.centers ? 0.08 + 0.32 * star.seed : 0.18 + 0.48 * star.seed;

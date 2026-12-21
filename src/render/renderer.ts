@@ -20,9 +20,9 @@ import {
   starVert,
   upFrag,
 } from './shaders';
-import { CAMERA_FOV } from '../firework/types';
+import { CAMERA_FOV, GRAVITY } from '../firework/types';
 import { DEFAULT_BACKDROP, type BackdropSpec } from '../backdrops';
-import { MAX_SMOKE, type ShowSimulation } from '../firework/simulation';
+import { MAX_SMOKE, SPHERE_DRAG, type ShowSimulation } from '../firework/simulation';
 
 const MAX_STARS = 6800;
 const STAR_FLOATS = 16;
@@ -663,6 +663,17 @@ export class ShowRenderer {
       let gain = 1;
       if (!star.hold) gain = live ? 0.65 : 0.24;
       else if (live && star.life > 0.5) gain = 2.35;
+      if (star.spherical) {
+        // Invert the same drag law back to the oldest visible point. Never
+        // extend a newborn star's tail through the centre of the burst.
+        const age = Math.min(star.age, star.trail);
+        const travel = Math.expm1(SPHERE_DRAG * age) / SPHERE_DRAG;
+        const fall = -GRAVITY * star.gravity / SPHERE_DRAG;
+        push(star.x, star.y, star.z, star.vx * travel, (star.vy - fall) * travel + fall * age,
+          star.vz * travel, star.rgb, star.size, star.intensity * gain, 1,
+          star.age / star.life, star.seed, star.streak);
+        continue;
+      }
       let bendX = 0;
       let bendY = 0;
       if (!star.hold && live) {

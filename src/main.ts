@@ -747,7 +747,7 @@ async function launch(): Promise<void> {
 async function playStagedShow(show: StagedShow): Promise<void> {
   let spec: FireworkSpec;
   try {
-    spec = buildShow(show);
+    spec = buildShow(show, undefined, { aspect: window.innerWidth / window.innerHeight });
   } catch (error) {
     console.error(error);
     toast('这套演出暂时放不出来');

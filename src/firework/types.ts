@@ -36,6 +36,8 @@ export interface StarSpec {
   y: number;
   vx: number;
   vy: number;
+  /** Explicit depth velocity for spherical layers, bypassing random projection. */
+  vz?: number;
   kind: StarKind;
   color: ColorId;
   rgb: [number, number, number];
