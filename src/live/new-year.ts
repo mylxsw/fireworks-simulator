@@ -97,6 +97,8 @@ export class NewYearScene {
         this.h * (this.sea + (1 - this.sea) * p), width, s * .002);
     }
     const n = Math.round((hero ? 640 : radius > .14 ? 160 : 62) * this.quality);
+    // Let the crown surround the first word burst without bleaching its core.
+    const gain = hero && at === 0 ? .36 + .64 * clamp(t - .65) : 1;
     const speed = willow ? 1.55 : hero ? 1.95 : 2.48;
     const drag = 1 - Math.exp(-t * speed);
     const tail = drag - (1 - Math.exp(-Math.max(0, t - (willow ? .72 : hero ? .44 : .28)) * speed));
@@ -121,7 +123,7 @@ export class NewYearScene {
       const fall = r * (willow ? .94 : .38) * age * age;
       const px = x + dx * drag, py = y + dy * drag + fall;
       const d = size * (.66 + .44 * z + random(k + 53) * .54);
-      c.globalAlpha = fade * (.76 + .23 * Math.sin(k + t * 14));
+      c.globalAlpha = gain * fade * (.76 + .23 * Math.sin(k + t * 14));
       c.drawImage(star, px - d / 2, py - d / 2, d, d);
       c.moveTo(px, py);
       const trail = tail * (.45 + .53 * random(k + 28));
@@ -133,7 +135,7 @@ export class NewYearScene {
         c.drawImage(star, px - dx * trail * fraction, py - (dy * trail + fall * .34) * fraction, d * .52, d * .52);
       }
     }
-    c.globalAlpha = (willow ? .64 : .52) * (1 - age);
+    c.globalAlpha = gain * (willow ? .64 : .52) * (1 - age);
     c.strokeStyle = color;
     c.lineWidth = s * (hero ? .00135 : .0009);
     c.stroke();
@@ -148,7 +150,7 @@ export class NewYearScene {
     if (cached) return cached;
     const mask = document.createElement('canvas');
     const brush = mask.getContext('2d', { willReadFrequently: true })!;
-    const font = '700 ' + density * 3 + 'px "PingFang SC","Noto Sans CJK SC",sans-serif';
+    const font = (density >= 32 ? '500 ' : '700 ') + density * 3 + 'px "PingFang SC","Noto Sans CJK SC",sans-serif';
     brush.font = font;
     const width = brush.measureText(text).width / 3;
     mask.width = Math.ceil(width + 2) * 3;
@@ -164,8 +166,8 @@ export class NewYearScene {
         const k = y * mask.width + x;
         if (pixels[k * 4 + 3] < 90) continue;
         const direction = random(k) * Math.PI * 2;
-        sparks.push((x - mask.width / 2) / 3 + (random(k + 1) - .5) * .48,
-          (y - mask.height / 2) / 3 + (random(k + 2) - .5) * .48,
+        sparks.push((x - mask.width / 2) / 3 + (random(k + 1) - .5) * .88,
+          (y - mask.height / 2) / 3 + (random(k + 2) - .5) * .88,
           Math.cos(direction), Math.sin(direction), random(k + 3));
       }
     }
@@ -177,45 +179,82 @@ export class NewYearScene {
   private wordBurst(text: string, x: number, y: number, size: number, width: number,
     age: number, life: number, tint = gold, originY = y) {
     if (age < 0 || age >= life) return;
-    const density = size > .3 ? 65 : size > .12 ? 42 : size > .06 ? 27 : 20;
+    const large = size > .12;
+    const density = size > .3 ? 54 : large ? 37 : size > .06 ? 26 : 20;
     const { width: span, sparks } = this.pattern(text, density);
     const step = Math.min(size * this.scale / density, width * this.w / span);
     const c = this.ctx, cx = x * this.w, cy = originY * this.h;
-    const flight = Math.min(.42, life * .21);
-    const p = age / life;
-    const scatter = clamp((p - .72) / .28);
     const glow = this.sprite(tint), hot = this.sprite(ivory);
-    const d = Math.max(2.6, step * (size > .12 ? 2.54 : 3.25));
-    const radius = this.scale * Math.min(.2, size * 1.8);
-    const fall = radius * (.085 * p * p + .52 * scatter * scatter);
-    const flash = radius * (.45 + age);
-    if (age < flight) {
-      c.globalAlpha = .7 * (1 - age / flight);
-      c.drawImage(glow, cx - flash, cy - flash, flash * 2, flash * 2);
-    }
+    const radius = step * density;
+    const d = Math.max(2.5, step * (large ? 2.12 : 2.95));
+    const p = age / life;
+    const flash = radius * (.48 + p);
+    c.globalAlpha = .78 * Math.exp(-p * 16);
+    c.drawImage(glow, cx - flash, cy - flash, flash * 2, flash * 2);
+
+    // Solve linear drag at the current time and at the tail's birth time.
+    // The mask determines launch velocities only. No star stops at a target.
+    const drag = Math.max(5.4, life * 2.85);
+    const travel = (t: number) => -Math.expm1(-drag * t);
+    const peak = travel(.46);
+    const reach = travel(p) / peak;
+    const drop = p - travel(p) / drag;
+    const lift = .46 - peak / drag;
+    const lag = Math.min(.14, .19 / life);
+    const past = Math.max(0, p - lag);
+    const oldReach = travel(past) / peak;
+    const oldDrop = past - travel(past) / drag;
+    const gravity = radius * (size > .3 ? .3 : .5);
+    const drift = Math.max(0, p - .53) ** 2 * radius;
+    const tailDrift = Math.max(0, past - .53) ** 2 * radius;
+    // Fast-burning grains shed their initial momentum earlier. Both groups
+    // cross the readable shape in flight, without scaling a miniature glyph.
+    const fastDrag = drag * 2.35;
+    const fastPeak = -Math.expm1(-fastDrag * .46);
+    const spread = -Math.expm1(-fastDrag * p) / fastPeak - reach;
+    const oldSpread = -Math.expm1(-fastDrag * past) / fastPeak - oldReach;
+    const ignition = clamp(p * 9);
+    const trailStep = this.quality < 1 ? 4 : 2;
+    c.beginPath();
     for (let i = 0; i < sparks.length; i += 5) {
       const seed = sparks[i + 4];
-      const progress = clamp(age / (flight * (.75 + .45 * seed)));
-      const reach = 1 - (1 - progress) ** 3 + p * .05;
-      const drift = radius * (scatter ** 2 * (.18 + seed * .45) + progress * (1 - progress) * .14);
-      const dx = sparks[i] * step, dy = sparks[i + 1] * step + (y - originY) * this.h;
-      const px = cx + dx * reach + sparks[i + 2] * drift;
-      const py = cy + dy * reach + sparks[i + 3] * drift + fall;
-      const brightness = (.65 + .35 * Math.sin(age * 14 + seed * 77)) * clamp((1 - p) * (3 + 5 * seed));
-      c.globalAlpha = brightness * (.05 + .95 * reach ** 2);
-      const diameter = d * (.8 + .38 * seed);
-      c.drawImage(seed > .78 ? hot : glow, px - diameter / 2, py - diameter / 2, diameter, diameter);
-      // A few embers peel off each stroke before the whole burst falls.
-      if (progress === 1 && seed < .14) {
-        const ember = (p * 2 + seed * 7) % 1;
-        c.globalAlpha *= (1 - ember) * .86;
-        c.drawImage(glow, px + sparks[i + 2] * step * 3 * ember,
-          py + step * (sparks[i + 3] * 2 + 7 * ember) * ember, d * .7, d * .7);
-      } else if (progress < 1 && i % 15 === 0) {
-        c.globalAlpha *= .38;
-        c.drawImage(glow, px - dx * reach * .15 - d / 2, py - dy * reach * .15 - d / 2, d, d);
+      const nx = sparks[i + 2], ny = sparks[i + 3];
+      const burn = .72 + seed * .28;
+      if (p >= burn) continue;
+      const fade = clamp((burn - p) * 5);
+      const dx = sparks[i] * step;
+      const dy = sparks[i + 1] * step + (y - originY) * this.h - gravity * lift;
+      const fall = gravity * (1 + ny * .047 + (seed - .5) * .088);
+      const wind = radius * (.046 + nx * .031);
+      const grain = (seed * 31) % 1;
+      const distance = reach + grain * spread;
+      const px = cx + dx * distance + wind * drop + drift * nx * .86;
+      const py = cy + dy * distance + fall * drop + drift * (.83 + ny * .76);
+      const flicker = Math.sin(age * (18 + seed * 14) + seed * 79);
+      const diameter = d * (.73 + seed * .49 + .11 * flicker);
+      c.globalAlpha = clamp((p - grain * .09) * 12) * fade * (.83 + .17 * flicker);
+      c.drawImage(seed > .65 ? hot : glow, px - diameter / 2, py - diameter / 2, diameter, diameter);
+
+      if (i % trailStep !== 0) continue;
+      const oldDistance = oldReach + grain * oldSpread;
+      const tx = cx + dx * oldDistance + wind * oldDrop + tailDrift * nx * .86;
+      const ty = cy + dy * oldDistance + fall * oldDrop + tailDrift * (.83 + ny * .76);
+      const length = (.35 + .65 * seed) * fade;
+      c.moveTo(px, py);
+      c.lineTo(px + (tx - px) * length, py + (ty - py) * length);
+      if (large && seed > .53) {
+        // Cooling fragments leave the parent trajectory and fall behind it.
+        const f = (p * 4 + seed * 11) % 1;
+        const dust = diameter * .55;
+        c.globalAlpha *= (1 - f) * .82;
+        c.drawImage(glow, px + (tx - px) * f + nx * step * f - dust / 2,
+          py + (ty - py) * f + step * 3 * f * f - dust / 2, dust, dust);
       }
     }
+    c.lineWidth = Math.max(.55, step * .16);
+    c.strokeStyle = tint;
+    c.globalAlpha = ignition * (.12 + .32 * reach) * clamp((1 - p) * 3);
+    c.stroke();
   }
 
   private chorus(event: Festival) {
