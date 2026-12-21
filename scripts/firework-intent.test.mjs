@@ -1,3 +1,5 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -297,10 +299,13 @@ async function startMockTypeSafe() {
 test('unconfigured AI rejects all audience commands while manual playback remains available', async (t) => {
   const livePort = await freePort();
   const pushSecret = 'default-command-secret';
+  const dataDir = mkdtempSync(resolve(tmpdir(), 'hanabi-intent-'));
+  t.after(() => rmSync(dataDir, { recursive: true, force: true }));
   const child = spawn(process.execPath, ['scripts/live-server.mjs'], {
     cwd: ROOT,
     env: {
       ...process.env,
+      LIVE_DATA_DIR: dataDir,
       LIVE_PORT: String(livePort),
       LIVE_HOST: '127.0.0.1',
       LIVE_TOKEN: '',
@@ -462,10 +467,13 @@ test('live server classifies arbitrary danmaku with Jev including legacy command
   const typeSafe = await startMockTypeSafe();
   const livePort = await freePort();
   const pushSecret = 'intent-e2e-secret';
+  const dataDir = mkdtempSync(resolve(tmpdir(), 'hanabi-intent-'));
+  t.after(() => rmSync(dataDir, { recursive: true, force: true }));
   const child = spawn(process.execPath, ['scripts/live-server.mjs'], {
     cwd: ROOT,
     env: {
       ...process.env,
+      LIVE_DATA_DIR: dataDir,
       LIVE_PORT: String(livePort),
       LIVE_HOST: '127.0.0.1',
       LIVE_TOKEN: '',
@@ -657,6 +665,32 @@ test('live server classifies arbitrary danmaku with Jev including legacy command
   const next = await post('next', {});
   assert.deepEqual(next.members.map(m => m.id), final.queue.map(m => m.id));
   assert.equal((await submit('烟花 平安喜乐')).request.text, '平安喜乐');
+
+  // Reserve the stage with a full queue. Only verified platform callbacks can
+  // contribute past capacity. Direct and reviewed operator requests stay out.
+  await post('done', { id: next.id, startedAt: next.startedAt });
+  for (let i = 0; i < 3; i++) assert.ok((await post('manual', { user: '手动', text: '补发' })).ok);
+  const festival = { target: Date.now() + 8600, count: 3, limit: 100, minutes: 60, duration: 10,
+    title: '新年快乐', closing: '愿望成真', year: true, lead: 0, crowd: true };
+  assert.ok((await post('new-year', festival)).ok);
+  const snapshot = async () => (await fetch(base + '/api/live/state')).json();
+  const beforeFestival = await snapshot();
+  assert.equal((await post('new-year', { ...festival, preview: true, samples: 100 })).festival.people.length, 100);
+  assert.equal((await fetch(base + '/api/live/next', { method: 'POST' })).status, 204);
+  await delay(Math.max(0, beforeFestival.festival.start - Date.now() + 30));
+  assert.match((await submit('新年快乐')).reason, /队列已满/);
+  const arrivals = await Promise.all(Array.from({ length: 102 }, (_, i) =>
+    sendEvent(event({ id: 'festival-' + i, user: { id: 'uid-' + i, nickname: '朋友' + i }, data: { content: '新年快乐' } }))));
+  assert.ok(arrivals.every(r => r.body.collectedOnly === 1 && r.body.accepted === 0));
+  assert.equal((await sendEvent(event({ id: 'festival-1' }))).body.duplicates, 1);
+  assert.equal((await sendEvent(event({ id: 'chat', data: { content: '大家晚上好' } }))).body.ignored, 1);
+  const during = await snapshot();
+  assert.equal(during.festival.people.length, 100);
+  assert.ok(during.festival.people.every(p => p.user.startsWith('朋友')));
+  assert.deepEqual(during.queue, beforeFestival.queue);
+  assert.equal((await post('new-year', { cancel: during.festival.id })).ok, true);
+  assert.equal((await snapshot()).festival, null);
+  assert.deepEqual((await post('next', {})).members.map(m => m.id), during.queue.map(m => m.id));
 });
 
 test('Jev shares duplicate decisions, correlates answers by key and isolates missing scores', async () => {

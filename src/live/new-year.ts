@@ -1,0 +1,291 @@
+export interface Festival {
+  id: string;
+  start: number;
+  zero: number;
+  end: number;
+  target: number;
+  count: number;
+  title: string;
+  year: boolean;
+  closing: string;
+  crowd: boolean;
+  duration: number;
+  people: { user: string; text: string }[] | null;
+}
+
+const gold = '#ffb449';
+const ivory = '#fff1c1';
+const red = '#ff4259';
+const colors = ['#60bdff', '#86f7ec', '#b092ff', '#ff85d2', red, gold, ivory];
+const clamp = (v: number) => Math.max(0, Math.min(1, v));
+const random = (i: number) => {
+  const v = Math.sin(i * 175.61 + 13.7) * 15264.31;
+  return v - Math.floor(v);
+};
+
+// Every frame is evaluated at server time. There is no particle backlog to
+// simulate after a suspended tab, a dropped frame or a late join.
+export class NewYearScene {
+  readonly canvas = document.createElement('canvas');
+  private ctx = this.canvas.getContext('2d')!;
+  private sprites = new Map<string, HTMLCanvasElement>();
+  private scale = 1;
+  private sea = .75;
+  private quality = 1;
+  private last = 0;
+  private slow = 0;
+  private beat = '';
+  private time = 0;
+  private w = 0;
+  private h = 0;
+
+  constructor(private sound: (level: number, note?: number) => void) {
+    this.canvas.className = 'new-year';
+  }
+
+  private sprite(color: string) {
+    let star = this.sprites.get(color);
+    if (!star) {
+      star = document.createElement('canvas');
+      star.width = star.height = 40;
+      const c = star.getContext('2d')!;
+      const g = c.createRadialGradient(20, 20, 0, 20, 20, 20);
+      g.addColorStop(0, '#ffffff');
+      g.addColorStop(.14, color);
+      g.addColorStop(.34, color + '68');
+      g.addColorStop(1, color + '00');
+      c.fillStyle = g;
+      c.fillRect(0, 0, 40, 40);
+      this.sprites.set(color, star);
+    }
+    return star;
+  }
+
+  private shell(at: number, u: number, v: number, radius: number, color: string, life = 2, willow = false) {
+    const t = this.time - at;
+    const hero = radius > .27;
+    const flight = hero ? 1 : .42;
+    if (t < -flight || t >= life) return;
+    const c = this.ctx, s = this.scale, x = this.w * u, y = this.h * v, r = radius * s;
+    const seed = Math.round((u + v + at) * 1000);
+    const star = this.sprite(color);
+    const size = s * (hero ? .013 : .011);
+    if (t < 0) {
+      for (let i = 0; i < 14; i++) {
+        const p = clamp((-t + i * .008) / flight);
+        c.globalAlpha = (1 - i / 14) * .88;
+        c.drawImage(this.sprite(gold), x - size / 2 + (u - .5) * s * -.15 * p,
+          y + (this.sea * this.h - y) * p ** 1.45 - size / 2, size, size);
+      }
+      return;
+    }
+    const age = t / life;
+    const bloom = r * (1.1 + 1.5 * age);
+    const flash = Math.exp(-t * 7);
+    c.globalAlpha = (hero ? .35 : .17) * (flash + .26 * (1 - age));
+    c.drawImage(star, x - bloom, y - bloom, bloom * 2, bloom * 2);
+    c.fillStyle = color;
+    for (let j = 0; j < (hero ? 65 : 9); j++) {
+      const p = random(j + seed);
+      c.globalAlpha = (1 - age) * (.25 + .4 * flash) * (1 - p) * random(j * 2);
+      const width = r * (.02 + p * .15) * random(j + seed + 3);
+      c.fillRect(x + r * (random(j + 3) - .5) * (.1 + p * .55) + Math.sin(t * 6 + j) * width,
+        this.h * (this.sea + (1 - this.sea) * p), width, s * .002);
+    }
+    const n = Math.round((hero ? 640 : radius > .14 ? 160 : 62) * this.quality);
+    const speed = willow ? 1.55 : hero ? 1.95 : 2.48;
+    const drag = 1 - Math.exp(-t * speed);
+    const tail = drag - (1 - Math.exp(-Math.max(0, t - (willow ? .72 : hero ? .44 : .28)) * speed));
+    if (hero) {
+      for (let i = 0; i < 13; i++) {
+        const a = i * 2.4;
+        const width = r * (.5 + random(i));
+        c.globalAlpha = (1 - age) * (.065 + .07 * flash);
+        c.drawImage(star, x + Math.cos(a) * r * drag * .72 - width / 2,
+          y + Math.sin(a) * r * drag * .65 - width / 2 - t * s * .018, width, width);
+      }
+    }
+    c.beginPath();
+    for (let i = 0; i < n; i++) {
+      const k = i + seed;
+      const fade = clamp((.62 + random(k + 718) * .38 - age) * 4);
+      if (!fade) continue;
+      const z = random(k) * 2 - 1;
+      const a = random(k + 147) * Math.PI * 2;
+      const length = r * Math.sqrt(1 - z * z) * (.86 + .19 * random(k + 31)) / (1 - z * .19);
+      const dx = Math.cos(a) * length, dy = Math.sin(a) * length;
+      const fall = r * (willow ? .94 : .38) * age * age;
+      const px = x + dx * drag, py = y + dy * drag + fall;
+      const d = size * (.66 + .44 * z + random(k + 53) * .54);
+      c.globalAlpha = fade * (.76 + .23 * Math.sin(k + t * 14));
+      c.drawImage(star, px - d / 2, py - d / 2, d, d);
+      c.moveTo(px, py);
+      const trail = tail * (.45 + .53 * random(k + 28));
+      c.quadraticCurveTo(px - dx * trail * .28, py - dy * trail * .28 - fall * .3,
+        px - dx * trail, py - dy * trail - fall * (willow ? .44 : .2));
+      if (willow && i % 2 === 0) {
+        c.globalAlpha *= .62;
+        const fraction = random(k + 98) * .7;
+        c.drawImage(star, px - dx * trail * fraction, py - (dy * trail + fall * .34) * fraction, d * .52, d * .52);
+      }
+    }
+    c.globalAlpha = (willow ? .64 : .52) * (1 - age);
+    c.strokeStyle = color;
+    c.lineWidth = s * (hero ? .00135 : .0009);
+    c.stroke();
+  }
+
+  private label(text: string, x: number, y: number, size: number, width: number, alpha: number, tint = gold) {
+    const c = this.ctx;
+    c.save();
+    c.globalCompositeOperation = 'source-over';
+    c.globalAlpha = clamp(alpha);
+    c.font = '700 ' + Math.round(size * this.scale) + 'px "Songti SC","STSong","Noto Serif CJK SC",serif';
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+    const max = width * this.w;
+    const px = x * this.w, py = y * this.h;
+    c.shadowColor = '#020614';
+    c.shadowBlur = this.scale * .017;
+    c.lineWidth = this.scale * .006;
+    c.strokeStyle = '#100e23ac';
+    c.strokeText(text, px, py, max);
+    c.shadowColor = tint;
+    c.shadowBlur = this.scale * .018;
+    c.fillStyle = '#fff8da';
+    c.fillText(text, px, py, max);
+    c.restore();
+  }
+
+  private chorus(event: Festival) {
+    const people = event.people ?? [];
+    const n = people.length;
+    const duration = event.duration;
+    const portrait = this.w < this.h;
+    const featured = Math.ceil(n * .15);
+    const medium = Math.ceil(n * .5) - featured;
+    // Sparse audiences get unlabelled side salvos, never synthetic names.
+    if (n < 18) {
+      for (let j = 0; j < duration * 2; j++) {
+        this.shell(9 + j * .5, j % 2 ? .15 : .85, .15 + random(j) * .4, .13, colors[j % 7]);
+      }
+    }
+    const captions: Array<() => void> = [];
+    for (let i = 0; i < n; i++) {
+      const near = i < featured;
+      const mid = !near && i < featured + medium;
+      const index = near ? i : i - featured;
+      const lanes = near ? 4 : portrait ? 4 : 6;
+      const lane = (index * 5) % lanes;
+      const group = near ? featured : medium;
+      const spacing = duration / Math.max(lanes, group);
+      const hold = Math.min(near ? 2.75 : 1.45, spacing * lanes - .08);
+      const at = near || mid
+        ? 9 + index * spacing
+        : 9 + (duration - 1) * (i - featured - medium) / (n - featured - medium);
+      const elapsed = this.time - at;
+      if (elapsed < -.45 || elapsed > 3) continue;
+      const phase = (at - 9) / duration;
+      const color = phase < .2 ? (i % 2 ? gold : ivory) : phase > .72 ? (i % 2 ? red : gold) : colors[i % colors.length];
+      let x = .07 + .86 * ((i * .618 + .43) % 1), y = .09 + random(i) * .56;
+      if (near) {
+        x = n === 1 ? .5 : .248 + (lane % 2) * .5 + .06 * (random(i) - .5);
+        y = n === 1 ? .39 : .225 + Math.floor(lane / 2) * .31 + (lane % 2) * .045;
+      } else if (mid) {
+        x = (Math.floor(lane / 2) + .5) / (lanes / 2) + (random(i) - .5) * .055;
+        y = (lane % 2 ? .415 : .102) + (random(i + 1) - .5) * .045;
+      }
+      this.shell(at, x, y, near ? .206 : mid ? .124 : .082, color, near ? 2.6 : 1.6 + random(i + 17) * .65);
+      if ((!near && !mid) || elapsed < 0 || elapsed > hold) continue;
+      const a = Math.min(elapsed * 6, (hold - elapsed) * 4);
+      const { user, text } = people[i];
+      captions.push(() => {
+        this.label(text, x, y, near ? (portrait ? .052 : .049) : .032,
+          near ? .425 : 1.65 / lanes, near ? a : a * .76, color);
+        if (near && user) this.label('@' + Array.from(user).slice(0, 9).join(''), x,
+          y + .066 * this.scale / this.h, .029, .38, a * .94, gold);
+      });
+    }
+    for (const draw of captions) draw();
+  }
+
+  draw(event: Festival, now: number, horizon: number) {
+    const t = this.time = (now - event.zero) / 1000;
+    if (this.last && now - this.last > 43 && ++this.slow >= 10) this.quality = .56;
+    this.last = now;
+    const ratio = Math.min(devicePixelRatio, 1.6, Math.sqrt(2200000 / (innerWidth * innerHeight)));
+    const w = Math.round(innerWidth * ratio), h = Math.round(innerHeight * ratio);
+    if (w !== this.w || h !== this.h) {
+      this.canvas.width = this.w = w;
+      this.canvas.height = this.h = h;
+    }
+    this.sea = 1 - horizon;
+    this.scale = Math.min(w, h);
+    const c = this.ctx;
+    c.clearRect(0, 0, w, h);
+    c.globalCompositeOperation = 'lighter';
+    const count = event.count;
+    const left = Math.ceil(-t);
+    const finale = event.crowd ? 8 + event.duration : 5;
+    const beat = Math.floor(t);
+    const key = event.id + '/' + beat;
+    if (key !== this.beat) {
+      this.beat = key;
+      if (t - beat < .25) {
+        if (beat < 0 && beat >= -count) this.sound(beat < -1 ? .23 : 0, 392 * 2 ** ((count + beat) % 8 / 12));
+        if (beat === 0 || beat === finale) this.sound(1);
+        else if (beat === 2 || beat === 4 || (beat >= 9 && beat < finale)) this.sound(.48);
+      }
+    }
+    if (t < -count) {
+      const a = Math.min((t + count + 5) * 1.6, (-count - t) * 2);
+      this.label('这一年，辛苦了。', .5, .36, .084, .88, a);
+      this.label('一起迎接新的一年', .5, .49, .045, .76, a * .82);
+    }
+    for (let i = Math.min(count, left + 2); i >= Math.max(2, left - 1); i--) {
+      const color = i <= 3 ? gold : colors[Math.floor((count - i) / count * 5)];
+      this.shell(-i, i % 2 ? .23 : .77, .22 + random(i) * .22, .17, color, 1.5);
+      if (i <= 4) this.shell(-i + .12, i % 2 ? .77 : .23, .46, .14, red, 1.4);
+    }
+    if (left > 0 && left <= count) {
+      const p = t + left;
+      const tint = left <= 3 ? gold : colors[Math.floor((count - left) / count * 5)];
+      const size = (left <= 3 ? .43 : .36) * (1 + .06 * p);
+      this.label(String(left), .5, .395, size, .7, (1 - p) * 8, tint);
+      for (let j = 0; j < 110; j++) {
+        const angle = j * 2.4;
+        const radius = this.scale * size * (.43 + .18 * random(j) + p * .32);
+        c.globalAlpha = (1 - p) * random(j + 51);
+        const d = this.scale * .014;
+        c.drawImage(this.sprite(tint), w / 2 + Math.cos(angle) * radius, h * .38 + Math.sin(angle) * radius, d, d);
+      }
+    }
+    this.shell(0, .5, .345, .34, gold, 3.45);
+    for (const x of [.18, .82]) {
+      this.shell(.28, x, .44, .18, red);
+      this.shell(2, x, .225, .21, x > .5 ? colors[0] : colors[3]);
+      this.shell(3.75, x, .36, .215, gold, 3, true);
+    }
+    this.shell(4, .5, .28, .31, gold, 3.1, true);
+    if (t >= 0 && t < 6) {
+      this.label(event.title, .5, .375, .166, .89, 6 - t);
+      if (event.year) this.label(String(new Date(event.target + 8 * 3600000).getUTCFullYear()), .5, .535, .071, .55, 6 - t);
+    }
+    if (event.crowd && t >= 6 && t < 9) {
+      const n = event.people?.length;
+      const a = Math.min((t - 6) * 3, (9 - t) * 3);
+      this.label(n ? '来自 ' + n + ' 位朋友的新年祝福' : '愿新年，常有好事发生', .5, .34, .073, .89, a);
+      this.label('此刻，一起绽放', .5, .47, .052, .72, a);
+    }
+    if (event.crowd && t >= 8 && t < finale + 3) {
+      if (event.people?.length) this.chorus(event);
+      else for (let i = 0; i < event.duration * 2; i++) this.shell(9 + i * .5, .14 + random(i) * .72, .18 + random(i + 34) * .34, .19, colors[i % 7]);
+    }
+    this.shell(finale, .5, .31, .34, gold, 4, true);
+    if (t >= finale + 2) {
+      const a = Math.min(t - finale - 2, finale + 7 - t);
+      this.label('愿我们所有人的愿望', .5, .35, .078, .91, a);
+      this.label(event.closing, .5, .48, .078, .91, a);
+    }
+  }
+}

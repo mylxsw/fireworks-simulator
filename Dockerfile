@@ -19,7 +19,7 @@ RUN install -d -m 0750 -o node -g node /app/data
 
 COPY --from=build /app/dist ./dist
 COPY shared ./shared
-COPY scripts/blessing.mjs scripts/live-server.mjs scripts/douyin.mjs scripts/dyhub.mjs scripts/emoji.mjs scripts/firework-intent.mjs ./scripts/
+COPY scripts/blessing.mjs scripts/new-year.mjs scripts/live-server.mjs scripts/douyin.mjs scripts/dyhub.mjs scripts/emoji.mjs scripts/firework-intent.mjs ./scripts/
 COPY docker/start.mjs ./docker/
 
 USER node

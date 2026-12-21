@@ -195,6 +195,35 @@ export class ShowAudio {
     }
   }
 
+  prepareFestival(): void {
+    if (this.ctx && this.enabled) this.fireworks ??= makeFireworkSounds(this.ctx);
+  }
+
+  festivalBeat(level: number, note?: number): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.running || !this.enabled || !this.master) return;
+    if (!this.showGain) {
+      this.showGain = ctx.createGain();
+      this.showGain.connect(this.master);
+    }
+    const now = ctx.currentTime;
+    this.fireworks ??= makeFireworkSounds(ctx);
+    if (level) {
+      this.scheduleBurst(ctx, this.showGain, now, level, true);
+    }
+    if (note) {
+      const bell = ctx.createOscillator();
+      const envelope = ctx.createGain();
+      bell.frequency.value = note;
+      envelope.gain.setValueAtTime(.115, now);
+      envelope.gain.exponentialRampToValueAtTime(.0001, now + .8);
+      bell.connect(envelope).connect(this.showGain);
+      bell.start(now);
+      bell.stop(now + .8);
+      if (!level) this.scheduleLaunch(ctx, this.showGain, now, now + 1, true);
+    }
+  }
+
   stopShow(fade = 0.35): void {
     const ctx = this.ctx;
     const gain = this.showGain;

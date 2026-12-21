@@ -435,12 +435,14 @@ export function createDyhubService({
     } else {
       let outcome;
       try {
-        outcome = await onComment({ user: nickname, text, userId });
+        outcome = await onComment({ user: nickname, text, userId }, receivedAt);
       } catch (error) {
         console.error('[dyhub] 弹幕入队异常', error);
         outcome = { ok: false, reason: '弹幕入队失败' };
       }
-      if (outcome?.ok) {
+      if (outcome?.collectedOnly) {
+        result.collectedOnly = (result.collectedOnly ?? 0) + 1;
+      } else if (outcome?.ok) {
         result.accepted += 1;
         metrics.lastAcceptedAt = receivedAt;
       } else {

@@ -397,6 +397,10 @@ export class ShowRenderer {
     return texture;
   }
 
+  async preloadBackdrop(spec: BackdropSpec): Promise<void> {
+    await Promise.all([...new Set([spec.plate, spec.plateWide])].map(path => this.loadPlateTexture(path)));
+  }
+
   async setBackdrop(spec: BackdropSpec, isCurrent?: () => boolean): Promise<boolean> {
     const token = ++this.backdropToken;
     if (spec.id === this.backdrop.id) return true;

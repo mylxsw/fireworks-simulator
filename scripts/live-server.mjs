@@ -1,3 +1,4 @@
+import { createNewYear, program } from './new-year.mjs';
 import { planBlessings } from './blessing.mjs';
 import { createServer } from 'node:http';
 import { createReadStream, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
@@ -142,7 +143,49 @@ const state = {
   warmup: defaultWarmup(),
 };
 const hasQueueSpace = () => state.queue.length < capacity();
-const fireworkIntent = createFireworkIntentClassifier({ canSend: hasQueueSpace });
+const festivalFile = resolve(process.env.LIVE_DATA_DIR || resolve(ROOT, 'data'), 'new-year.json');
+let savedFestival = {};
+if (existsSync(festivalFile)) {
+  try {
+    const data = JSON.parse(readFileSync(festivalFile, 'utf8'));
+    if (!Array.isArray(data.history) || data.history.some(row => !Number.isFinite(row?.at) || typeof row.text !== 'string')) {
+      throw new Error('invalid history');
+    }
+    savedFestival = data;
+  } catch {
+    console.warn('[跨年] 预约文件无法读取');
+  }
+}
+if (savedFestival.event?.end > Date.now() && savedFestival.waiting) {
+  const { queue, shows, paused, playedCount, showNickname, soundEnabled, city, pending } = savedFestival.waiting;
+  if (Array.isArray(queue) && Array.isArray(shows)) {
+    Object.assign(state, { queue, shows, paused, playedCount, showNickname, soundEnabled, city, nowPlaying: pending ?? null });
+  }
+}
+const festival = createNewYear({
+  saved: savedFestival,
+  blocked: text => BLOCKLIST.some(word => text.includes(word)),
+  save: ({ event, history }) => {
+    const { queue, shows, paused, playedCount, showNickname, soundEnabled, city, nowPlaying } = state;
+    const pending = nowPlaying?.restartPending ? nowPlaying : undefined;
+    const waiting = event ? { queue, shows, paused, playedCount, showNickname, soundEnabled, city, pending } : undefined;
+    saveConfig(festivalFile, { event, history, waiting });
+  },
+});
+festival.tick();
+let storageError = false;
+let screen = null;
+let castChanged = false;
+function persistFestival(force = false) {
+  try {
+    festival.flush(force);
+    storageError = false;
+  } catch {
+    if (!storageError) console.warn('[跨年] 无法保存预约和祝福');
+    storageError = true;
+  }
+}
+const fireworkIntent = createFireworkIntentClassifier({ canSend: () => hasQueueSpace() || festival.collecting() });
 
 const sseClients = new Set();
 
@@ -178,12 +221,12 @@ const REVIEW_FAILURES = {
 
 // Both platform callbacks and operator simulations use this gate. Only the
 // operator needs a reason. Never forward raw provider errors to the browser.
-async function reviewDanmaku(value) {
+async function reviewDanmaku(value, audience = false) {
   const raw = normalizeDanmakuInput(value);
   if (!raw) return { ok: false, reason: '请写一句祝福' };
   if (BLOCKLIST.some(word => raw.includes(word))) return { ok: false, reason: '包含屏蔽词' };
   if (Array.from(raw).length > 600) return { ok: false, reason: '弹幕超过 600 字' };
-  if (!hasQueueSpace()) return { ok: false, reason: QUEUE_FULL };
+  if (!hasQueueSpace() && !(audience && festival.collecting())) return { ok: false, reason: QUEUE_FULL };
   const parsed = parseDanmaku(raw, { loose: true });
   if (!parsed.ok) return parsed;
   const decision = await fireworkIntent.classify(raw, danmakuMode === 'official' ? 1600 : undefined);
@@ -194,7 +237,7 @@ async function reviewDanmaku(value) {
 }
 
 async function matchesDanmaku(value) {
-  return (await reviewDanmaku(value)).ok;
+  return (await reviewDanmaku(value, true)).ok;
 }
 
 const DANMAKU_CONTENT_CLEAN_RE =
@@ -366,6 +409,12 @@ function lastLaunchDelay() {
 function statePayload() {
   return {
     type: 'state',
+    festival: festival.snapshot(state.showNickname),
+    storageError,
+    ...(festival.scheduled() ? {
+      serverNow: Date.now(),
+      nextRoundSeconds: planBlessings(settings, state.queue.length || 1).seconds,
+    } : {}),
     ...state,
     batchSize: Math.min(MAX_QUEUE, batchSize()),
     capacity: capacity(),
@@ -394,13 +443,15 @@ function broadcast(payload) {
 }
 
 function broadcastState() {
+  if (festival.scheduled()) persistFestival(true);
   broadcast(statePayload());
 }
 
 function addMessage(userValue, textValue, options) {
   const parsed = parseDanmaku(textValue, options);
   if (!parsed.ok) return parsed;
-  if (!hasQueueSpace()) return { ok: false, reason: QUEUE_FULL };
+  const queued = hasQueueSpace();
+  if (!queued && !(options.audience && festival.collecting())) return { ok: false, reason: QUEUE_FULL };
   const request = {
     id: randomUUID(),
     user: sanitizeUser(userValue),
@@ -408,7 +459,15 @@ function addMessage(userValue, textValue, options) {
     createdAt: Date.now(),
     index: 0,
   };
-  state.queue.push(request);
+  if (options.audience) {
+    festival.tick();
+    festival.record(request, options.userId, options.receivedAt);
+  }
+  if (queued) state.queue.push(request);
+  else {
+    castChanged = true;
+    return { ok: true, collectedOnly: true };
+  }
   broadcastState();
   return { ok: true, request: publicRequest(request) };
 }
@@ -431,6 +490,7 @@ function enqueueShow(body) {
     index: 0,
   };
   if (body.when === 'now') {
+    if (festival.reserved(9)) return { ok: false, reason: '跨年演出已留场，请加入特效队列' };
     // Playing now also lifts a pause, otherwise no display could claim the show.
     state.paused = false;
     skipShow();
@@ -444,10 +504,11 @@ function enqueueShow(body) {
 }
 
 function claimNext() {
-  if (state.paused) return null;
+  if (state.paused || festival.reserved()) return null;
 
   if (state.nowPlaying) {
     if (state.nowPlaying.restartPending) {
+      if (festival.reserved(state.nowPlaying.timing.seconds + 2)) return null;
       // Start the clock when a display claims the round, even after a long pause.
       state.nowPlaying.startedAt = Math.max(Date.now(), state.nowPlaying.startedAt + 1);
       delete state.nowPlaying.restartPending;
@@ -464,6 +525,7 @@ function claimNext() {
 
   // Staged shows play alone and jump ahead of the danmaku queue.
   if (state.shows.length) {
+    if (festival.reserved(9)) return null;
     const request = state.shows.shift();
     state.playedCount += 1;
     state.nowPlaying = {
@@ -480,6 +542,7 @@ function claimNext() {
 
   if (!state.queue.length) return null;
   const timing = planBlessings(settings, state.queue.length);
+  if (festival.reserved(timing.seconds + 2)) return null;
   const members = state.queue.splice(0, timing.bursts.length);
   const request = members[0];
 
@@ -530,6 +593,7 @@ function applyControl(body) {
       break;
     }
     case 'play':
+      if (festival.reserved(planBlessings(settings, state.queue.length || 1).seconds + 2)) return { ok: false, reason: '跨年演出已留场' };
       if (state.nowPlaying || !state.queue.length) return { ok: false, reason: '只能在空闲时立即开播待播批次' };
       state.paused = false;
       broadcast({ type: 'play' });
@@ -634,15 +698,19 @@ function applyControl(body) {
   return { ok: true };
 }
 
+function admitAudience({ user, text, userId }, receivedAt) {
+  return addMessage(user, text, { loose: true, audience: true, userId, receivedAt });
+}
+
 const douyin = createDouyinService({
   env: process.env,
-  onComment: ({ user, text }) => addMessage(user, text, { loose: true }),
+  onComment: admitAudience,
   matchesCommand: matchesDanmaku,
 });
 
 const dyhub = createDyhubService({
   env: process.env,
-  onComment: ({ user, text }) => addMessage(user, text, { loose: true }),
+  onComment: admitAudience,
   matchesCommand: matchesDanmaku,
 });
 
@@ -979,8 +1047,32 @@ async function handleApi(req, res, url) {
     return;
   }
 
+  if (pathname === '/api/live/new-year' && req.method === 'POST') {
+    try {
+      const body = await readJson(req);
+      if (body.preview) {
+        return respondJson(res, 200, { ok: true, festival: program(body, Date.now(), true) });
+      }
+      const current = state.nowPlaying;
+      const remaining = current && !current.restartPending
+        ? current.startedAt + current.timing.seconds * 1000 + 2000 - Date.now() : 0;
+      festival.configure(body, remaining);
+      broadcastState();
+      respondJson(res, 200, { ok: true });
+    } catch (error) {
+      respondJson(res, 400, { ok: false, reason: error.code ? '无法保存预约' : error.message });
+    }
+    return;
+  }
+
+  if (pathname === '/api/live/screen' && req.method === 'POST') {
+    const { audio, ready } = await readJson(req);
+    screen = { at: Date.now(), audio: audio === true, ready: ready === true };
+    return respondJson(res, 200, { ok: true });
+  }
+
   if (pathname === '/api/live/health' && req.method === 'GET') {
-    respondJson(res, 200, { ok: true, now: Date.now() });
+    respondJson(res, 200, { ok: true, now: Date.now(), screen: screen && Date.now() - screen.at < 12000 ? screen : null });
     return;
   }
 
@@ -1089,6 +1181,17 @@ const server = createServer((req, res) => {
   });
 });
 
+let festivalActive = false;
+// Send provisional lists at most twice a second, then freeze the cast once.
+setInterval(() => {
+  const changed = festival.tick();
+  persistFestival();
+  const active = festival.reserved();
+  if (changed || active !== festivalActive || castChanged) broadcast(statePayload());
+  castChanged = false;
+  festivalActive = active;
+}, 500).unref();
+
 setInterval(() => {
   for (const client of sseClients) {
     try {
@@ -1157,6 +1260,7 @@ function shutdown() {
     return;
   }
   shuttingDown = true;
+  persistFestival();
   console.log('\n  正在关闭直播服务…');
   for (const client of sseClients) {
     try {

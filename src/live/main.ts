@@ -1,3 +1,4 @@
+import { NewYearScene, type Festival } from './new-year';
 import './live.css';
 import { AmbientFireworks } from './ambient-fireworks';
 import { BACKDROPS, DEFAULT_BACKDROP, type BackdropSpec } from '../backdrops';
@@ -50,6 +51,8 @@ interface WarmupEffect {
 }
 
 interface LiveState {
+  festival?: Festival | null;
+  serverNow?: number;
   settings?: { gap: number };
   batchSize?: number;
   paused: boolean;
@@ -101,7 +104,8 @@ const liveNotice = byId<HTMLElement>('liveNotice');
 const liveAudioHint = byId<HTMLButtonElement>('liveAudioHint');
 
 const params = new URLSearchParams(window.location.search);
-const preview = params.get('preview') === '1';
+const rehearsal = params.has('rehearsal');
+const preview = params.get('preview') === '1' || rehearsal;
 const urlToken = params.get('token');
 if (urlToken) sessionStorage.setItem('hanabi-live-token', urlToken);
 const token = urlToken ?? sessionStorage.getItem('hanabi-live-token') ?? '';
@@ -263,7 +267,7 @@ function selectedCity(): BackdropSpec {
 }
 
 function syncAmbient(): void {
-  if (state.paused) return;
+  if (festivalScene || state.paused) return;
   if (state.warmup?.ambient !== true) {
     ambientLoad = null;
     if (ambientSim.ambient) {
@@ -311,7 +315,7 @@ async function loadAmbientBackdrop(load: { city: BackdropSpec }): Promise<void> 
 }
 
 function warmupAllowed(): boolean {
-  return Boolean(state.warmup?.enabled)
+  return !festivalScene && !reserving(12) && Boolean(state.warmup?.enabled)
     && state.warmup.effects.length > 0
     && idleForWarmup();
 }
@@ -399,7 +403,104 @@ function updateChrome(): void {
   updateSoundHint();
 }
 
+let festivalScene: NewYearScene | null = null;
+let festivalFrame = 0;
+let preloadedCity: BackdropSpec | null = null;
+let festivalTimer = 0;
+let clock = Date.now() - performance.now();
+let calibrated = false;
+const serverTime = () => clock + performance.now();
+
+async function calibrate(): Promise<void> {
+  let best = Infinity;
+  for (let i = 0; i < 3; i++) {
+    const start = performance.now();
+    try {
+      const response = await api('/api/live/health', { signal: AbortSignal.timeout(1800) });
+      const { now } = await response.json();
+      const elapsed = performance.now() - start;
+      if (elapsed < best && Number.isFinite(now)) {
+        clock = now - start - elapsed / 2;
+        best = elapsed;
+        calibrated = true;
+      }
+    } catch { break; } // Keep the last working clock during a disconnect.
+  }
+}
+
+function reserving(seconds: number): boolean {
+  const event = state.festival;
+  const now = serverTime();
+  return Boolean(event && now >= event.start - seconds * 1000 && now < event.end);
+}
+
+function festivalTick(): void {
+  festivalFrame = 0;
+  const event = state.festival;
+  if (!festivalScene || !event || !reserving(0) || state.paused) {
+    syncFestival();
+    return;
+  }
+  festivalScene.draw(event, serverTime(), selectedCity().horizon);
+  festivalFrame = requestAnimationFrame(festivalTick);
+}
+
+function syncFestival(): void {
+  window.clearTimeout(festivalTimer);
+  const event = state.festival;
+  if (!state.paused && event && reserving(0)) {
+    if (festivalScene) return;
+    stopPlayback();
+    const scene = festivalScene = new NewYearScene((level, note) => audio.festivalBeat(level, note));
+    app.append(scene.canvas);
+    app.dataset.festival = '1';
+    const city = selectedCity();
+    void ensureRenderer().then(async instance => {
+      if (!instance || festivalScene !== scene) return;
+      await instance.setBackdrop(city, () => festivalScene === scene);
+      if (festivalScene !== scene) return;
+      sceneCity = city;
+      instance.render(sim);
+      app.dataset.rendered = '1';
+    }).catch(console.error);
+    festivalTick();
+    return;
+  }
+  if (festivalScene) {
+    cancelAnimationFrame(festivalFrame);
+    festivalScene.canvas.remove();
+    festivalScene = null;
+    delete app.dataset.festival;
+    delete app.dataset.rendered;
+    audio.stopShow(.15);
+    lastActivityAt = Date.now();
+    updateChrome();
+    syncAmbient();
+    syncWarmup();
+    if (rehearsal) showNotice('彩排结束 · 刷新可重播', true);
+    else if (!state.paused) scheduleNext(0);
+  }
+  if (event && !state.paused && serverTime() < event.start) {
+    const wait = event.start - serverTime();
+    const preloadIn = event.zero - serverTime() - 60000;
+    if (preloadIn <= 0) {
+      audio.prepareFestival();
+      const city = selectedCity();
+      if (city !== preloadedCity) {
+        preloadedCity = city;
+        void ensureRenderer().then(instance => instance?.preloadBackdrop(city)).catch(console.error);
+      }
+    }
+    festivalTimer = window.setTimeout(syncFestival, Math.min(30000, Math.max(1, preloadIn > 0 ? preloadIn : wait)));
+  }
+}
+
 function applyState(next: LiveState): void {
+  if (next.festival && next.festival.id !== state.festival?.id && !preview) {
+    calibrated = false;
+    void calibrate().then(syncFestival);
+  }
+  if (!calibrated && next.serverNow) clock = next.serverNow - performance.now();
   const wasPaused = state.paused;
   state = {
     ...state,
@@ -423,6 +524,7 @@ function applyState(next: LiveState): void {
   if (!state.paused && state.soundEnabled && !audioUnlocked) {
     void unlockAudio();
   }
+  syncFestival();
   updateChrome();
   if (hasRealWork() || wasPaused) lastActivityAt = Date.now();
   if (!nextPending && !livePlaying && !state.paused && (state.queue.length || state.shows.length || state.nowPlaying)) {
@@ -710,7 +812,7 @@ function scheduleNext(delay: number): void {
 }
 
 async function maybeStartNext(): Promise<void> {
-  if (livePlaying || nextPending || state.paused) return;
+  if (preview || festivalScene || reserving(0) || livePlaying || nextPending || state.paused) return;
   if (!state.queue.length && !state.shows.length && !state.nowPlaying) return;
   if (Date.now() < nextAllowedAt) {
     scheduleNext(nextAllowedAt - Date.now());
@@ -815,6 +917,21 @@ function connectEvents(): void {
 }
 
 async function bootstrap(): Promise<void> {
+  if (rehearsal) {
+    try {
+      const options = JSON.parse(decodeURIComponent(location.hash.slice(1)));
+      const [snapshot, sample] = await Promise.all([
+        api('/api/live/state'), postJSON('/api/live/new-year', { ...options, preview: true }), ensureRenderer(),
+      ]);
+      if (!snapshot.ok || !sample?.ok) throw new Error();
+      const { city, soundEnabled, showNickname, sfx } = await snapshot.json();
+      const { festival } = await sample.json();
+      if (!showNickname) for (const person of festival.people) person.user = '';
+      clock = (options.short ? festival.zero - 5000 : festival.start) - performance.now();
+      applyState({ ...state, city, soundEnabled, showNickname, sfx, festival });
+    } catch { showNotice('彩排加载失败，请检查配置', true); }
+    return;
+  }
   if (preview) {
     try {
       const [snapshot, sample] = await Promise.all([api('/api/live/state'), api('/api/live/preview')]);
@@ -830,6 +947,12 @@ async function bootstrap(): Promise<void> {
   updateChrome();
   showNotice('正在连接直播服务…');
   await refreshState();
+  const syncClock = () => { if (state.festival) void calibrate().then(syncFestival); };
+  window.setInterval(syncClock, 15000);
+  const report = () => void postJSON('/api/live/screen', { ready: !!renderer, audio: audio.running });
+  report();
+  window.setInterval(report, 5000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) syncClock(); });
   connectEvents();
 
   window.setInterval(() => {
@@ -855,6 +978,7 @@ document.addEventListener(
 
 window.addEventListener('resize', () => {
   renderer?.resize();
+  if (festivalScene) renderer?.render(sim);
 });
 
 document.addEventListener('visibilitychange', () => {

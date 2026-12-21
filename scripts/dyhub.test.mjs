@@ -1,3 +1,5 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -458,10 +460,13 @@ test('live server switches modes and ingests signed dyhub webhooks end to end', 
   const liveToken = 'dyhub-e2e-live-token';
   const publicUrl = 'https://live.example.com';
   const pushSecret = 'dyhub-e2e-secret';
+  const dataDir = mkdtempSync(resolve(tmpdir(), 'hanabi-server-'));
+  t.after(() => rmSync(dataDir, { recursive: true, force: true }));
   const child = spawn(process.execPath, ['scripts/live-server.mjs'], {
     cwd: ROOT,
     env: {
       ...process.env,
+      LIVE_DATA_DIR: dataDir,
       LIVE_PORT: String(livePort),
       LIVE_HOST: '127.0.0.1',
       LIVE_TOKEN: liveToken,
