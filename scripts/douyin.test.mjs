@@ -699,3 +699,55 @@ test('live server ingests signed Douyin callbacks end to end with a mock upstrea
   assert.equal(output.includes('e2e-app-secret'), false);
   assert.equal(output.includes(BASE_ENV.DOUYIN_PUSH_SECRET), false);
 });
+
+test('interactive subscriptions, signed counts, replay and chat short circuit', async () => {
+  const calls = [], events = [];
+  let reviews = 0;
+  const service = createDouyinService({
+    env: BASE_ENV, eventTypes: () => ['like', 'gift'],
+    onInteraction: event => events.push(event), onComment: () => {},
+    matchesCommand: () => { reviews++; },
+    fetchImpl: async (url, init) => {
+      if (url.endsWith('/token')) return jsonResponse({ err_no: 0, data: { access_token: 'test', expires_in: 7200 } });
+      calls.push(JSON.parse(init.body).msg_type);
+      return jsonResponse({ err_no: 0 });
+    },
+  });
+  await service.startTask(ROOM_ID);
+  const push = (msgType, item) => {
+    const rawBody = JSON.stringify([{ ...item, msg_id: '123' }]);
+    return service.handleCallback({ rawBody, headers: signedHeaders(rawBody, { msgType }) });
+  };
+  await push('live_like', { like_num: 12 });
+  await push('live_like', { like_num: 12 });
+  await push('live_gift', { sec_gift_id: 'rose', gift_num: 2 });
+  await push('live_comment', { content: '666' });
+  assert.equal(reviews, 0);
+  assert.deepEqual(events.map(e => [e.type, e.count]), [['like', 12], ['gift', 2], ['chat', undefined]]);
+  assert.equal(events[1].giftId, 'rose');
+  await service.stopTask(ROOM_ID);
+  assert.deepEqual(calls, ['live_comment', 'live_like', 'live_gift', 'live_like', 'live_gift', 'live_comment']);
+});
+
+test('denied gift permission preserves comments and can recover on the next start', async () => {
+  let denied = true;
+  const failures = [];
+  const service = createDouyinService({
+    env: BASE_ENV, eventTypes: () => ['gift'], onSession: failed => failures.push(failed),
+    onComment: () => ({ ok: true }),
+    fetchImpl: async (url, init) => {
+      if (url.endsWith('/token')) return jsonResponse({ err_no: 0, data: { access_token: 'test', expires_in: 7200 } });
+      return jsonResponse({ err_no: denied && JSON.parse(init.body).msg_type === 'live_gift' ? 40007 : 0 });
+    },
+  });
+  const task = await service.startTask(ROOM_ID);
+  assert.equal(task.status, 'running');
+  assert.match(task.interactionError, /礼物/);
+  assert.deepEqual(failures.at(-1), ['gift']);
+  const rawBody = JSON.stringify([{ msg_id: '1', content: '平安' }]);
+  const result = await service.handleCallback({ headers: signedHeaders(rawBody), rawBody });
+  assert.equal(result.body.accepted, 1);
+  denied = false;
+  assert.equal((await service.startTask(ROOM_ID)).interactionError, '');
+  assert.deepEqual(failures.at(-1), []);
+});

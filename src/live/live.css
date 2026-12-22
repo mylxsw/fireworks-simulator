@@ -433,3 +433,24 @@ button {
 #liveApp[data-festival] :is(.live-top, .live-now, .live-idle, .live-notice) {
   display: none;
 }
+
+#interactionHint {
+  max-height: 3.8em;
+  overflow: hidden;
+  position: absolute;
+  z-index: 5;
+  left: 50%;
+  transform: translateX(-50%);
+  top: clamp(64px, 11vh, 106px);
+  max-width: 90vw;
+  width: max-content;
+  padding: 7px 15px;
+  border-radius: 16px;
+  color: var(--gold-soft);
+  background: rgba(4, 11, 25, .64);
+  font-size: clamp(14px, 1.5vw, 21px);
+  text-align: center;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+#liveApp[data-festival] #interactionHint { display: none; }

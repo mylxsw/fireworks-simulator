@@ -88,6 +88,7 @@ export function createDouyinService({
   env = process.env,
   fetchImpl = (...args) => globalThis.fetch(...args),
   onComment,
+  onInteraction, eventTypes = () => [], onSession = () => {},
   matchesCommand = () => true,
   now = () => Date.now(),
 } = {}) {
@@ -221,14 +222,24 @@ export function createDouyinService({
     throw new DouyinError('抖音 access_token 无效，请稍后重试', 502);
   }
 
+  const subscriptions = new Set();
   async function sendStop(roomId) {
+    for (const type of subscriptions) {
+      const stopped = await taskRequest('stop', roomId, type);
+      if (errorCodeOf(stopped)) throw new DouyinError(taskErrorMessage(errorCodeOf(stopped)), 502);
+      subscriptions.delete(type);
+    }
+    return taskRequest('stop', roomId, DOUYIN_COMMENT_MSG_TYPE);
+  }
+
+  async function taskRequest(action, roomId, type) {
     return callWithAccessToken((token) =>
-      requestJson(`${config.webcastBase}/api/live_data/task/stop`, {
+      requestJson(`${config.webcastBase}/api/live_data/task/${action}`, {
         method: 'POST',
         headers: { 'content-type': 'application/json', 'access-token': token },
         body: JSON.stringify({
           appid: config.appId,
-          msg_type: DOUYIN_COMMENT_MSG_TYPE,
+          msg_type: type,
           roomid: roomId,
         }),
       }),
@@ -257,23 +268,25 @@ export function createDouyinService({
     task.lastError = '';
 
     try {
-      const data = await callWithAccessToken((token) =>
-        requestJson(`${config.webcastBase}/api/live_data/task/start`, {
-          method: 'POST',
-          headers: { 'content-type': 'application/json', 'access-token': token },
-          body: JSON.stringify({
-            appid: config.appId,
-            msg_type: DOUYIN_COMMENT_MSG_TYPE,
-            roomid: roomId,
-          }),
-        }),
-      );
+      const data = await taskRequest('start', roomId, DOUYIN_COMMENT_MSG_TYPE);
       const code = errorCodeOf(data);
       if (code !== 0) {
         throw new DouyinError(taskErrorMessage(code), 502);
       }
+      // Optional permissions must never take down an otherwise working comment feed.
+      const failed = [];
+      for (const kind of eventTypes()) {
+        const type = 'live_' + kind;
+        try {
+          const reply = await taskRequest('start', roomId, type);
+          if (errorCodeOf(reply) !== 0) throw new Error();
+          subscriptions.add(type);
+        } catch { failed.push(kind); }
+      }
+      task.interactionError = failed.length ? failed.map(kind => kind === 'like' ? '点赞' : '礼物').join('、') + '订阅失败，请检查权限' : '';
       task.status = 'running';
       task.startedAt = now();
+      onSession(failed);
       task.lastCheckedAt = task.startedAt;
       task.lastError = '';
       return taskSnapshot();
@@ -306,6 +319,7 @@ export function createDouyinService({
     }
 
     task.status = 'idle';
+    onSession();
     task.startedAt = 0;
     task.lastError = '';
     task.lastCheckedAt = now();
@@ -413,7 +427,8 @@ export function createDouyinService({
     }
 
     const empty = { ok: true, accepted: 0, duplicates: 0, ignored: 0, rejected: 0 };
-    if (String(headers['x-msg-type'] ?? '') !== DOUYIN_COMMENT_MSG_TYPE) {
+    const type = String(headers['x-msg-type'] ?? '');
+    if (type !== DOUYIN_COMMENT_MSG_TYPE && !(onInteraction && ['live_like', 'live_gift'].includes(type))) {
       return { status: 200, body: { ...empty, ignored: 1 } };
     }
 
@@ -444,7 +459,8 @@ export function createDouyinService({
         continue;
       }
 
-      const msgId = String(item.msg_id ?? '').trim();
+      const id = String(item.msg_id ?? '').trim();
+      const msgId = id && type + ':' + id;
       if (msgId) {
         if (seenMessages.has(msgId)) {
           result.duplicates += 1;
@@ -453,6 +469,18 @@ export function createDouyinService({
         seenMessages.set(msgId, receivedAt);
       }
 
+      if (type !== DOUYIN_COMMENT_MSG_TYPE) {
+        if (!msgId || item.test || !callbackRoom || task.status !== 'running' || task.roomId !== callbackRoom) {
+          result.ignored++;
+          continue;
+        }
+        const hit = onInteraction(type === 'live_like' ? { type: 'like', count: item.like_num }
+          : { type: 'gift', giftId: String(item.sec_gift_id ?? item.gift_id ?? ''),
+            name: item.gift_name, count: item.gift_num });
+        if (hit) result.interactions = (result.interactions || 0) + 1;
+        else result.ignored++;
+        continue;
+      }
       const text = typeof item.content === 'string' ? item.content : '';
       const nickname = typeof item.nickname === 'string' ? item.nickname : '';
       const openId = typeof item.sec_openid === 'string' ? item.sec_openid.trim() : '';
@@ -460,6 +488,10 @@ export function createDouyinService({
 
       if (!text) {
         result.ignored += 1;
+        continue;
+      }
+      if (msgId && task.status === 'running' && callbackRoom === task.roomId && onInteraction?.({ type: 'chat', text })) {
+        result.interactions = (result.interactions || 0) + 1;
         continue;
       }
       pending.push({ text, nickname, openId });

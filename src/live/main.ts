@@ -51,6 +51,7 @@ interface WarmupEffect {
 }
 
 interface LiveState {
+  hints?: string[];
   festival?: Festival | null;
   serverNow?: number;
   settings?: { gap: number };
@@ -83,7 +84,7 @@ interface LiveState {
 }
 
 type StateEvent = LiveState & { type: 'state' };
-type LiveEvent = StateEvent | { type: 'play' } | { type: 'skip'; id: string } | { type: 'show' };
+type LiveEvent = { type: 'pulse'; styles: string[]; hints: string[] } | StateEvent | { type: 'play' } | { type: 'skip'; id: string } | { type: 'show' };
 
 function byId<T extends HTMLElement>(id: string): T {
   const node = document.getElementById(id);
@@ -266,9 +267,30 @@ function selectedCity(): BackdropSpec {
   return BACKDROPS.find((item) => item.id === state.city) ?? DEFAULT_BACKDROP;
 }
 
+const pendingStyles: string[] = [];
+let lastShell = -Infinity;
+let ambientUntil = 0;
+let hintIndex = 0;
+const hint = byId<HTMLElement>('interactionHint');
+function updateHint(): void {
+  const list = state.hints ?? [];
+  hint.hidden = !list.length || preview || state.paused;
+  hint.textContent = list[hintIndex % list.length] ?? '';
+}
+window.setInterval(() => { hintIndex++; updateHint(); }, 5000);
+
+function receivePulse(styles: string[]): void {
+  if (!styles.length || preview || festivalScene || state.paused || reserving(9)) return;
+  // Bound both backlog and launch rate. Totals are maintained before sampling on the server.
+  pendingStyles.push(...styles.slice(0, Math.max(0, 10 - pendingStyles.length)));
+  ambientUntil = performance.now() + 7500;
+  syncAmbient();
+}
+
 function syncAmbient(): void {
   if (festivalScene || state.paused) return;
-  if (state.warmup?.ambient !== true) {
+  if (state.warmup?.ambient !== true && performance.now() >= ambientUntil) {
+    pendingStyles.length = 0;
     ambientLoad = null;
     if (ambientSim.ambient) {
       ambientSim.end();
@@ -518,6 +540,7 @@ function applyState(next: LiveState): void {
     ...next,
     cities: next.cities?.length ? next.cities : state.cities,
   };
+  updateHint();
   sim.mainBrightnessScale = state.mainBrightness / 100;
   ambientSim.ambientBrightnessScale = state.ambientBrightness / 100;
   ambient.count = state.ambientCount ?? 3;
@@ -582,6 +605,7 @@ function stopPlayback(): void {
   warmupPlaying = false;
   currentSpec = null;
   sim.end();
+  pendingStyles.length = ambientUntil = 0;
   ambientSim.end();
   app.dataset.playing = '0';
   delete app.dataset.ambient;
@@ -612,7 +636,13 @@ function tick(now: number): void {
   sim.update(delta);
   if (ambientSim.hasEffects) ambientSim.update(delta);
   if (ambientSim.ambient) {
-    ambient.update(ambientSim, window.innerWidth / Math.max(1, window.innerHeight));
+    const aspect = window.innerWidth / Math.max(1, window.innerHeight);
+    if (pendingStyles.length && now - lastShell >= (reducedMotion ? 400 : currentSpec ? 250 : 140)) {
+      ambient.launch(ambientSim, aspect, 0, pendingStyles.shift());
+      lastShell = now;
+    }
+    if (state.warmup?.ambient && now - lastShell > 500) ambient.update(ambientSim, aspect);
+    if (!state.warmup?.ambient && now >= ambientUntil) syncAmbient();
   }
   if (currentSpec) syncFeatured(currentSpec);
   renderer?.render(sim, ambientSim.hasEffects ? ambientSim : undefined);
@@ -917,7 +947,11 @@ function connectEvents(): void {
   source.onmessage = (event) => {
     try {
       const data = JSON.parse(event.data) as LiveEvent;
-      if (data.type === 'state') {
+      if (data.type === 'pulse') {
+        state.hints = data.hints;
+        updateHint();
+        receivePulse(data.styles);
+      } else if (data.type === 'state') {
         applyState(data);
       } else if (data.type === 'play') {
         nextAllowedAt = 0;
@@ -956,9 +990,22 @@ async function bootstrap(): Promise<void> {
     try {
       const [snapshot, sample] = await Promise.all([api('/api/live/state'), api('/api/live/preview')]);
       if (!snapshot.ok || !sample.ok) throw new Error();
-      const { city, textDensity, textFont, mainBrightness, sfx, soundEnabled } = await snapshot.json();
-      applyState({ ...state, city, textDensity, textFont, mainBrightness, sfx, soundEnabled });
-      await startShow(await sample.json());
+      const { city, textDensity, textFont, mainBrightness, ambientBrightness, sfx, soundEnabled } = await snapshot.json();
+      applyState({ ...state, city, textDensity, textFont, mainBrightness, ambientBrightness, sfx, soundEnabled });
+      const request = await sample.json();
+      if (location.hash) {
+        const selected = JSON.parse(decodeURIComponent(location.hash.slice(1)));
+        if (selected.action === 'ambient' && AMBIENT_STYLE_IDS.includes(selected.id)) {
+          pendingStyles.push(selected.id);
+          ambientUntil = performance.now() + 7500;
+          syncAmbient();
+          return;
+        }
+        if (selected.action !== 'show' || !STAGED_SHOWS.some(show => show.id === selected.id)) throw new Error();
+        request.show = selected.id;
+        request.mode = selected.mode;
+      }
+      await startShow(request);
     } catch {
       showNotice('预览加载失败，请刷新重试', true);
     }

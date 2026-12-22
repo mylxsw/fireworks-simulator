@@ -1,3 +1,4 @@
+import { validateRules, createSession, describe } from './interactions.mjs';
 import { countdownPresets, createNewYear, program } from './new-year.mjs';
 import { planBlessings } from './blessing.mjs';
 import { createServer } from 'node:http';
@@ -438,6 +439,69 @@ function saveOperator(patch) {
 state.warmup = loadWarmup();
 restoreOperator();
 
+const ruleFile = resolve(DATA_DIR, 'interactions.json');
+const catalog = { ambient: AMBIENT_STYLE_CATALOG, show: SHOWS };
+const blocked = text => BLOCKLIST.some(word => text.includes(word));
+const savedRules = readConfig(ruleFile, '互动规则');
+let interactions = { visible: true, rules: [] };
+if (validateRules(savedRules, catalog, blocked)) interactions = savedRules;
+else if (existsSync(ruleFile)) warnConfig('互动规则');
+
+let session = createSession(), rehearsal = createSession();
+let lastInteraction = false;
+let unavailable = new Set();
+const shells = [];
+let pendingPulse;
+const eventTypes = () => ['like', 'gift'].filter(type => interactions.rules.some(r => r.enabled && r.type === type));
+function hints() {
+  return interactions.visible ? interactions.rules.filter(r => r.enabled && !unavailable.has(r.type))
+    .map(r => describe(r, catalog, session.counts.get(r.id))) : [];
+}
+function resetSession(failed = []) {
+  unavailable = new Set(failed);
+  lastInteraction = false;
+  session = createSession();
+  rehearsal = createSession();
+  shells.length = 0;
+  state.shows = state.shows.filter(item => item.source !== 'interaction');
+  broadcastState();
+}
+function flushPulse() {
+  pendingPulse = undefined;
+  const styles = shells.splice(0);
+  if (state.paused || festival.reserved(0)) styles.length = 0;
+  broadcast({ type: 'pulse', styles, hints: hints() });
+}
+function interact(event, testing = false) {
+  if (!testing && unavailable.has(event.type)) return null;
+  if (event.type === 'chat') {
+    const text = normalizeDanmakuInput(event.text);
+    if (!text || blocked(text) || Array.from(text).length > 600) return null;
+    event = { type: 'chat', text, count: 1 };
+  }
+  const samples = testing ? new Map() : null;
+  const result = (testing ? rehearsal : session).process(interactions.rules, event, (rule, id) => {
+    if (testing) {
+      const key = rule.id;
+      const name = catalog[rule.action].find(item => item.id === id).name;
+      samples.set(key, { action: rule.action, id, mode: rule.mode, name });
+      return;
+    }
+    if (state.paused || festival.reserved(9)) return '暂停或倒计时留场';
+    if (rule.action === 'ambient') {
+      if (shells.length >= 12) return '密集触发已合并';
+      shells.push(id);
+    } else {
+      if (state.shows.filter(item => item.source === 'interaction').length >= 2) return '互动特效已满';
+      const queued = enqueueShow({ show: id, mode: rule.mode, user: '观众互动', source: 'interaction' });
+      if (!queued.ok) return queued.reason;
+    }
+  });
+  if (result && testing) result.samples = [...samples.values()];
+  if (result && !testing && !pendingPulse) pendingPulse = setTimeout(flushPulse, 100);
+  return result;
+}
+
 function publicRequest(request) {
   if (!request) return null;
   const { id, user, text, createdAt, index, startedAt } = request;
@@ -481,6 +545,7 @@ function statePayload() {
     nowPlaying: publicRequest(state.nowPlaying),
     queue: state.queue.map(publicRequest),
     shows: state.shows.map(publicRequest),
+    interactions, hints: hints(),
     showCatalog: SHOWS,
     ambientStyleCatalog: AMBIENT_STYLE_CATALOG,
     sfxCatalog: SFX_CATALOG,
@@ -582,9 +647,10 @@ function claimNext() {
   }
 
   // Staged shows play alone and jump ahead of the danmaku queue.
-  if (state.shows.length) {
+  if (state.shows.length && !(state.queue.length && lastInteraction && state.shows[0].source === 'interaction')) {
     if (festival.reserved(9)) return null;
     const request = state.shows.shift();
+    lastInteraction = request.source === 'interaction';
     state.playedCount += 1;
     state.nowPlaying = {
       ...request,
@@ -601,6 +667,7 @@ function claimNext() {
   if (!state.queue.length) return null;
   const timing = planBlessings(settings, state.queue.length);
   if (festival.reserved(timing.seconds + 2)) return null;
+  lastInteraction = false;
   const members = state.queue.splice(0, timing.bursts.length);
   const request = members[0];
 
@@ -782,12 +849,14 @@ function admitAudience({ user, text, userId }, receivedAt) {
 const douyin = createDouyinService({
   env: process.env,
   onComment: admitAudience,
+  onInteraction: interact, eventTypes, onSession: resetSession,
   matchesCommand: matchesDanmaku,
 });
 
 const dyhub = createDyhubService({
   env: process.env,
   onComment: admitAudience,
+  onInteraction: interact, eventTypes, onSession: resetSession,
   matchesCommand: matchesDanmaku,
 });
 
@@ -848,13 +917,13 @@ function readRawBody(req, limit) {
   });
 }
 
-function readJson(req) {
+function readJson(req, limit = 8192) {
   return new Promise((resolvePromise, reject) => {
     let body = '';
     req.setEncoding('utf8');
     req.on('data', (chunk) => {
       body += chunk;
-      if (body.length > 8192) {
+      if (body.length > limit) {
         reject(new Error('body-too-large'));
         req.destroy();
       }
@@ -1002,6 +1071,37 @@ async function handleApi(req, res, url) {
     return;
   }
 
+  if (pathname === '/api/live/interactions' && req.method === 'POST') {
+    try {
+      const body = await readJson(req, 128 * 1024);
+      if (body.test) {
+        const result = interact(body.test, true);
+        return respondJson(res, 200, result ?? { ok: true, message: '未命中或内容无效' });
+      }
+      const next = body.config;
+      if (!validateRules(next, catalog, blocked)) {
+        return respondJson(res, 400, { ok: false, reason: '请检查规则数量、关键词、数值和烟花选择' });
+      }
+      if (body.expected !== JSON.stringify(interactions)) {
+        return respondJson(res, 409, { ok: false, reason: '其他窗口已修改规则，请刷新后重试' });
+      }
+      try { saveConfig(ruleFile, next); }
+      catch { return respondJson(res, 500, { ok: false, reason: '保存失败，请检查磁盘后重试' }); }
+      for (const old of interactions.rules) {
+        if (next.rules.some(r => JSON.stringify(r) === JSON.stringify(old))) continue;
+        for (const run of [session, rehearsal]) {
+          run.counts.delete(old.id);
+          run.last.delete(old.id);
+        }
+      }
+      interactions = next;
+      broadcastState();
+      return respondJson(res, 200, { ok: true, config: interactions });
+    } catch {
+      return respondJson(res, 400, { ok: false, reason: '规则格式无效' });
+    }
+  }
+
   if (pathname === '/api/live/danmaku/status' && req.method === 'GET') {
     respondJson(res, 200, { ok: true, ...danmakuStatus() });
     return;
@@ -1044,6 +1144,7 @@ async function handleApi(req, res, url) {
             return respondJson(res, 500, { ok: false, reason: '来源未保存，请检查磁盘及原采集任务状态' });
           }
           savedMode = danmakuMode = nextMode;
+          resetSession();
           broadcastState();
           console.log(`[danmaku] 弹幕来源已切换为 ${nextMode === 'dyhub' ? 'DyHub 中台' : '抖音开放平台官方'}`);
         } finally {
@@ -1192,6 +1293,8 @@ async function handleApi(req, res, url) {
       const body = await readJson(req);
       const manual = pathname === '/api/live/manual';
       if (!manual) {
+        const hit = interact({ type: 'chat', text: body.text });
+        if (hit) return respondJson(res, 200, hit);
         const review = await reviewDanmaku(body.text);
         if (!review.ok) return respondJson(res, 200, review);
       }

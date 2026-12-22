@@ -832,7 +832,7 @@
 
       .tabs {
         display: grid;
-        grid-template-columns: repeat(4, minmax(0, 1fr));
+        grid-template-columns: repeat(5, minmax(0, 1fr));
         gap: 3px;
         margin: 0 18px 12px;
         padding: 3px;
@@ -863,6 +863,24 @@
         box-shadow: inset 0 0 0 1px rgba(255, 196, 107, 0.2);
       }
 
+      #panel-rules { font-size: 12px; }
+      #panel-rules button, #rulePreview a {
+        background: var(--panel-2); color: var(--muted); font-size: 12px;
+        border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px;
+        cursor: pointer; text-decoration: none;
+      }
+      #panel-rules button.accent, #panel-rules button:hover, #rulePreview a {
+        background: rgba(255,179,92,.09); border-color: rgba(255,179,92,.26); color: var(--gold-soft);
+      }
+      #rulePreview { display: flex; flex-wrap: wrap; gap: 6px; }
+      #panel-rules input[type=checkbox] { accent-color: var(--gold); vertical-align: middle; }
+      #ruleEditor, #testRule { border-top: 1px solid var(--line); padding-top: 12px; margin-top: 12px; }
+      .rule-line { display: flex; gap: 8px; align-items: center; justify-content: space-between; margin: 8px 0; }
+      .rule-grid { display: grid; gap: 8px; grid-template-columns: repeat(2,minmax(0,1fr)); margin: 8px 0; }
+      #ruleList .rule-line button:first-of-type { text-align: left; flex: 1; height: auto; padding: 9px; white-space: normal; overflow-wrap: anywhere; }
+      #ruleList input:not(:checked) + button { opacity: .6; }
+      #choosePool summary { color: var(--gold-soft); cursor: pointer; margin-bottom: 8px; }
+      #ruleFeedback { position: sticky; bottom: 0; background: var(--panel); }
       .tab-panels {
         padding: 2px 18px 18px;
         overflow-y: auto;
@@ -1469,6 +1487,7 @@
               <button class="tab" id="tab-display" type="button" role="tab" aria-selected="true" aria-controls="panel-display">画面</button>
               <button class="tab" id="tab-warmup" type="button" role="tab" aria-selected="false" aria-controls="panel-warmup" tabindex="-1">暖场</button>
               <button class="tab" id="tab-festival" type="button" role="tab" aria-selected="false" aria-controls="panel-festival" tabindex="-1">倒计时</button>
+              <button class="tab" id="tab-rules" type="button" role="tab" aria-selected="false" aria-controls="panel-rules" tabindex="-1">互动</button>
               <button class="tab" id="tab-advanced" type="button" role="tab" aria-selected="false" aria-controls="panel-advanced" tabindex="-1">高级</button>
             </div>
             <div class="tab-panels">
@@ -1622,6 +1641,44 @@
                 </form>
               </div>
 
+              <div class="tab-panel" id="panel-rules" role="tabpanel" aria-labelledby="tab-rules" hidden>
+                <div class="rule-line">
+                  <label><input id="guideToggle" type="checkbox"> 直播画面轮播玩法</label>
+                  <button class="accent" id="newRule">＋ 添加规则</button>
+                </div>
+                <p class="hint">各条规则独立累计。新增点赞或礼物类型后，需重新开始接收才能订阅。</p>
+                <div id="ruleList"></div>
+                <form id="ruleEditor" hidden>
+                  <div class="rule-grid">
+                    <label class="field"><span>观众行为</span><select name="kind">
+                      <option value="like">点赞</option><option value="gift">送礼</option><option value="chat">发弹幕</option>
+                    </select></label>
+                    <label class="field"><span>每累计（全场）</span><input class="input" name="every" type="number" min="1" max="1000000" required></label>
+                    <label class="field"><span>匹配方式</span><select name="match"><option value="equals">完全相同</option><option value="contains">包含关键词</option></select></label>
+                  </div>
+                  <label class="field"><span id="wordsLabel"></span><input class="input" name="words" required></label>
+                  <div class="rule-grid">
+                    <label class="field"><span>播放动作</span><select name="actionType"><option value="ambient">背景烟花</option><option value="show">特效烟花</option></select></label>
+                    <label class="field"><span>形态</span><select name="mode"><option value="full">完整演出</option><option value="single">单发</option></select></label>
+                    <label class="field"><span>冷却秒数</span><input class="input" name="cooldown" type="number" min="0" max="3600" required></label>
+                  </div>
+                  <details id="choosePool"><summary>选择烟花（多选随机）</summary>
+                    <button type="button" id="allStyles">全选 / 清空</button><div id="rulePool" class="rule-grid"></div>
+                  </details>
+                  <div class="rule-line"><button type="button" id="cancelRule">取消</button><button class="accent">保存规则</button></div>
+                </form>
+                <form id="testRule">
+                  <div class="rule-line"><strong>模拟互动</strong><button>测试</button></div>
+                  <div class="rule-grid">
+                    <select name="kind" aria-label="模拟行为"><option value="like">点赞</option><option value="gift">送礼</option><option value="chat">发弹幕</option></select>
+                    <input class="input" name="count" aria-label="模拟数量" type="number" min="1" max="1000000" value="1" required>
+                  </div>
+                  <input class="input" name="value" aria-label="模拟内容" placeholder="礼物名称或 ID" required disabled hidden>
+                  <p class="hint">独立试算，可预览烟花，不影响直播和排队。</p>
+                </form>
+                <div id="rulePreview"></div>
+                <p id="ruleFeedback" class="feedback" role="status"></p>
+              </div>
               <div class="tab-panel" id="panel-advanced" role="tabpanel" aria-labelledby="tab-advanced" hidden>
                 <div class="panel-title">
                   <span>主烟花与弹幕识别</span>
@@ -1993,6 +2050,7 @@
             } else {
               parts.push('评论推送任务运行中');
             }
+            if (task.interactionError) parts.push(task.interactionError);
             if (task.startedAt) parts.push(`开始于 ${new Date(task.startedAt).toLocaleTimeString()}`);
           } else if (task.status === 'pending') {
             parts.push('平台侧任务尚未启动，请点击「开始接收弹幕」');
@@ -2407,6 +2465,151 @@
           }
         }
 
+        const editor = $('ruleEditor');
+        const inputs = editor.elements;
+        const tester = $('testRule').elements;
+        let editing, baseConfig, renderedConfig;
+        const choices = action => action === 'show' ? state.showCatalog : state.ambientStyleCatalog;
+        function ruleNote(message, error = false) {
+          $('rulePreview').replaceChildren();
+          $('ruleFeedback').textContent = message;
+          $('ruleFeedback').className = 'feedback ' + (error ? 'error' : 'ok');
+        }
+        function renderRules() {
+          const config = state.interactions;
+          if (!config || JSON.stringify(config) === renderedConfig) return;
+          renderedConfig = JSON.stringify(config);
+          $('guideToggle').checked = config.visible;
+          const list = $('ruleList');
+          list.replaceChildren();
+          for (const r of config.rules) {
+            const row = document.createElement('div');
+            row.className = 'rule-line';
+            const toggle = document.createElement('input');
+            toggle.type = 'checkbox';
+            toggle.checked = r.enabled;
+            const title = document.createElement('button');
+            const names = choices(r.action).filter(x => r.pool.includes(x.id)).map(x => x.name);
+            const trigger = r.type === 'chat' ? (r.match === 'equals' ? '发送 ' : '包含 ') + r.words.join(' / ')
+              : r.type === 'gift' ? r.words[0] + ' × ' + r.every : '每 ' + r.every + ' 赞';
+            title.textContent = trigger + ' → ' + (names.length > 1 ? '随机' + (r.action === 'show' ? '特效' : '小烟花') : names[0]);
+            title.title = '编辑 · ' + names.join('、') + ' · 冷却 ' + r.cooldown + ' 秒';
+            title.setAttribute('aria-label', '编辑 ' + title.textContent);
+            title.onclick = () => editRule(r);
+            toggle.setAttribute('aria-label', '启用 ' + title.textContent);
+            toggle.onchange = () => saveRules({ ...config, rules: config.rules.map(item =>
+              item === r ? { ...item, enabled: toggle.checked } : item) }, config);
+            const remove = document.createElement('button');
+            remove.textContent = '删除';
+            remove.onclick = () => {
+              if (confirm('删除规则「' + title.textContent + '」？')) saveRules({ ...config, rules: config.rules.filter(x => x !== r) }, config);
+            };
+            row.append(toggle, title, remove);
+            list.append(row);
+          }
+        }
+        async function ruleRequest(body) {
+          const res = await api('/api/live/interactions', {
+            method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+          });
+          const data = await res.json();
+          if (!res.ok || !data.ok) throw new Error(data.reason || '操作失败');
+          return data;
+        }
+        async function saveRules(config, base) {
+          try {
+            await ruleRequest({ config, expected: JSON.stringify(base) });
+            ruleNote('规则已保存');
+            if (base === baseConfig) editor.hidden = true;
+          } catch (e) { ruleNote(e.message, true); }
+          renderedConfig = '';
+          await loadState();
+          renderRules();
+        }
+        $('guideToggle').onchange = e => saveRules({ ...state.interactions, visible: e.target.checked }, state.interactions);
+        function updateTrigger() {
+          const kind = inputs.kind.value;
+          for (const [field, disabled] of [[inputs.words, kind === 'like'], [inputs.match, kind !== 'chat'], [inputs.every, kind === 'chat']]) {
+            field.disabled = field.parentElement.hidden = disabled;
+          }
+          $('wordsLabel').textContent = kind === 'gift' ? '礼物名称或平台 ID' : '关键词（多个用逗号分隔）';
+        }
+        function updatePool(selected) {
+          inputs.mode.parentElement.hidden = inputs.actionType.value !== 'show';
+          const pool = $('rulePool');
+          pool.replaceChildren();
+          for (const item of choices(inputs.actionType.value)) {
+            const box = document.createElement('input');
+            box.type = 'checkbox';
+            box.value = item.id;
+            box.checked = !selected || selected.includes(item.id);
+            const label = document.createElement('label');
+            label.append(box, ' ' + item.name);
+            pool.append(label);
+          }
+        }
+        function editRule(rule) {
+          editing = rule;
+          baseConfig = state.interactions;
+          editor.hidden = false;
+          inputs.kind.value = rule?.type ?? 'like';
+          inputs.actionType.value = rule?.action ?? 'ambient';
+          inputs.words.value = rule?.words.join('，') ?? '';
+          inputs.every.value = rule?.every ?? 1;
+          inputs.cooldown.value = rule?.cooldown ?? 0;
+          inputs.mode.value = rule?.mode ?? 'full';
+          inputs.match.value = rule?.match ?? 'equals';
+          updateTrigger();
+          updatePool(rule?.pool);
+          $('choosePool').open = false;
+          ruleNote('');
+          inputs.kind.focus();
+        }
+        $('newRule').onclick = () => editRule();
+        $('cancelRule').onclick = () => { editor.hidden = true; };
+        $('allStyles').onclick = () => {
+          const selected = !$('rulePool').querySelector('input:checked');
+          for (const box of $('rulePool').querySelectorAll('input')) box.checked = selected;
+        };
+        inputs.kind.onchange = updateTrigger;
+        inputs.actionType.onchange = () => updatePool();
+        editor.onsubmit = event => {
+          event.preventDefault();
+          const type = inputs.kind.value;
+          const rule = {
+            id: editing?.id ?? Date.now().toString(36), enabled: editing?.enabled ?? true, type,
+            words: type === 'like' ? [] : inputs.words.value.normalize('NFKC').split(',').map(w => w.trim()),
+            every: type === 'chat' ? 1 : Number(inputs.every.value), match: inputs.match.value,
+            action: inputs.actionType.value, mode: inputs.mode.value, cooldown: Number(inputs.cooldown.value),
+            pool: [...$('rulePool').querySelectorAll('input:checked')].map(box => box.value),
+          };
+          const rules = editing ? baseConfig.rules.map(r => r.id === editing.id ? rule : r) : [...baseConfig.rules, rule];
+          void saveRules({ ...baseConfig, rules }, baseConfig);
+        };
+        tester.kind.onchange = () => {
+          tester.count.disabled = tester.count.hidden = tester.kind.value === 'chat';
+          tester.value.disabled = tester.value.hidden = tester.kind.value === 'like';
+          tester.value.placeholder = tester.kind.value === 'gift' ? '礼物名称或 ID' : '弹幕内容';
+        };
+        $('testRule').onsubmit = async event => {
+          event.preventDefault();
+          const value = tester.value.value.trim();
+          try {
+            const data = await ruleRequest({ test: { type: tester.kind.value, count: Number(tester.count.value),
+              name: value, giftId: value, text: value } });
+            ruleNote(data.message);
+            for (const sample of data.samples ?? []) {
+              const link = document.createElement('a');
+              link.textContent = '预览 · ' + sample.name;
+              link.target = '_blank';
+              link.rel = 'noopener';
+              link.href = '/live.html?preview=1' + (token ? '&token=' + encodeURIComponent(token) : '')
+                + '#' + encodeURIComponent(JSON.stringify(sample));
+              $('rulePreview').append(link);
+            }
+          } catch (e) { ruleNote(e.message, true); }
+        };
+
         function renderShows() {
           const signature = JSON.stringify(state.showCatalog);
           if (signature !== showCatalogSignature) {
@@ -2808,6 +3011,7 @@
           renderNow();
           renderQueue();
           renderShows();
+          renderRules();
           renderWarmup();
         }
 
@@ -2943,6 +3147,7 @@
             const data = await response.json();
             if (submission !== latestSubmission) return;
             if (data.ok === false) return setFeedback(`${data.reason || '发送失败'}，未入队`, 'error');
+            if (data.interaction) return setFeedback(data.message, 'ok');
             if (!response.ok || !data.ok || !data.request?.id) throw new Error();
             const status = simulate ? 'AI 审核通过，已入队' : '已加入队列';
             setFeedback(`${status}：${data.request.text}`, 'ok');

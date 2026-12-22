@@ -34,7 +34,7 @@ export class AmbientFireworks {
     this.nextLaunch = sim.time + interval + Math.random() * interval * 0.15;
   }
 
-  private launch(sim: ShowSimulation, aspect: number, delay: number): void {
+  launch(sim: ShowSimulation, aspect: number, delay: number, style?: string): void {
     const columns = aspect > 0.9 ? 6 : 4;
     // Cycle across the sky in a staggered order instead of clustering at the centre.
     this.slot = (this.slot + (columns === 6 ? 5 : 7)) % (columns * 3);
@@ -47,7 +47,7 @@ export class AmbientFireworks {
     const color = PALETTE[this.colorIndex].id;
     this.colorIndex = (this.colorIndex + 3) % PALETTE.length;
     const scale = 0.5 + Math.random() * 0.36;
-    const styleId = this.pickStyle();
+    const styleId = style ?? this.pickStyle();
     const flightTime = 1.1 + height * 0.075 + Math.random() * 0.24;
     sim.launchAmbient({
       x, y, flightTime, scale,

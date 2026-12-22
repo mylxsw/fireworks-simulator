@@ -93,6 +93,7 @@ export function createDyhubService({
   env = process.env,
   fetchImpl = (...args) => globalThis.fetch(...args),
   onComment,
+  onInteraction, eventTypes = () => [], onSession = () => {},
   matchesCommand = () => true,
   now = () => Date.now(),
 } = {}) {
@@ -231,7 +232,7 @@ export function createDyhubService({
           roomId,
           url: config.callbackUrl,
           secret: config.webhookSecret,
-          types: ['chat', 'roomStatus'],
+          types: ['chat', 'roomStatus', ...eventTypes()],
         }),
       });
       const webhookId = String(data?.webhook?.id ?? '').trim();
@@ -241,6 +242,7 @@ export function createDyhubService({
       task.webhookId = webhookId;
       task.status = 'running';
       task.startedAt = now();
+      onSession();
       task.lastCheckedAt = task.startedAt;
       task.roomStatus = data?.connecting ? 'connecting' : '';
       return taskSnapshot();
@@ -276,6 +278,7 @@ export function createDyhubService({
     }
 
     task.webhookId = '';
+    onSession();
     task.roomId = '';
     task.status = 'idle';
     task.startedAt = 0;
@@ -388,7 +391,7 @@ export function createDyhubService({
       return { status: 200, body: { ...empty, roomStatus: status } };
     }
 
-    if (type !== 'chat') {
+    if (type !== 'chat' && !(onInteraction && ['like', 'gift'].includes(type))) {
       metrics.ignored += 1;
       return { status: 200, body: { ...empty, ignored: 1 } };
     }
@@ -415,7 +418,22 @@ export function createDyhubService({
 
     const data = payload.data && typeof payload.data === 'object' ? payload.data : {};
     const user = payload.user && typeof payload.user === 'object' ? payload.user : {};
+    if (type !== 'chat') {
+      const group = String(data.groupId ?? '');
+      if (!eventId || !callbackRoom || task.status !== 'running' || callbackRoom !== task.roomId ||
+          (data.combo && (!group || group === '0') && !data.repeatEnd)) {
+        return { status: 200, body: { ...empty, ignored: 1 } };
+      }
+      const hit = onInteraction({ type, user: String(user.id || user.secUid || ''),
+        giftId: String(data.giftId ?? ''), name: data.giftName,
+        group: group === '0' ? '' : group,
+        count: type === 'like' ? data.count : data.repeatCount || data.comboCount || data.groupCount });
+      return { status: 200, body: { ...empty, interactions: hit ? 1 : 0 } };
+    }
     const text = extractChatText(data);
+    if (text && eventId && task.status === 'running' && callbackRoom === task.roomId && onInteraction?.({ type, text })) {
+      return { status: 200, body: { ...empty, interactions: 1 } };
+    }
     const nickname = typeof user.nickname === 'string' ? user.nickname : '';
     const userIdRaw = String(user.id ?? user.secUid ?? '').trim();
     const userId = userIdRaw ? `dyhub:${userIdRaw}` : '';

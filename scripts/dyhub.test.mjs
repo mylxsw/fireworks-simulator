@@ -716,6 +716,16 @@ test('live server switches modes and ingests signed dyhub webhooks end to end', 
   assert.equal(switchedBack.status, 200);
   assert.equal((await switchedBack.json()).mode, 'dyhub');
 
+  const like = { id: 'like', type: 'like', every: 100, enabled: true, cooldown: 0, match: 'equals',
+    words: [], action: 'show', mode: 'single', pool: [liveState.showCatalog[0].id] };
+  const config = { visible: true, rules: [like,
+    { ...like, id: 'gift', type: 'gift', every: 3, words: ['玫瑰'] },
+    { ...like, id: 'chat', type: 'chat', every: 1, words: ['666'] }] };
+  const save = () => api('/api/live/interactions', {
+    method: 'POST', body: JSON.stringify({ expected: JSON.stringify(liveState.interactions), config }),
+  });
+  assert.equal((await save()).status, 200);
+  assert.equal((await save()).status, 409);
   const restarted = await (
     await api('/api/live/dyhub/task', {
       method: 'POST',
@@ -724,6 +734,27 @@ test('live server switches modes and ingests signed dyhub webhooks end to end', 
   ).json();
   assert.equal(restarted.task.status, 'running');
   assert.equal(restarted.task.webhookId, 'wh_e2e_2');
+  const registered = upstream.calls.filter(c => c.path === '/api/webhooks' && c.method === 'POST').at(-1);
+  assert.deepEqual(registered.body.types, ['chat', 'roomStatus', 'like', 'gift']);
+  const snapshot = async () => (await api('/api/live/state')).json();
+  const likes = event({ id: 'likes', type: 'like', data: { count: 78, total: 9800 } });
+  await sendEvent(likes);
+  await sendEvent(likes);
+  assert.match((await snapshot()).hints[0], /78\/100/);
+  await sendEvent(event({ id: 'more', type: 'like', data: { count: 22 } }));
+  for (const [i, repeatCount] of [1, 2, 3, 3].entries()) {
+    await sendEvent(event({ id: 'gift-' + i, type: 'gift',
+      data: { repeatCount, giftName: '玫瑰', groupId: 'g', combo: true } }));
+  }
+  assert.equal((await snapshot()).shows.length, 2);
+  const chat = await sendEvent(event({ id: 'hit', data: { content: '666' } }));
+  assert.equal((await chat.json()).interactions, 1);
+  assert.equal((await snapshot()).queue.length, liveState.queue.length);
+  const next = async () => (await api('/api/live/next', { method: 'POST' })).json();
+  const firstShow = await next();
+  assert.equal(firstShow.source, 'interaction');
+  await api('/api/live/done', { method: 'POST', body: JSON.stringify(firstShow) });
+  assert.ok(!(await next()).show, 'a queued blessing follows the first interactive show');
 
   const stopped = await (
     await api('/api/live/dyhub/task', {
