@@ -1,6 +1,8 @@
-// Original synthesis for open-air fireworks. The classic set is the app's
-// first sound: a pressure-wave impact with a rushing-air lift. The other
-// sets are experimental alternatives offered through the console selector.
+/// <reference types="vite/client" />
+import whistleUrl from './samples/whistle.pcm?url&inline';
+import shellUrl from './samples/shell.pcm?url&inline';
+import snapUrl from './samples/snap.pcm?url&inline';
+
 const coefficient = (rate: number, hz: number): number => 1 - Math.exp(-2 * Math.PI * hz / rate);
 const noise = (): number => Math.random() * 2 - 1;
 
@@ -103,7 +105,7 @@ function makeBurst(ctx: BaseAudioContext, variant: number): AudioBuffer {
   return buffer;
 }
 
-// --- Experimental alternatives ---
+// --- Shared mixing helpers ---
 
 function addReflection(
   output: Float32Array,
@@ -148,141 +150,81 @@ function addSizzle(left: Float32Array, right: Float32Array, rate: number): void 
   }
 }
 
-function makeThump(ctx: BaseAudioContext, variant: number): AudioBuffer {
-  const rate = ctx.sampleRate;
-  const buffer = ctx.createBuffer(2, Math.round(rate * 0.5), rate);
-  const left = buffer.getChannelData(0);
-  const right = buffer.getChannelData(1);
-  const wave = new Float32Array(left.length);
-  let phase = 0;
-  let knock = 0;
-  let knockLow = 0;
-  for (let i = 0; i < wave.length; i++) {
-    const t = i / rate;
-    const white = noise();
-    knock += (white - knock) * coefficient(rate, 900);
-    knockLow += (knock - knockLow) * coefficient(rate, 140);
-    const thock = (knock - knockLow) * Math.exp(-t * 48) * 1.1;
-    const freq = (82 + variant * 7) * Math.exp(-t * 10) + 42;
-    phase += (Math.PI * 2 * freq) / rate;
-    const body = Math.sin(phase) * Math.exp(-t * 16) * 1.2 + Math.sin(phase * 2.05) * Math.exp(-t * 26) * 0.3;
-    wave[i] = thock + body;
+// CC0 field recordings, mono signed 16-bit little-endian at 24 kHz. Inline
+// the short cuts so the first shell never waits for a fetch or codec.
+function unpack(url: string): Float32Array {
+  const bytes = atob(url.slice(url.indexOf(',') + 1));
+  const samples = new Float32Array(bytes.length / 2);
+  for (let i = 0; i < samples.length; i++) {
+    const word = bytes.charCodeAt(i * 2) | (bytes.charCodeAt(i * 2 + 1) << 8);
+    samples[i] = (word << 16 >> 16) / 32768;
   }
-  addReflection(left, wave, 0, 1, 1);
-  addReflection(right, wave, Math.round(0.0003 * rate), 0.94, 1);
-  addReflection(left, wave, Math.round(0.03 * rate), 0.25, coefficient(rate, 300));
-  addReflection(right, wave, Math.round(0.036 * rate), 0.22, coefficient(rate, 260));
-  normalize(left, right, 0.5);
-  return buffer;
+  return samples;
 }
 
-function makeWhistle(ctx: BaseAudioContext, variant: number): AudioBuffer {
+function fieldSample(samples: Float32Array, seconds: number): number {
+  const position = seconds * 24000;
+  const i = Math.floor(position);
+  if (i >= samples.length - 1) return 0;
+  return samples[i] + (samples[i + 1] - samples[i]) * (position - i);
+}
+
+function makeFieldLift(ctx: BaseAudioContext, variant: number, snap: Float32Array, whistle?: Float32Array): AudioBuffer {
   const rate = ctx.sampleRate;
-  const length = Math.round(rate * 1.5);
+  const length = Math.round(rate * (whistle ? 1.5 : 0.5));
   const buffer = ctx.createBuffer(2, length, rate);
-  for (let channel = 0; channel < 2; channel++) {
+  const speed = 0.76 + variant * 0.065;
+  const high = coefficient(rate, whistle ? 3600 : 2100);
+  const low = coefficient(rate, 460);
+  // Preserve the original noise lengths/channel counts before classic bursts.
+  for (let channel = 0; channel < (whistle ? 2 : 1); channel++) {
     const data = buffer.getChannelData(channel);
-    const pan = channel === 0 ? 1 : 0.94;
-    const startHz = 560 + variant * 80;
-    let phase = 0;
-    let breath = 0;
+    let air = 0;
+    let core = 0;
+    let mortar = 0;
     for (let i = 0; i < length; i++) {
       const t = i / rate;
-      const freq = Math.min(2900, startHz * Math.exp(t * 0.9));
-      const vibrato = 1 + 0.028 * Math.sin(Math.PI * 2 * (6.8 + variant) * t);
-      phase += (Math.PI * 2 * freq * vibrato) / rate;
-      const tone =
-        Math.sin(phase) * 0.55 +
-        Math.sin(phase * 2) * 0.3 +
-        Math.sin(phase * 3) * 0.18 +
-        Math.sin(phase * 4.13) * 0.09;
-      const warble = 1 + 0.22 * Math.sin(Math.PI * 2 * (8.5 + variant * 0.5) * t);
-      const white = noise();
-      breath += (white - breath) * 0.5;
-      const rasp = (white - breath) * 0.16;
-      const attack = Math.min(1, t * 45);
-      const fade = Math.min(1, (1.5 - t) * 4);
-      data[i] = (tone * warble + rasp) * attack * fade * pan;
+      const progress = i / length;
+      mortar += (fieldSample(snap, t * speed) - mortar) * low;
+      air += (noise() - air) * high;
+      core += (air - core) * low;
+      const rush = (air - core) * Math.min(1, t * 16) * (1 - progress) ** 2;
+      const trail = whistle ? fieldSample(whistle, t * speed) * Math.min(1, t * 9) * (1 - progress) : 0;
+      data[i] = mortar * 1.7 + rush * 0.19 + trail * 15;
     }
   }
-  normalize(buffer.getChannelData(0), buffer.getChannelData(1), 0.34);
+  const left = buffer.getChannelData(0);
+  const right = buffer.getChannelData(1);
+  if (!whistle) addReflection(right, left, Math.round(rate * 0.00035), 0.96, 1);
+  normalize(left, right, 0.48);
   return buffer;
 }
 
-function makeAerialWave(
-  rate: number,
-  variant: number,
-  crack: number,
-  body: number,
-): Float32Array {
-  const length = Math.round(rate * 3.6);
-  const wave = new Float32Array(length);
-  const boomHz = 96 + variant * 7;
-  let phase = 0;
-  let edge = 0;
-  let mid = 0;
-  let low = 0;
-  let sub = 0;
-  for (let i = 0; i < length; i++) {
-    const t = i / rate;
-    const white = noise();
-    edge += (white - edge) * coefficient(rate, 2600);
-    mid += (edge - mid) * coefficient(rate, 700);
-    const crackN = (edge - mid) * Math.exp(-t * 55) * crack * 0.55;
-    low += (white - low) * coefficient(rate, 140);
-    const bodyNoise = low * Math.exp(-t * 2.4) * body * 0.42;
-    sub += (low - sub) * coefficient(rate, 48);
-    const subNoise = (low - sub) * Math.exp(-t * 1.5) * body * 0.7;
-    const freq = boomHz * Math.exp(-t * 1.1) + 44;
-    phase += (Math.PI * 2 * freq) / rate;
-    const fundamental = Math.sin(phase) * Math.exp(-t * 2.6) * body * 1.45;
-    const overtone1 = Math.sin(phase * 1.5) * Math.exp(-t * 3.2) * body * 0.5;
-    const overtone2 = Math.sin(phase * 2.23) * Math.exp(-t * 4.2) * body * 0.22;
-    wave[i] =
-      Math.min(1, t * 1600) *
-      (crackN + fundamental * (1 + 0.18 * low) + overtone1 + overtone2 + bodyNoise + subNoise);
-  }
-  return wave;
-}
-
-function addRollingEchoes(
-  left: Float32Array,
-  right: Float32Array,
-  wave: Float32Array,
-  rate: number,
-  variant: number,
-): void {
-  const echoes = [
-    { at: 0.24, gain: 0.5, cutoff: 1500, pan: 0.6 },
-    { at: 0.52, gain: 0.36, cutoff: 950, pan: 0.32 },
-    { at: 0.88, gain: 0.26, cutoff: 600, pan: 0.7 },
-    { at: 1.3, gain: 0.17, cutoff: 380, pan: 0.38 },
-    { at: 1.8, gain: 0.11, cutoff: 250, pan: 0.62 },
-    { at: 2.4, gain: 0.06, cutoff: 160, pan: 0.4 },
-  ];
-  for (const { at, gain, cutoff, pan } of echoes) {
-    const time = at * (1 + variant * 0.05);
-    const filter = coefficient(rate, cutoff);
-    addReflection(left, wave, Math.round(time * rate), gain * pan, filter);
-    addReflection(right, wave, Math.round((time + 0.013) * rate), gain * (1 - pan), filter);
-  }
-}
-
-function makeAerialBurst(
-  ctx: BaseAudioContext,
-  variant: number,
-  opts: { crack: number; body: number },
-): AudioBuffer {
+function makeFieldBurst(ctx: BaseAudioContext, variant: number, shell: Float32Array, snap: Float32Array, deep: boolean): AudioBuffer {
   const rate = ctx.sampleRate;
   const buffer = ctx.createBuffer(2, Math.round(rate * 3.6), rate);
   const left = buffer.getChannelData(0);
   const right = buffer.getChannelData(1);
-  const wave = makeAerialWave(rate, variant, opts.crack, opts.body);
-  addReflection(left, wave, 0, 1, 1);
-  addReflection(right, wave, Math.round(0.0004 * rate), 0.93, 1);
-  addRollingEchoes(left, right, wave, rate, variant);
+  const speed = (deep ? 0.76 : 0.94) + variant * 0.037;
+  const bass = coefficient(rate, 155);
+  const floor = coefficient(rate, 34);
+  let pressure = 0;
+  let drift = 0;
+  // The recorded transient and its own outdoor reflections stay together.
+  // Reinforce a broad band of the pressure wave without a pitched oscillator.
+  for (let i = 0; i < left.length; i++) {
+    const t = i / rate;
+    const blast = fieldSample(shell, t * speed);
+    pressure += (blast - pressure) * bass;
+    drift += (pressure - drift) * floor;
+    left[i] = blast + (pressure - drift) * (deep ? 2.4 : 0.6)
+      + fieldSample(snap, t * (1.08 - variant * 0.06)) * (deep ? 0.18 : 0.88);
+  }
+  addReflection(right, left, Math.round(rate * 0.00025), 0.98, 1);
+  addReflection(right, left, Math.round(rate * (0.092 + variant * 0.013)), 0.18, coefficient(rate, 1100));
+  addReflection(left, right, Math.round(rate * (0.163 + variant * 0.018)), 0.14, coefficient(rate, 740));
   addSizzle(left, right, rate);
-  normalize(left, right, 0.87);
+  normalize(left, right, 0.8);
   return buffer;
 }
 
@@ -292,16 +234,19 @@ export interface FireworkSoundSets {
 }
 
 export function makeFireworkSounds(ctx: BaseAudioContext): FireworkSoundSets {
+  const whistle = unpack(whistleUrl);
+  const shell = unpack(shellUrl);
+  const snap = unpack(snapUrl);
   return {
     lifts: {
       classic: Array.from({ length: 3 }, (_, i) => makeLift(ctx, i)),
-      thump: Array.from({ length: 3 }, (_, i) => makeThump(ctx, i)),
-      whistle: Array.from({ length: 3 }, (_, i) => makeWhistle(ctx, i)),
+      thump: Array.from({ length: 3 }, (_, i) => makeFieldLift(ctx, i, snap)),
+      whistle: Array.from({ length: 3 }, (_, i) => makeFieldLift(ctx, i, snap, whistle)),
     },
     bursts: {
       classic: Array.from({ length: 4 }, (_, i) => makeBurst(ctx, i)),
-      crack: Array.from({ length: 4 }, (_, i) => makeAerialBurst(ctx, i, { crack: 1, body: 1 })),
-      boom: Array.from({ length: 4 }, (_, i) => makeAerialBurst(ctx, i, { crack: 0.25, body: 1.3 })),
+      crack: Array.from({ length: 4 }, (_, i) => makeFieldBurst(ctx, i, shell, snap, false)),
+      boom: Array.from({ length: 4 }, (_, i) => makeFieldBurst(ctx, i, shell, snap, true)),
     },
   };
 }

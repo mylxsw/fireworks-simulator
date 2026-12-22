@@ -495,7 +495,7 @@ function syncFestival(): void {
     const wait = event.start - serverTime();
     const preloadIn = event.zero - serverTime() - 60000;
     if (preloadIn <= 0) {
-      audio.prepareFestival();
+      audio.prepareSounds();
       const city = selectedCity();
       if (city !== preloadedCity) {
         preloadedCity = city;
@@ -598,6 +598,11 @@ function syncFeatured(spec: FireworkSpec): void {
 
 function tick(now: number): void {
   rafId = 0;
+  // A queued animation frame can predate the first render of a new show.
+  if (now < lastFrame) {
+    startLoop();
+    return;
+  }
   const delta = lastFrame ? (now - lastFrame) / 1000 : 1 / 60;
   if (!currentSpec && lastFrame && delta < 1 / 30 - 0.001) {
     startLoop();
@@ -704,6 +709,8 @@ async function startShow(request: LiveRequest, warmup: WarmupEffect | null = nul
     failShow(request, '夜景加载失败');
     return;
   }
+  // Decode and mix the first set before starting the visual clock.
+  if (state.sfx !== 'default' && state.soundEnabled) audio.prepareSounds();
   app.dataset.rendered = '1';
   lastFrame = 0;
   currentSpec = spec;
@@ -723,6 +730,7 @@ async function startShow(request: LiveRequest, warmup: WarmupEffect | null = nul
   syncAmbient();
   instance.render(sim, ambientSim.hasEffects ? ambientSim : undefined);
   app.dataset.playing = '1';
+  if (state.sfx !== 'default' && state.soundEnabled) lastFrame = performance.now();
   startLoop();
   updateChrome();
 

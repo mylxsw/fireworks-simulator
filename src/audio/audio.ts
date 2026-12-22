@@ -23,9 +23,23 @@ const SFX_BURST_STYLE: Record<SfxPreset, 'classic' | 'crack' | 'boom'> = {
   realistic: 'crack',
 };
 
-// Distance delay applies only to the experimental presets; the classic
-// default keeps its original timing, right with the flash.
-const DISTANCE_DELAY = 0.55;
+// Leave single shells linear. Round off overlapping transients before the
+// master compressor, whose attack is too slow to catch simultaneous cracks.
+function connectShow(ctx: AudioContext, input: GainNode, master: GainNode, classic: boolean): void {
+  if (classic) {
+    input.connect(master);
+    return;
+  }
+  const limiter = ctx.createWaveShaper();
+  const curve = new Float32Array(2049);
+  for (let i = 0; i < curve.length; i++) {
+    const x = i / 1024 - 1;
+    const excess = Math.max(0, Math.abs(x) - 0.8);
+    curve[i] = x - Math.sign(x) * 2.5 * excess * excess;
+  }
+  limiter.curve = curve;
+  input.connect(limiter).connect(master);
+}
 
 interface ArpNote {
   at: number;
@@ -170,11 +184,12 @@ export class ShowAudio {
     this.stopShow(0.05);
     this.fireworks ??= makeFireworkSounds(ctx);
 
-    const start = ctx.currentTime + (synchronized ? -elapsed : 0.08);
+    const lead = this.sfx === 'default' ? 0.08 : 0;
+    const start = ctx.currentTime + (synchronized ? -elapsed : lead);
     const burst = start + burstTime;
     const showGain = ctx.createGain();
     showGain.gain.value = 1;
-    showGain.connect(this.master!);
+    connectShow(ctx, showGain, this.master!, this.sfx === 'default');
     this.showGain = showGain;
 
     if (withMusic) {
@@ -183,7 +198,7 @@ export class ShowAudio {
     }
     for (const delay of [0, ...followUps]) {
       if (delay >= (elapsed ?? 0)) {
-        this.scheduleLaunch(ctx, showGain, start + delay, burst + delay - coastTime, synchronized);
+        this.scheduleLaunch(ctx, showGain, start + delay, burst + delay - coastTime);
       }
       if (burstTime + delay >= (elapsed ?? 0)) {
         this.scheduleBurst(ctx, showGain, burst + delay, delay ? 0.85 : 1, synchronized);
@@ -195,7 +210,7 @@ export class ShowAudio {
     }
   }
 
-  prepareFestival(): void {
+  prepareSounds(): void {
     if (this.ctx && this.enabled) this.fireworks ??= makeFireworkSounds(this.ctx);
   }
 
@@ -204,7 +219,7 @@ export class ShowAudio {
     if (!ctx || !this.running || !this.enabled || !this.master) return;
     if (!this.showGain) {
       this.showGain = ctx.createGain();
-      this.showGain.connect(this.master);
+      connectShow(ctx, this.showGain, this.master, this.sfx === 'default');
     }
     const now = ctx.currentTime;
     this.fireworks ??= makeFireworkSounds(ctx);
@@ -220,7 +235,7 @@ export class ShowAudio {
       bell.connect(envelope).connect(this.showGain);
       bell.start(now);
       bell.stop(now + .8);
-      if (!level) this.scheduleLaunch(ctx, this.showGain, now, now + 1, true);
+      if (!level) this.scheduleLaunch(ctx, this.showGain, now, now + 1);
     }
   }
 
@@ -581,12 +596,11 @@ export class ShowAudio {
     destination: AudioNode,
     start: number,
     cutoff: number,
-    synchronized: boolean,
   ): void {
     const style = SFX_LIFT_STYLE[this.sfx];
     const lifts = this.fireworks!.lifts[style];
     const buffer = lifts[this.liftVariant++ % lifts.length];
-    const time = start + 0.035 + (synchronized || style === 'classic' ? 0 : DISTANCE_DELAY);
+    const time = start + 0.035;
     const duration = Math.min(buffer.duration, cutoff - time);
     if (duration <= 0) return;
 
@@ -616,8 +630,7 @@ export class ShowAudio {
     gain.gain.value = scale;
     source.connect(gain);
     gain.connect(destination);
-    // The classic default lands with the flash; the experimental presets
-    // include the travel time of the sound.
-    source.start(synchronized ? burst : burst + 0.075 + (1 - scale) * 0.09 + (style === 'classic' ? 0 : DISTANCE_DELAY));
+    const offset = !synchronized && style === 'classic' ? 0.075 + (1 - scale) * 0.09 : 0;
+    source.start(burst + offset);
   }
 }
