@@ -24,6 +24,8 @@ export interface BackdropSpec {
   /** Linear HDR sky gradient from zenith to horizon. */
   skyTop: RGB;
   skyHorizon: RGB;
+  /** Optional linear HDR water gradient before wave modulation. Defaults to the reflected sky. */
+  water?: { horizon: RGB; near: RGB };
   /** Scattered city glow / haze tint near the horizon. */
   horizonGlow: RGB;
   /** Uses the coastal beach plate path (beach wash, no inland haze). */
@@ -51,6 +53,7 @@ export const BACKDROPS: BackdropSpec[] = [
     current: 0.85,
     skyTop: [0.00032, 0.00052, 0.00135],
     skyHorizon: [0.002, 0.003, 0.0058],
+    water: { horizon: [0.003, 0.013, 0.048], near: [0.0006, 0.003, 0.014] },
     horizonGlow: [0.003, 0.0036, 0.005],
     beach: true,
   },
@@ -71,6 +74,7 @@ export const BACKDROPS: BackdropSpec[] = [
     current: 0.85,
     skyTop: [0.00045, 0.0019, 0.0108],
     skyHorizon: [0.0021, 0.0105, 0.038],
+    water: { horizon: [0.005, 0.025, 0.09], near: [0.001, 0.005, 0.026] },
     horizonGlow: [0.003, 0.006, 0.011],
     beach: true,
     blueNight: true,
@@ -130,6 +134,7 @@ export const BACKDROPS: BackdropSpec[] = [
     current: 1.09,
     skyTop: [0.0004, 0.0008, 0.0017],
     skyHorizon: [0.003, 0.007, 0.012],
+    water: { horizon: [0.0035, 0.017, 0.055], near: [0.0007, 0.004, 0.018] },
     horizonGlow: [0.009, 0.023, 0.035],
   },
 ];

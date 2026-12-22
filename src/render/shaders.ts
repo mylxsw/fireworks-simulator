@@ -349,6 +349,8 @@ uniform vec2 uLightPos[6];
 uniform vec3 uLightRGB[6];
 uniform vec3 uSkyTop;
 uniform vec3 uSkyHorizon;
+uniform vec3 uWaterHorizon;
+uniform vec3 uWaterNear;
 uniform vec3 uHorizonGlow;
 uniform float uSkyGain;
 uniform bool uBlueNight;
@@ -566,7 +568,7 @@ vec3 shadeWater(vec2 uv, vec3 ray) {
   vec3 reflected = reflect(ray, normalize(normal));
   vec2 q = projectDir(reflected);
   float jitter = ((swell - 0.5) * 0.039 + (ripple - 0.5) * 0.056 + (chop - 0.5) * 0.016 * resolved) * uRoughness;
-  vec3 water = mix(uSkyHorizon, uSkyTop, depth) * (0.22 + ripple * 0.21);
+  vec3 water = mix(uWaterHorizon, uWaterNear, depth) * (0.22 + ripple * 0.21);
 
   // Use the projected skyline for tall towers. Small lamps leave longer
   // interrupted columns as the view approaches grazing incidence.
