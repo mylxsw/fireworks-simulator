@@ -1422,7 +1422,7 @@
                 <summary>接入说明与诊断</summary>
                 <p class="hint" id="douyinConfig"></p>
                 <p class="hint" id="intentConfig"></p>
-                <p class="hint">默认来源由 <code>LIVE_DANMAKU_MODE</code> 设置，在操作台切换仅对本次运行生效。</p>
+                <p class="hint">自动保存来源，重启后仍需手动启动采集。</p>
                 <p class="hint">观众直接发送祝福，审核通过后自动排队，最多展示 12 个字符。</p>
                 <p class="hint">外部服务可调用 <code>POST /api/live/messages</code>，参数为 <code>{ user, text }</code>。</p>
               </details>
@@ -1576,7 +1576,8 @@
                   <p class="empty" id="warmupEmpty">还没有效果，添加后才会暖场</p>
                   <div class="controls">
                     <button id="warmupAddBtn" type="button">添加效果</button>
-                    <button class="accent" id="warmupSaveBtn" type="button">保存效果</button>
+                    <button type="button" id="reloadWarmup" hidden>放弃修改并重新加载</button>
+                    <button class="accent" id="warmupSaveBtn" type="button">立即保存</button>
                   </div>
                 </details>
                 <p class="feedback" id="warmupFeedback" role="status"></p>
@@ -1616,7 +1617,7 @@
                     <button type="button" id="shortPreview">从 5 秒开始</button>
                     <button type="button" id="fullPreview" class="accent">完整彩排</button>
                   </div>
-                  <p class="hint">彩排在新窗口播放，不影响直播。正式演出按服务器时间自动开始，暂停不会延后点火。</p>
+                  <p class="hint">草稿自动保存在本浏览器，预约后才生效。彩排不影响直播。正式演出按服务器时间自动开始，暂停不会延后点火。</p>
                   <p class="feedback" role="status" id="festivalFeedback"></p>
                 </form>
               </div>
@@ -1656,9 +1657,9 @@
                       <label class="toggle">收集时间（毫秒）<input class="input" type="number" name="jevWindow" min="0" max="500" step="1" required /></label>
                     </div>
                   </fieldset>
-                  <p class="hint">设置对后续批次生效，重启服务后恢复默认。每次设为 1 条可切回逐条判断。</p>
+                  <p class="hint">自动保存，对后续批次生效。每次设为 1 条可切回逐条判断。</p>
                   <div class="controls">
-                    <button class="accent" type="submit" disabled>应用设置</button>
+                    <button class="accent" type="submit" disabled>重试保存</button>
                   </div>
                 </form>
               </div>
@@ -1674,9 +1675,11 @@
     <script>
       (() => {
         const params = new URLSearchParams(location.search);
-        const urlToken = params.get('token');
-        if (urlToken) sessionStorage.setItem('hanabi-live-token', urlToken);
-        const token = urlToken || sessionStorage.getItem('hanabi-live-token') || '';
+        let token = params.get('token') || '';
+        try {
+          if (token) sessionStorage.setItem('hanabi-live-token', token);
+          else token = sessionStorage.getItem('hanabi-live-token') || '';
+        } catch { /* Keep credentials in memory when storage is unavailable. */ }
 
         const $ = (id) => document.getElementById(id);
         const statusDot = $('statusDot');
@@ -1783,17 +1786,32 @@
         let showFeedbackTimer = 0;
         let showCatalogSignature = '';
 
-        function rememberRoom(roomId) {
-          try {
-            if (roomId) localStorage.setItem('hanabi-douyin-room', roomId);
-            else localStorage.removeItem('hanabi-douyin-room');
-          } catch {}
+        // Store operator-only drafts separately from the broadcast state and credentials.
+        function readLocal(key) {
+          try { return localStorage.getItem(key); }
+          catch { setOperationFeedback('浏览器存储不可用，无法恢复本机偏好', 'error'); return null; }
         }
-
-        try {
-          const savedRoom = localStorage.getItem('hanabi-douyin-room') || '';
-          if (/^\d{6,25}$/.test(savedRoom)) roomIdInput.value = savedRoom;
-        } catch {}
+        function writeLocal(key, value) {
+          try {
+            if (value === null) localStorage.removeItem(key);
+            else localStorage.setItem(key, String(value));
+          } catch { setOperationFeedback('本机偏好未保存，请检查浏览器存储权限和空间', 'error'); }
+        }
+        function rememberRoom(roomId) {
+          writeLocal('hanabi-douyin-room', roomId || null);
+        }
+        const roomKey = 'hanabi-douyin-room';
+        const showKey = 'hanabi-show-mode';
+        const userKey = 'hanabi-test-user';
+        function restoreLocal(key) {
+          const value = readLocal(key);
+          if (key === roomKey && (!value || /^\d{6,25}$/.test(value))) roomIdInput.value = value || '';
+          if (key === showKey && ['single', 'full'].includes(value)) showModeSelect.value = value;
+          if (key === userKey && value !== null && value.length <= 24) userInput.value = value;
+        }
+        [roomKey, showKey, userKey].forEach(restoreLocal);
+        showModeSelect.onchange = () => writeLocal(showKey, showModeSelect.value);
+        userInput.oninput = () => writeLocal(userKey, userInput.value);
 
         if (token) {
           $('previewBlessing').href += '&token=' + encodeURIComponent(token);
@@ -2237,22 +2255,47 @@
         }
 
         const settingsForm = $('batchSettings');
-        let dirty = false;
-        settingsForm.addEventListener('input', () => {
-          dirty = true;
-          $('saveStatus').textContent = '未应用';
-        });
-        settingsForm.addEventListener('submit', async event => {
-          event.preventDefault();
-          const settings = {};
-          for (const field of settingsForm.querySelectorAll('input, select')) {
-            settings[field.name] = field.type === 'checkbox' ? field.checked : Number(field.value);
+        // Only send changed keys. Keep in-flight fields out of SSE re-renders.
+        const edits = new Map();
+        const original = new Map();
+        let savingSettings = false;
+        let settingsTimer;
+        async function saveSettings() {
+          clearTimeout(settingsTimer);
+          if (!edits.size || savingSettings) return;
+          const patch = Object.fromEntries(edits);
+          savingSettings = true;
+          $('saveStatus').textContent = '正在保存…';
+          const ok = await control('settings', { settings: patch, expected: Object.fromEntries(original) });
+          savingSettings = false;
+          if (ok) {
+            for (const [key, value] of Object.entries(patch)) {
+              if (edits.get(key) === value) {
+                edits.delete(key);
+                original.delete(key);
+              } else if (edits.has(key)) original.set(key, value);
+            }
           }
-          if (await control('settings', { settings })) {
-            dirty = false;
-            $('saveStatus').textContent = '已应用';
-          } else $('saveStatus').textContent = '应用失败';
+          $('saveStatus').textContent = ok ? '已自动保存' : edits.size ? '未保存，请重试' : '设置冲突，请核对后重新编辑';
+          settingsForm.querySelector('button').hidden = !!ok || !edits.size;
+          if (ok && edits.size) void saveSettings();
+        }
+        settingsForm.querySelector('button').hidden = true;
+        settingsForm.addEventListener('input', ({ target: field }) => {
+          if (!field.name) return;
+          if (!field.validity.valid) {
+            edits.delete(field.name);
+            original.delete(field.name);
+            $('saveStatus').textContent = '数值无效，未保存';
+            return;
+          }
+          if (!edits.has(field.name)) original.set(field.name, state.settings?.[field.name]);
+          edits.set(field.name, field.type === 'checkbox' ? field.checked : Number(field.value));
+          clearTimeout(settingsTimer);
+          settingsTimer = setTimeout(saveSettings, 300);
         });
+        settingsForm.addEventListener('change', saveSettings);
+        settingsForm.onsubmit = event => { event.preventDefault(); void saveSettings(); };
         $('playBtn').onclick = () => control('play');
 
         function renderWait() {
@@ -2279,8 +2322,9 @@
         function renderQueue() {
           renderWait();
           $('playBtn').disabled = festivalActive() || !!state.nowPlaying || !state.queue.length;
-          if (!dirty && state.settings) {
+          if (state.settings) {
             for (const field of settingsForm.querySelectorAll('input, select')) {
+              if (edits.has(field.name) || field === document.activeElement && !field.validity.valid) continue;
               if (field.type === 'checkbox') field.checked = state.settings[field.name];
               else field.value = state.settings[field.name];
             }
@@ -2445,7 +2489,12 @@
           }
         }
 
+        let warmupTimer;
+        let warmupVersion = 0;
         function markWarmupDirty() {
+          warmupVersion++;
+          clearTimeout(warmupTimer);
+          warmupTimer = setTimeout(saveWarmupDraft, 450);
           warmupDirty = true;
           setWarmupFeedback('有未保存的修改');
         }
@@ -2596,18 +2645,26 @@
         const beijing = ms => new Date(ms + 8 * 3600000).toISOString().slice(0, 19);
         const scriptKeys = ['opening', 'invitation', 'title', 'ending', 'closing'];
         let automaticTime = '';
-        const drafts = new Map();
+        const draftPrefix = 'hanabi-countdown:';
+        const scripts = [...scriptKeys, 'subtitle', 'year'];
+        const common = ['target', 'count', 'lead', 'crowd', 'limit', 'minutes', 'duration', 'samples'];
+        const draftKey = key => draftPrefix + (scripts.includes(key) ? currentPreset + ':' : '') + key;
+        function restoreField(key, fallback) {
+          const field = fields[key];
+          const value = readLocal(draftKey(key));
+          if (field.type === 'checkbox') {
+            field.checked = value === 'true' || value === 'false' ? value === 'true' : fallback;
+          } else {
+            field.value = value ?? fallback;
+            if (!field.validity.valid || (field.maxLength > 0 && field.value.length > field.maxLength) ||
+                (field.tagName === 'SELECT' && !field.value)) field.value = fallback;
+          }
+        }
         let currentPreset;
         function choosePreset() {
-          if (currentPreset) drafts.set(currentPreset, {
-            ...Object.fromEntries(scriptKeys.map(key => [key, fields[key].value])),
-            year: fields.year.checked, subtitle: fields.subtitle.value,
-          });
           currentPreset = fields.preset.value;
-          const preset = drafts.get(currentPreset) ?? state.countdownPresets[currentPreset];
-          fields.subtitle.value = preset.subtitle ?? '';
-          for (const key of scriptKeys) fields[key].value = preset[key];
-          fields.year.checked = preset.year;
+          const preset = state.countdownPresets[currentPreset];
+          for (const key of scripts) restoreField(key, preset[key] ?? '');
           if (fields.target.value === automaticTime) {
             const now = Date.now() + serverOffset;
             const nextHour = Math.ceil((now + 120000) / 3600000) * 3600000;
@@ -2622,6 +2679,27 @@
           fields.subtitle.disabled = fields.year.checked;
           fields.subtitle.placeholder = fields.year.checked ? '自动使用目标年份' : '姓名或寄语（选填）';
         }
+        function restoreFestival() {
+          for (const key of common) {
+            const field = fields[key];
+            restoreField(key, field.type === 'checkbox' ? field.defaultChecked :
+              field.tagName === 'SELECT' ? field.options[0].value : field.defaultValue);
+          }
+          automaticTime = '';
+          restoreField('preset', fields.preset.options[0].value);
+          choosePreset();
+        }
+        function saveDraft({ target: field }) {
+          if (state.festival && field !== fields.samples) return;
+          if (field.name !== 'preset' && !common.includes(field.name) && !scripts.includes(field.name)) return;
+          if (!field.validity.valid) {
+            $('festivalFeedback').textContent = '草稿内容无效，尚未保存';
+            return;
+          }
+          $('festivalFeedback').textContent = '';
+          writeLocal(draftKey(field.name), field.type === 'checkbox' ? field.checked : field.value);
+        }
+        festivalForm.addEventListener('input', saveDraft);
         fields.preset.onchange = choosePreset;
         fields.year.onchange = updateSubtitle;
         festivalForm.addEventListener('invalid', e => {
@@ -2660,7 +2738,7 @@
             for (const [id, preset] of Object.entries(state.countdownPresets)) {
               fields.preset.add(new Option(preset.name, id));
             }
-            choosePreset();
+            restoreFestival();
           }
           for (const key of ['minutes', 'duration', 'limit', 'samples']) fields[key].disabled = !fields.crowd.checked;
           const now = Date.now() + serverOffset;
@@ -2673,6 +2751,7 @@
             (state.soundEnabled ? '' : ' · 已静音') + screenInfo;
           if (f?.id === activeBooking) return;
           activeBooking = f?.id;
+          if (!f) restoreFestival();
           $('festivalFields').disabled = Boolean(f);
           $('festivalBook').textContent = !f ? '预约倒计时演出' : '取消倒计时演出';
           if (f) currentPreset = f.preset;
@@ -2733,6 +2812,10 @@
         }
 
         function applyState(next) {
+          if (state.instanceId === next.instanceId && next.configRevision < state.configRevision) return;
+          if (next.configWarnings?.length && state.instanceId !== next.instanceId) {
+            setOperationFeedback('启动时部分设置无效，已回退：' + next.configWarnings.join('、'), 'error');
+          }
           if (next.serverNow) serverOffset = next.serverNow - Date.now();
           state = {
             ...state,
@@ -2761,10 +2844,17 @@
             const response = await api('/api/live/control', {
               method: 'POST',
               headers: { 'content-type': 'application/json' },
+              keepalive: !['play', 'pause', 'resume', 'clear', 'skip', 'remove'].includes(action),
               body: JSON.stringify({ action, ...extra }),
             });
             const data = await response.json().catch(() => ({}));
-            if (!response.ok || data.ok === false) {
+            if (!response.ok || data.ok !== true) {
+              if (action === 'settings' && Array.isArray(data.conflicts)) {
+                for (const key of data.conflicts) {
+                  edits.delete(key);
+                  original.delete(key);
+                }
+              }
               throw new Error(data.reason || `control ${response.status}`);
             }
             setTimeout(loadState, 120);
@@ -2772,6 +2862,7 @@
           } catch (error) {
             console.error(error);
             setOperationFeedback(error.message || '操作失败', 'error');
+            void loadState();
           }
         }
 
@@ -2805,13 +2896,24 @@
           else contentInput.maxLength = 12;
         }
         try {
-          simulateAudience.checked = sessionStorage.getItem(simulationKey) === '1';
-        } catch {}
+          const previous = sessionStorage.getItem(simulationKey);
+          if (readLocal(simulationKey) === null && previous !== null) writeLocal(simulationKey, previous);
+          simulateAudience.checked = (readLocal(simulationKey) ?? previous) === '1';
+        } catch { setOperationFeedback('无法恢复审核偏好，请确认发送方式', 'error'); }
         syncSendMode();
+        window.addEventListener('storage', ({ key }) => {
+          if (key === simulationKey) {
+            simulateAudience.checked = readLocal(key) === '1';
+            syncSendMode();
+          } else if ([roomKey, showKey, userKey].includes(key)) {
+            restoreLocal(key);
+          } else if (key?.startsWith(draftPrefix) && !state.festival && currentPreset) {
+            restoreFestival();
+            festivalStatus();
+          }
+        });
         simulateAudience.addEventListener('change', () => {
-          try {
-            sessionStorage.setItem(simulationKey, simulateAudience.checked ? '1' : '0');
-          } catch {}
+          writeLocal(simulationKey, simulateAudience.checked ? '1' : '0');
           latestSubmission++;
           syncSendMode();
           setFeedback('');
@@ -2912,7 +3014,7 @@
           state.ambientStyles = next;
           ambientStyleSaving = true;
           renderAmbientStyles();
-          const saved = await control('ambientStyles', { value: next });
+          const saved = await control('ambientStyles', { value: next, expected: JSON.stringify(previous) });
           ambientStyleSaving = false;
           if (!saved) {
             state.ambientStyles = previous;
@@ -2930,27 +3032,52 @@
           renderWarmupRows();
           warmupList.querySelector('.warmup-row:last-child input')?.focus();
         });
-        warmupSaveBtn.addEventListener('click', async () => {
+        async function saveWarmupDraft() {
+          clearTimeout(warmupTimer);
+          if (!warmupDirty || warmupSaveBtn.disabled) return;
+          const version = warmupVersion;
           warmupSaveBtn.disabled = true;
           setWarmupFeedback('正在保存…');
           try {
             const response = await api('/api/live/control', {
               method: 'POST',
               headers: { 'content-type': 'application/json' },
-              body: JSON.stringify({ action: 'warmupEffects', effects: warmupDraft }),
+              keepalive: true, body: JSON.stringify({ action: 'warmupEffects', effects: warmupDraft, expected: warmupSynced }),
             });
             const data = await response.json().catch(() => ({}));
-            if (!response.ok || data.ok === false) {
+            if (!response.ok || data.ok !== true || !Array.isArray(data.effects)) {
+              if (data.conflict) $('reloadWarmup').hidden = false;
               throw new Error(data.reason || `保存失败（HTTP ${response.status}）`);
             }
-            warmupDirty = false;
+            $('reloadWarmup').hidden = true;
+            warmupSynced = JSON.stringify(data.effects);
+            warmupDirty = version !== warmupVersion;
+            if (warmupDirty) return;
+            if (JSON.stringify(warmupDraft) !== warmupSynced) {
+              warmupDraft = data.effects;
+              renderWarmupRows();
+            }
             setWarmupFeedback('效果已保存', 'ok');
             setTimeout(loadState, 120);
           } catch (error) {
             setWarmupFeedback(error.message || '保存失败', 'error');
           } finally {
             warmupSaveBtn.disabled = false;
+            if (version !== warmupVersion) void saveWarmupDraft();
           }
+        }
+        warmupSaveBtn.onclick = saveWarmupDraft;
+        $('reloadWarmup').onclick = () => {
+          clearTimeout(warmupTimer);
+          warmupDirty = false;
+          warmupSynced = '';
+          $('reloadWarmup').hidden = true;
+          setWarmupFeedback('');
+          void loadState();
+        };
+        window.addEventListener('pagehide', () => {
+          void saveSettings();
+          void saveWarmupDraft();
         });
         const settingsTabs = [...document.querySelectorAll('[role="tab"]')];
         function selectSettingsTab(button, focus = false) {
@@ -2961,9 +3088,12 @@
             const panel = $(tab.getAttribute('aria-controls'));
             if (panel) panel.hidden = !active;
           }
+          writeLocal('hanabi-settings-tab', button.id);
           if (button.id === 'tab-festival') void checkScreen();
           if (focus) button.focus();
         }
+        const savedTab = settingsTabs.find(tab => tab.id === readLocal('hanabi-settings-tab'));
+        if (savedTab) selectSettingsTab(savedTab);
         settingsTabs.forEach((tab, index) => {
           tab.addEventListener('click', () => selectSettingsTab(tab));
           tab.addEventListener('keydown', (event) => {
@@ -2986,7 +3116,7 @@
         });
         roomIdInput.addEventListener('input', () => {
           const value = roomIdInput.value.trim();
-          if (/^\d{6,25}$/.test(value)) rememberRoom(value);
+          if (!value || /^\d{6,25}$/.test(value)) rememberRoom(value);
           renderDanmaku();
         });
         douyinStartBtn.addEventListener('click', () => danmakuAction('start'));

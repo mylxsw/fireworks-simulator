@@ -1,0 +1,103 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+test('operator preferences survive restarts without replaying actions', { timeout: 15000 }, async t => {
+  const cwd = mkdtempSync(join(tmpdir(), 'hanabi-prefs-'));
+  const data = join(cwd, 'custom');
+  const file = key => join(data, key + '.json');
+  const write = (key, value) => writeFileSync(file(key), JSON.stringify(value));
+  let child;
+  async function stop() {
+    if (!child || child.exitCode !== null || child.signalCode !== null) return;
+    child.kill();
+    await once(child, 'exit');
+  }
+  t.after(async () => { await stop(); rmSync(cwd, { recursive: true, force: true }); });
+  // No deployment secrets or existing data in this temporary server.
+  for (const dir of ['scripts', 'shared']) cpSync(join(import.meta.dirname, '..', dir), join(cwd, dir), { recursive: true });
+  mkdirSync(data);
+  const server = createServer().listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const { port } = server.address();
+  await new Promise(resolve => server.close(resolve));
+  async function request(path, body) {
+    const response = await fetch(`http://127.0.0.1:${port}/api/live/${path}`,
+      body ? { method: 'POST', body: JSON.stringify(body) } : {});
+    return response.json();
+  }
+  const state = () => request('state');
+  const control = (action, extra) => request('control', { action, ...extra });
+  async function restart() {
+    await stop();
+    child = spawn(process.execPath, ['scripts/live-server.mjs'], {
+      cwd, env: { LIVE_PORT: String(port), LIVE_DATA_DIR: data }, stdio: ['ignore', 'pipe', 'inherit'],
+    });
+    await once(child.stdout, 'data');
+    return state();
+  }
+
+  write('display', { textDensity: 110, mainBrightness: -5 });
+  write('warmup', { enabled: false, idleSeconds: 10, effects: [{ text: '平安', color: 'gold' }] });
+  const initial = await restart();
+  assert.equal(initial.textDensity, 110);
+  assert.equal(initial.mainBrightness, 100);
+  assert.equal(initial.warmup.enabled, false);
+  assert.equal(initial.warmup.effects[0].text, '平安');
+  const settings = { repeats: 2, scale: 1, smart: false, petals: false, finale: false, together: false,
+    size: 3, batches: 4, target: 16, gap: 2.5, jevSize: 4, jevWindow: 250 };
+  const display = { textDensity: 120, mainBrightness: 150, ambientBrightness: 80, ambientCount: 4,
+    ambientInterval: 1.5, ambientStyles: ['willow'], sfx: 'boom', textFont: initial.fontCatalog[1].id };
+  for (const result of await Promise.all(Object.entries(settings).map(([k, v]) => control('settings', { settings: { [k]: v } })))) assert.ok(result.ok);
+  for (const [key, value] of Object.entries({ ...display, nickname: false, sound: false, warmup: true, warmupAmbient: true, warmupIdle: 30 })) {
+    assert.ok((await control(key, { value })).ok, key);
+  }
+  const stale = await control('settings', { settings: { size: 2, gap: 1 }, expected: { size: 5, gap: 2.5 } });
+  assert.deepEqual(stale.conflicts, ['size']);
+  assert.deepEqual((await state()).settings, settings);
+  assert.ok((await control('settings', { settings: { size: 3 }, expected: { size: 5 } })).ok);
+  const effects = [{ text: '喜乐', color: 'red' }];
+  const expected = JSON.stringify(initial.warmup.effects);
+  assert.ok((await control('warmupEffects', { expected, effects })).ok);
+  assert.ok((await control('warmupEffects', { expected, effects: [] })).conflict);
+  assert.ok((await control('ambientStyles', { expected: '[]', value: ['ring'] })).conflict);
+  assert.ok((await control('city', { city: 'bund' })).ok);
+  assert.ok((await request('danmaku/mode', { mode: 'dyhub' })).ok);
+  assert.ok((await request('manual', { text: '不应重播' })).ok);
+  assert.ok((await request('show', { show: 'tree' })).ok);
+  const restored = await restart();
+  assert.deepEqual(restored.settings, settings);
+  for (const [key, value] of Object.entries({ ...display, city: 'bund', showNickname: false, soundEnabled: false })) assert.deepEqual(restored[key], value);
+  assert.deepEqual(restored.warmup, { enabled: true, ambient: true, idleSeconds: 30, effects });
+  assert.equal((await request('danmaku/status')).mode, 'dyhub');
+  assert.deepEqual([restored.queue, restored.shows, restored.nowPlaying, restored.festival], [[], [], null, null]);
+  assert.deepEqual(Object.keys(JSON.parse(readFileSync(file('operator')))).sort(), ['city', 'mode', 'settings', 'showNickname', 'soundEnabled']);
+
+  for (const [name, action, value] of [['warmup', 'warmup', false], ['operator', 'sound', true], ['display', 'mainBrightness', 200]]) {
+    const tmp = file(name) + '.tmp';
+    mkdirSync(tmp);
+    assert.equal((await control(action, { value })).ok, false);
+    const unchanged = await state();
+    assert.deepEqual(unchanged.warmup, restored.warmup);
+    assert.equal(unchanged.soundEnabled, false);
+    assert.equal(unchanged.mainBrightness, 150);
+    rmSync(tmp, { recursive: true });
+  }
+  assert.equal((await control('settings', { settings: { size: 99 } })).ok, false);
+  assert.ok((await control('sound', { value: true })).ok);
+  assert.equal((await restart()).soundEnabled, true);
+  write('operator', { settings: { repeats: 1, size: 99 }, mode: 'invalid', soundEnabled: 'false' });
+  writeFileSync(file('warmup'), '{');
+  writeFileSync(file('display'), '{');
+  const damaged = await restart();
+  assert.equal(damaged.settings.repeats, 1);
+  assert.equal(damaged.settings.size, 5);
+  assert.equal(damaged.mainBrightness, 100);
+  assert.ok(damaged.configWarnings.length >= 4);
+  assert.equal((await request('danmaku/status')).mode, 'official');
+});

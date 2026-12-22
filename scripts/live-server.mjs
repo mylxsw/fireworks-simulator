@@ -74,8 +74,34 @@ const SHOWS = FIREWORK_CATALOG.shows.map(({ id, shapeName, showName, hint }) => 
 const SHOW_MODES = new Set(['single', 'full']);
 const MAX_SHOWS = 6;
 
-const WARMUP_FILE = resolve(ROOT, 'data', 'warmup.json');
-const DISPLAY_FILE = resolve(ROOT, 'data', 'display.json');
+const DATA_DIR = resolve(process.env.LIVE_DATA_DIR || resolve(ROOT, 'data'));
+const WARMUP_FILE = resolve(DATA_DIR, 'warmup.json');
+const DISPLAY_FILE = resolve(DATA_DIR, 'display.json');
+const OPERATOR_FILE = resolve(DATA_DIR, 'operator.json');
+const configWarnings = new Set();
+const DANMAKU_MODES = ['official', 'dyhub'];
+let danmakuMode = normalizeDanmakuMode(process.env.LIVE_DANMAKU_MODE);
+let savedMode;
+let switchingMode = false;
+let configRevision = 0;
+const instanceId = randomUUID();
+
+function warnConfig(name) {
+  configWarnings.add(name);
+  console.warn('配置无效，已回退：' + name);
+}
+
+function readConfig(file, label) {
+  try {
+    const value = JSON.parse(readFileSync(file, 'utf8'));
+    if (value && typeof value === 'object' && !Array.isArray(value)) return value;
+  } catch (error) {
+    if (error.code === 'ENOENT') return {};
+  }
+  warnConfig(label);
+  return {};
+}
+
 const DISPLAY_SETTINGS = {
   textDensity: { min: 60, max: 200, step: 10, defaultValue: 140, label: '主烟花文字密度' },
   mainBrightness: { min: 25, max: 500, step: 5, defaultValue: 100, label: '主烟花亮度' },
@@ -143,7 +169,7 @@ const state = {
   warmup: defaultWarmup(),
 };
 const hasQueueSpace = () => state.queue.length < capacity();
-const festivalFile = resolve(process.env.LIVE_DATA_DIR || resolve(ROOT, 'data'), 'new-year.json');
+const festivalFile = resolve(DATA_DIR, 'new-year.json');
 let savedFestival = {};
 if (existsSync(festivalFile)) {
   try {
@@ -319,6 +345,8 @@ function loadWarmup() {
     const effects = normalizeWarmupEffects(raw.effects);
     if (!effects.ok) throw new Error(effects.reason);
     const idleSeconds = Number(raw.idleSeconds);
+    if (['enabled', 'ambient'].some(k => k in raw && typeof raw[k] !== 'boolean') ||
+        !Number.isInteger(idleSeconds) || idleSeconds < WARMUP_IDLE_MIN || idleSeconds > WARMUP_IDLE_MAX) warnConfig('暖场');
     return {
       enabled: raw.enabled !== false,
       ambient: raw.ambient === true,
@@ -328,7 +356,7 @@ function loadWarmup() {
       effects: effects.effects,
     };
   } catch (error) {
-    console.warn(`  暖场配置读取失败，已使用默认值：${error.message}`);
+    warnConfig('暖场');
     return defaultWarmup();
   }
 }
@@ -350,14 +378,10 @@ function validDisplayValue(value, setting) {
 }
 
 function loadDisplaySettings() {
-  let saved;
-  try {
-    if (existsSync(DISPLAY_FILE)) saved = JSON.parse(readFileSync(DISPLAY_FILE, 'utf8'));
-  } catch (error) {
-    console.warn(`  直播画面设置读取失败，已使用默认值：${error.message}`);
-  }
+  const saved = readConfig(DISPLAY_FILE, '画面');
   return Object.fromEntries(Object.entries(DISPLAY_SETTINGS).map(([name, setting]) => {
     const value = saved?.[name];
+    if (value !== undefined && !validDisplayValue(value, setting)) warnConfig(setting.label);
     const fallback = Array.isArray(setting.defaultValue) ? [...setting.defaultValue] : setting.defaultValue;
     return [name, validDisplayValue(value, setting) ? (Array.isArray(value) ? [...value] : value) : fallback];
   }));
@@ -368,19 +392,51 @@ function saveConfig(file, config) {
   const temp = `${file}.tmp`;
   writeFileSync(temp, `${JSON.stringify(config, null, 2)}\n`);
   renameSync(temp, file);
+  if (file !== festivalFile) configRevision++;
 }
 
-function saveWarmup(warmup) {
-  try {
-    saveConfig(WARMUP_FILE, warmup);
-  } catch (error) {
-    console.warn(`  暖场配置保存失败：${error.message}`);
+function validSetting(key, value) {
+  if (!Object.hasOwn(settings, key)) return false;
+  if (!Object.hasOwn(limits, key)) return typeof value === 'boolean';
+  const [min, max] = limits[key];
+  return Number.isFinite(value) && value >= min && value <= max && (key === 'gap' || Number.isInteger(value));
+}
+
+const operatorChecks = {
+  city: value => CITIES.some(city => city.id === value),
+  showNickname: value => typeof value === 'boolean',
+  soundEnabled: value => typeof value === 'boolean',
+};
+
+function restoreOperator() {
+  const saved = readConfig(OPERATOR_FILE, '控制台');
+  for (const [key, check] of Object.entries(operatorChecks)) {
+    if (check(saved[key])) state[key] = saved[key];
+    else if (key in saved) warnConfig(key);
   }
+  if (saved.settings !== undefined && (!saved.settings || typeof saved.settings !== 'object' || Array.isArray(saved.settings))) {
+    warnConfig('播放参数');
+  } else {
+    for (const [key, value] of Object.entries(saved.settings ?? {})) {
+      if (validSetting(key, value)) settings[key] = value;
+      else warnConfig('播放参数');
+    }
+  }
+  if (DANMAKU_MODES.includes(saved.mode)) savedMode = danmakuMode = saved.mode;
+  else if ('mode' in saved) warnConfig('弹幕来源');
+  fireworkIntent.configure(settings.jevSize, settings.jevWindow);
+}
+
+// Commit only explicitly selected preferences. Never serialize the playback state.
+function saveOperator(patch) {
+  const { city, showNickname, soundEnabled } = state;
+  saveConfig(OPERATOR_FILE, { settings, city, showNickname, soundEnabled, mode: savedMode, ...patch });
 }
 
 // Loaded here rather than in the state literal: validation reuses parseDanmaku,
 // whose regex constants are only initialized at this point in the module.
 state.warmup = loadWarmup();
+restoreOperator();
 
 function publicRequest(request) {
   if (!request) return null;
@@ -410,6 +466,7 @@ function statePayload() {
   return {
     type: 'state',
     countdownPresets,
+    configWarnings: [...configWarnings], configRevision, instanceId,
     festival: festival.snapshot(state.showNickname),
     storageError,
     ...(festival.scheduled() ? {
@@ -578,17 +635,32 @@ function skipShow() {
 
 function applyControl(body) {
   const action = String(body.action || '');
+  if (action === 'warmupEffects' || action === 'ambientStyles') {
+    const current = action === 'warmupEffects' ? state.warmup.effects : state.ambientStyles;
+    if (body.expected !== undefined && JSON.stringify(current) !== body.expected) {
+      return { ok: false, conflict: true, reason: '其他窗口已修改列表，请核对最新内容后重试' };
+    }
+  }
+  const warmup = { ...state.warmup };
   switch (action) {
     case 'settings': {
+      if (!body.settings || typeof body.settings !== 'object' || Array.isArray(body.settings)) {
+        return { ok: false, reason: '播放参数格式错误' };
+      }
       // Older clients may still send cooldown alongside current playback settings.
       const { cooldown: _cooldown, ...updates } = body.settings ?? {};
+      if (!Object.entries(updates).every(([key, value]) => validSetting(key, value))) {
+        return { ok: false, reason: '播放参数超出范围' };
+      }
+      if (body.expected) {
+        const conflicts = Object.keys(updates).filter(key =>
+          settings[key] !== body.expected[key] && settings[key] !== updates[key]);
+        if (conflicts.length) {
+          return { ok: false, conflicts, reason: '其他窗口已修改相同设置，请核对最新值后重新编辑' };
+        }
+      }
       const next = { ...settings, ...updates };
-      if (['together', 'smart', 'petals', 'finale'].some(key => typeof next[key] !== 'boolean') || Object.keys(next).length !== Object.keys(settings).length ||
-          Object.entries(limits).some(([key, [min, max]]) => {
-            const value = next[key];
-            return !Number.isFinite(value) || value < min || value > max ||
-              (key !== 'gap' && !Number.isInteger(value));
-          })) return { ok: false, reason: '播放参数超出范围' };
+      saveOperator({ settings: next });
       Object.assign(settings, next);
       fireworkIntent.configure(settings.jevSize, settings.jevWindow);
       break;
@@ -620,16 +692,19 @@ function applyControl(body) {
       break;
     }
     case 'nickname':
-      state.showNickname = Boolean(body.value);
+    case 'sound': {
+      if (typeof body.value !== 'boolean') return { ok: false, reason: '开关值无效' };
+      const key = action === 'nickname' ? 'showNickname' : 'soundEnabled';
+      saveOperator({ [key]: body.value });
+      state[key] = body.value;
       break;
-    case 'sound':
-      state.soundEnabled = Boolean(body.value);
-      break;
+    }
     case 'city': {
       const city = String(body.city || '');
       if (!CITIES.some((item) => item.id === city)) {
         return { ok: false, reason: '未知城市' };
       }
+      saveOperator({ city });
       state.city = city;
       break;
     }
@@ -668,35 +743,36 @@ function applyControl(body) {
       state.playedCount = 0;
       break;
     case 'warmup':
-      state.warmup.enabled = Boolean(body.value);
-      saveWarmup(state.warmup);
+      if (typeof body.value !== 'boolean') return { ok: false, reason: '开关值无效' };
+      warmup.enabled = body.value;
       break;
     case 'warmupAmbient':
       if (typeof body.value !== 'boolean') return { ok: false, reason: '请选择是否开启连续小烟花' };
-      state.warmup.ambient = body.value;
-      saveWarmup(state.warmup);
+      warmup.ambient = body.value;
       break;
     case 'warmupIdle': {
       const seconds = Number(body.value);
       if (!Number.isFinite(seconds) || seconds < WARMUP_IDLE_MIN || seconds > WARMUP_IDLE_MAX) {
         return { ok: false, reason: `空闲秒数需在 ${WARMUP_IDLE_MIN}-${WARMUP_IDLE_MAX} 之间` };
       }
-      state.warmup.idleSeconds = Math.round(seconds);
-      saveWarmup(state.warmup);
+      warmup.idleSeconds = Math.round(seconds);
       break;
     }
     case 'warmupEffects': {
       const result = normalizeWarmupEffects(body.effects);
       if (!result.ok) return result;
-      state.warmup.effects = result.effects;
-      saveWarmup(state.warmup);
+      warmup.effects = result.effects;
       break;
     }
     default:
       return { ok: false, reason: '未知操作' };
   }
+  if (['warmup', 'warmupAmbient', 'warmupIdle', 'warmupEffects'].includes(action)) {
+    saveConfig(WARMUP_FILE, warmup);
+    state.warmup = warmup;
+  }
   broadcastState();
-  return { ok: true };
+  return action === 'warmupEffects' ? { ok: true, effects: warmup.effects } : { ok: true };
 }
 
 function admitAudience({ user, text, userId }, receivedAt) {
@@ -715,14 +791,10 @@ const dyhub = createDyhubService({
   matchesCommand: matchesDanmaku,
 });
 
-const DANMAKU_MODES = ['official', 'dyhub'];
-
 function normalizeDanmakuMode(value) {
   const mode = String(value ?? '').trim().toLowerCase();
   return mode === 'dyhub' ? 'dyhub' : 'official';
 }
-
-let danmakuMode = normalizeDanmakuMode(process.env.LIVE_DANMAKU_MODE);
 
 function danmakuStatus() {
   return {
@@ -943,28 +1015,40 @@ async function handleApi(req, res, url) {
         respondJson(res, 400, { ok: false, reason: '未知弹幕来源' });
         return;
       }
+      if (switchingMode) return respondJson(res, 409, { ok: false, reason: '来源切换中，请稍后重试' });
       if (nextMode !== danmakuMode) {
-        if (danmakuMode === 'official' && nextMode === 'dyhub') {
-          const task = douyin.status().task;
-          if (['running', 'pending', 'starting'].includes(task.status)) {
-            try {
-              await douyin.stopTask();
-            } catch (error) {
-              throw new DouyinError(`切换来源前停止官方任务失败：${error?.message || error}`, 502);
+        switchingMode = true;
+        try {
+          if (danmakuMode === 'official' && nextMode === 'dyhub') {
+            const task = douyin.status().task;
+            if (['running', 'pending', 'starting'].includes(task.status)) {
+              try {
+                await douyin.stopTask();
+              } catch (error) {
+                throw new DouyinError(`切换来源前停止官方任务失败：${error?.message || error}`, 502);
+              }
+            }
+          } else if (danmakuMode === 'dyhub' && nextMode === 'official') {
+            const task = dyhub.status().task;
+            if (task.webhookId && ['running', 'starting', 'stopping', 'error'].includes(task.status)) {
+              try {
+                await dyhub.stopTask();
+              } catch (error) {
+                throw new DyhubError(`切换来源前移除 DyHub Webhook 失败：${error?.message || error}`, 502);
+              }
             }
           }
-        } else if (danmakuMode === 'dyhub' && nextMode === 'official') {
-          const task = dyhub.status().task;
-          if (task.webhookId && ['running', 'starting', 'stopping', 'error'].includes(task.status)) {
-            try {
-              await dyhub.stopTask();
-            } catch (error) {
-              throw new DyhubError(`切换来源前移除 DyHub Webhook 失败：${error?.message || error}`, 502);
-            }
+          try {
+            saveOperator({ mode: nextMode });
+          } catch {
+            return respondJson(res, 500, { ok: false, reason: '来源未保存，请检查磁盘及原采集任务状态' });
           }
+          savedMode = danmakuMode = nextMode;
+          broadcastState();
+          console.log(`[danmaku] 弹幕来源已切换为 ${nextMode === 'dyhub' ? 'DyHub 中台' : '抖音开放平台官方'}`);
+        } finally {
+          switchingMode = false;
         }
-        danmakuMode = nextMode;
-        console.log(`[danmaku] 弹幕来源已切换为 ${nextMode === 'dyhub' ? 'DyHub 中台' : '抖音开放平台官方'}`);
       }
       respondJson(res, 200, { ok: true, ...danmakuStatus() });
     } catch (error) {
@@ -1154,7 +1238,12 @@ async function handleApi(req, res, url) {
   if (pathname === '/api/live/control' && req.method === 'POST') {
     try {
       const body = await readJson(req);
-      respondJson(res, 200, applyControl(body));
+      try {
+        respondJson(res, 200, applyControl(body));
+      } catch (error) {
+        console.warn('控制台设置保存失败', error.code);
+        respondJson(res, 500, { ok: false, reason: '设置未保存，请检查磁盘空间和写入权限后重试' });
+      }
     } catch {
       respondJson(res, 400, { ok: false, reason: '请求内容无法解析' });
     }
