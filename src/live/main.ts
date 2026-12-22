@@ -51,6 +51,7 @@ interface WarmupEffect {
 }
 
 interface LiveState {
+  framing?: 'phone' | 'window';
   hints?: string[];
   festival?: Festival | null;
   serverNow?: number;
@@ -212,6 +213,11 @@ async function unlockAudio(): Promise<void> {
   await audio.unlock();
   audioUnlocked = audio.running;
   updateSoundHint();
+}
+
+// The captured stage can be narrower than the browser displaying it.
+function stageAspect(): number {
+  return app.clientWidth / Math.max(1, app.clientHeight);
 }
 
 function syncRenderLoop(): void {
@@ -379,6 +385,9 @@ async function startWarmup(): Promise<void> {
 let featured = 0;
 
 function updateChrome(): void {
+  // Keep the projection used to compile the current round until it ends.
+  if (!livePlaying) app.dataset.framing = state.framing ?? 'phone';
+  app.toggleAttribute('data-special', Boolean(livePlaying?.show));
   queueCountEl.textContent = `排队 ${state.queue.length} 条`;
   playedCountEl.textContent = `已放 ${state.playedCount} 轮`;
 
@@ -464,7 +473,7 @@ function festivalTick(): void {
     return;
   }
   if (renderer && app.dataset.rendered) {
-    festivalScene.advance(event, serverTime());
+    festivalScene.advance(event, serverTime(), stageAspect());
     renderer.render(sim, ambientSim);
   }
   festivalFrame = requestAnimationFrame(festivalTick);
@@ -636,7 +645,7 @@ function tick(now: number): void {
   sim.update(delta);
   if (ambientSim.hasEffects) ambientSim.update(delta);
   if (ambientSim.ambient) {
-    const aspect = window.innerWidth / Math.max(1, window.innerHeight);
+    const aspect = stageAspect();
     if (pendingStyles.length && now - lastShell >= (reducedMotion ? 400 : currentSpec ? 250 : 140)) {
       ambient.launch(ambientSim, aspect, 0, pendingStyles.shift());
       lastShell = now;
@@ -701,7 +710,7 @@ async function startShow(request: LiveRequest, warmup: WarmupEffect | null = nul
     if (request.show) {
       const show = STAGED_SHOWS.find((item) => item.id === request.show);
       if (!show) throw new Error(`unknown show: ${request.show}`);
-      spec = buildShow(show, undefined, { single: request.mode === 'single', aspect: window.innerWidth / window.innerHeight });
+      spec = buildShow(show, undefined, { single: request.mode === 'single', aspect: stageAspect() });
     } else {
       const parts = group.map((item, i) => {
         const baseLimit = Math.min(720, 240 + Array.from(item.text).length * 100);
@@ -711,7 +720,7 @@ async function startShow(request: LiveRequest, warmup: WarmupEffect | null = nul
         const visible = strokes.length ? strokes : buildTextPreset('烟花', font, 'row', color, LIVE_KIND, dotLimit, true);
         return compileFirework(visible, undefined, 'live');
       });
-      spec = combineLiveShows(parts, window.innerWidth / window.innerHeight, request.timing);
+      spec = combineLiveShows(parts, stageAspect(), request.timing);
     }
   } catch (error) {
     console.error(error);
@@ -978,11 +987,11 @@ async function bootstrap(): Promise<void> {
         api('/api/live/state'), postJSON('/api/live/countdown', { ...options, preview: true }), ensureRenderer(),
       ]);
       if (!snapshot.ok || !sample?.ok) throw new Error();
-      const { city, soundEnabled, showNickname, sfx, textDensity, textFont, mainBrightness, ambientBrightness } = await snapshot.json();
+      const { city, framing, soundEnabled, showNickname, sfx, textDensity, textFont, mainBrightness, ambientBrightness } = await snapshot.json();
       const { festival } = await sample.json();
       if (!showNickname) for (const person of festival.people) person.user = '';
       clock = (options.short ? festival.zero - 5000 : festival.start) - performance.now();
-      applyState({ ...state, city, soundEnabled, showNickname, sfx, festival, textDensity, textFont, mainBrightness, ambientBrightness });
+      applyState({ ...state, city, framing, soundEnabled, showNickname, sfx, festival, textDensity, textFont, mainBrightness, ambientBrightness });
     } catch { showNotice('彩排加载失败，请检查配置', true); }
     return;
   }
@@ -990,8 +999,8 @@ async function bootstrap(): Promise<void> {
     try {
       const [snapshot, sample] = await Promise.all([api('/api/live/state'), api('/api/live/preview')]);
       if (!snapshot.ok || !sample.ok) throw new Error();
-      const { city, textDensity, textFont, mainBrightness, ambientBrightness, sfx, soundEnabled } = await snapshot.json();
-      applyState({ ...state, city, textDensity, textFont, mainBrightness, ambientBrightness, sfx, soundEnabled });
+      const { city, framing, textDensity, textFont, mainBrightness, ambientBrightness, sfx, soundEnabled } = await snapshot.json();
+      applyState({ ...state, city, framing, textDensity, textFont, mainBrightness, ambientBrightness, sfx, soundEnabled });
       const request = await sample.json();
       if (location.hash) {
         const selected = JSON.parse(decodeURIComponent(location.hash.slice(1)));
@@ -1016,7 +1025,9 @@ async function bootstrap(): Promise<void> {
   await refreshState();
   const syncClock = () => { if (state.festival) void calibrate().then(syncFestival); };
   window.setInterval(syncClock, 15000);
-  const report = () => void postJSON('/api/live/screen', { ready: !!renderer, audio: audio.running });
+  const report = () => void postJSON('/api/live/screen', {
+    ready: !!renderer, audio: audio.running, width: innerWidth, height: innerHeight,
+  });
   report();
   window.setInterval(report, 5000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) syncClock(); });

@@ -147,9 +147,8 @@ export class CountdownScene {
     }
   }
 
-  advance(event: Festival, now: number) {
+  advance(event: Festival, now: number, aspect: number) {
     const t = (now - event.zero) / 1000;
-    const aspect = innerWidth / Math.max(1, innerHeight);
     if (this.lastPeople !== event.people) {
       this.lastPeople = event.people;
       this.peopleKey = JSON.stringify(event.people);

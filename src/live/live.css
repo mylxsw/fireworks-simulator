@@ -454,3 +454,93 @@ button {
   pointer-events: none;
 }
 #liveApp[data-festival] #interactionHint { display: none; }
+
+/* Size the composition from the captured image, including in desktop previews. */
+#liveApp { container-type: size; }
+#liveApp[data-framing="phone"] {
+  margin-inline: auto;
+  width: min(100%, 56.25vh);
+  width: min(100%, 56.25dvh);
+}
+
+@container (max-aspect-ratio: 4/5) {
+  /* Leave room for the host header, reactions and scrolling comments. */
+  .live-top {
+    top: max(10%, env(safe-area-inset-top));
+    left: 10%;
+    right: 12%;
+    padding: 0;
+    gap: 2cqw;
+  }
+  #liveApp[data-playing="1"] .live-top,
+  #liveApp[data-special] .live-now { display: none; }
+  #liveApp[data-playing="1"] #interactionHint {
+    top: 68%;
+    font-size: 3.4cqw;
+    max-width: 74%;
+    line-height: 1.35;
+  }
+  .live-notice { top: 24%; font-size: 3.6cqw; width: max-content; max-width: 76%; }
+  .live-brand { gap: 1.6cqw; }
+  .live-mark { width: 6.5cqw; height: 6.5cqw; font-size: 3.4cqw; }
+  .live-brand-name { font-size: 3.8cqw; letter-spacing: .06em; }
+  .live-badge, .live-now-meta { display: none; }
+  .live-stats {
+    gap: 1cqw;
+    font-size: 3.1cqw;
+    letter-spacing: 0;
+    padding: 1.1cqw 2cqw;
+    color: var(--ink);
+  }
+  #interactionHint {
+    top: 16%;
+    max-width: 76%;
+    font-size: 3.8cqw;
+    line-height: 1.35;
+    padding: 1.3cqw 3cqw;
+    border-radius: 3cqw;
+  }
+  .live-idle { padding: 0 10% 19cqh; }
+  .live-kicker { font-size: 2.7cqw; margin-bottom: 3.5cqw; }
+  .live-idle h1 { font-size: 11.5cqw; }
+  .live-next {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    margin-top: 5cqw;
+    min-height: 0;
+    padding: 1.5cqw 3cqw;
+    font-size: 3.6cqw;
+    color: var(--ink);
+  }
+  #liveApp[data-rendered="1"] .live-now {
+    left: 12%;
+    right: 12%;
+    top: 58%;
+    bottom: auto;
+    max-width: none;
+    justify-content: center;
+    text-align: center;
+    padding: 1.5cqw;
+    border: 0;
+    box-shadow: none;
+    background: transparent;
+    text-shadow: 0 1px 4px #040914, 0 0 1.3cqw #040914;
+  }
+  .live-now-accent { display: none; }
+  .live-now-user {
+    font-size: 3.8cqw;
+    letter-spacing: .02em;
+    margin-bottom: .6cqw;
+    -webkit-line-clamp: 1;
+  }
+  .live-now-text { font-size: 5.1cqw; letter-spacing: .03em; overflow-wrap: anywhere; line-height: 1.15; }
+  .live-audio-hint {
+    right: 50%;
+    transform: translateX(50%);
+    bottom: max(5%, env(safe-area-inset-bottom));
+    font-size: 3.1cqw;
+    padding: 1.5cqw 3cqw;
+  }
+}

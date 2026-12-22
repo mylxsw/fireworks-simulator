@@ -161,6 +161,7 @@ const state = {
   paused: false,
   showNickname: true,
   soundEnabled: true,
+  framing: 'phone',
   city: CITIES[0].id,
   ...loadDisplaySettings(),
   nowPlaying: null,
@@ -407,6 +408,7 @@ const operatorChecks = {
   city: value => CITIES.some(city => city.id === value),
   showNickname: value => typeof value === 'boolean',
   soundEnabled: value => typeof value === 'boolean',
+  framing: value => ['phone', 'window'].includes(value),
 };
 
 function restoreOperator() {
@@ -430,8 +432,8 @@ function restoreOperator() {
 
 // Commit only explicitly selected preferences. Never serialize the playback state.
 function saveOperator(patch) {
-  const { city, showNickname, soundEnabled } = state;
-  saveConfig(OPERATOR_FILE, { settings, city, showNickname, soundEnabled, mode: savedMode, ...patch });
+  const { city, showNickname, soundEnabled, framing } = state;
+  saveConfig(OPERATOR_FILE, { settings, city, showNickname, soundEnabled, framing, mode: savedMode, ...patch });
 }
 
 // Loaded here rather than in the state literal: validation reuses parseDanmaku,
@@ -766,6 +768,11 @@ function applyControl(body) {
       state[key] = body.value;
       break;
     }
+    case 'framing':
+      if (!operatorChecks.framing(body.value)) return { ok: false, reason: '未知直播画幅' };
+      saveOperator({ framing: body.value });
+      state.framing = body.value;
+      break;
     case 'city': {
       const city = String(body.city || '');
       if (!CITIES.some((item) => item.id === city)) {
@@ -1252,8 +1259,11 @@ async function handleApi(req, res, url) {
   }
 
   if (pathname === '/api/live/screen' && req.method === 'POST') {
-    const { audio, ready } = await readJson(req);
+    const { audio, ready, width, height } = await readJson(req);
     screen = { at: Date.now(), audio: audio === true, ready: ready === true };
+    if (Number.isInteger(width) && width > 0 && Number.isInteger(height) && height > 0) {
+      Object.assign(screen, { width, height });
+    }
     return respondJson(res, 200, { ok: true });
   }
 

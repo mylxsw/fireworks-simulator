@@ -45,6 +45,9 @@ test('operator preferences survive restarts without replaying actions', { timeou
   write('display', { textDensity: 110, mainBrightness: -5 });
   write('warmup', { enabled: false, idleSeconds: 10, effects: [{ text: '平安', color: 'gold' }] });
   const initial = await restart();
+  assert.equal(initial.framing, 'phone');
+  assert.equal((await control('framing', { value: 'invalid' })).ok, false);
+  assert.ok((await control('framing', { value: 'window' })).ok);
   assert.equal(initial.textDensity, 110);
   assert.equal(initial.mainBrightness, 100);
   assert.equal(initial.warmup.enabled, false);
@@ -72,11 +75,11 @@ test('operator preferences survive restarts without replaying actions', { timeou
   assert.ok((await request('show', { show: 'tree' })).ok);
   const restored = await restart();
   assert.deepEqual(restored.settings, settings);
-  for (const [key, value] of Object.entries({ ...display, city: 'bund', showNickname: false, soundEnabled: false })) assert.deepEqual(restored[key], value);
+  for (const [key, value] of Object.entries({ ...display, framing: 'window', city: 'bund', showNickname: false, soundEnabled: false })) assert.deepEqual(restored[key], value);
   assert.deepEqual(restored.warmup, { enabled: true, ambient: true, idleSeconds: 30, effects });
   assert.equal((await request('danmaku/status')).mode, 'dyhub');
   assert.deepEqual([restored.queue, restored.shows, restored.nowPlaying, restored.festival], [[], [], null, null]);
-  assert.deepEqual(Object.keys(JSON.parse(readFileSync(file('operator')))).sort(), ['city', 'mode', 'settings', 'showNickname', 'soundEnabled']);
+  assert.deepEqual(Object.keys(JSON.parse(readFileSync(file('operator')))).sort(), ['city', 'framing', 'mode', 'settings', 'showNickname', 'soundEnabled']);
 
   for (const [name, action, value] of [['warmup', 'warmup', false], ['operator', 'sound', true], ['display', 'mainBrightness', 200]]) {
     const tmp = file(name) + '.tmp';

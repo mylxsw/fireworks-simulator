@@ -1494,6 +1494,15 @@
               <div class="tab-panel" id="panel-display" role="tabpanel" aria-labelledby="tab-display">
                 <div class="setting-row">
                   <label class="field">
+                    <span>直播画幅 · 下一轮生效</span>
+                    <select id="framing" aria-describedby="frameHelp">
+                      <option value="phone">手机竖屏 · 9:16</option>
+                      <option value="window">跟随窗口</option>
+                    </select>
+                  </label>
+                  <p class="hint" id="frameHelp">OBS 画布和浏览器源均设为 1080 × 1920 或 720 × 1280。</p>
+                  <p class="hint" id="frameSize" role="status"></p>
+                  <label class="field">
                     <span>城市背景</span>
                     <select id="citySelect"></select>
                   </label>
@@ -2913,18 +2922,24 @@
         let serverOffset = 0;
         let screenInfo = '';
         async function checkScreen() {
-          if ($('panel-festival').hidden) return;
+          if ($('panel-festival').hidden && $('panel-display').hidden) return;
           try {
             const response = await api('/api/live/health', { signal: AbortSignal.timeout(3000) });
             if (!response.ok) throw new Error();
             const { screen, now } = await response.json();
             serverOffset = now - Date.now();
+            const mismatch = screen?.width && state.framing === 'phone' && Math.abs(screen.width / screen.height - 9 / 16) > 0.01;
+            $('frameSize').textContent = screen?.width
+              ? '最近连接的窗口 ' + screen.width + ' × ' + screen.height + (mismatch ? ' · 非 9:16，请核对采集尺寸' : '')
+              : '未检测到直播窗口';
+            $('frameSize').style.color = mismatch ? 'var(--gold-soft)' : '';
             screenInfo = !screen ? ' · 未检测到直播画面' :
               (screen.ready ? ' · 画面已就绪' : ' · 画面已连接') + (state.soundEnabled && !screen.audio ? ' · 声音待解锁' : '');
-          } catch { screenInfo = ' · 连接异常'; }
+          } catch { screenInfo = ' · 连接异常'; $('frameSize').textContent = '无法读取画面尺寸'; }
           festivalStatus();
         }
         setInterval(checkScreen, 5000);
+        void checkScreen();
         function festivalOptions() {
           return {
             target: Date.parse(fields.target.value + '+08:00'),
@@ -3000,6 +3015,8 @@
           soundToggle.checked = Boolean(state.soundEnabled);
           renderCityOptions();
           citySelect.value = state.city;
+          $('framing').value = state.framing ?? 'phone';
+          $('frameHelp').hidden = state.framing === 'window';
           renderSfx();
           renderTextFont();
           renderTextDensity();
@@ -3177,6 +3194,10 @@
         soundToggle.addEventListener('change', () =>
           control('sound', { value: soundToggle.checked }),
         );
+        $('framing').onchange = async () => {
+          await control('framing', { value: $('framing').value });
+          void checkScreen();
+        };
         citySelect.addEventListener('change', () => control('city', { city: citySelect.value }));
         sfxSelect.addEventListener('change', () => control('sfx', { value: sfxSelect.value }));
         textFontSelect.addEventListener('change', async () => {
@@ -3294,7 +3315,7 @@
             if (panel) panel.hidden = !active;
           }
           writeLocal('hanabi-settings-tab', button.id);
-          if (button.id === 'tab-festival') void checkScreen();
+          if (button.id === 'tab-festival' || button.id === 'tab-display') void checkScreen();
           if (focus) button.focus();
         }
         const savedTab = settingsTabs.find(tab => tab.id === readLocal('hanabi-settings-tab'));
