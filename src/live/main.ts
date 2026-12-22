@@ -56,7 +56,6 @@ interface LiveState {
   festival?: Festival | null;
   serverNow?: number;
   settings?: { gap: number };
-  batchSize?: number;
   paused: boolean;
   showNickname: boolean;
   soundEnabled: boolean;
@@ -75,7 +74,6 @@ interface LiveState {
   queue: LiveRequest[];
   /** Staged shows waiting to play; they jump ahead of the danmaku queue. */
   shows: LiveRequest[];
-  playedCount: number;
   warmup: {
     enabled: boolean;
     ambient?: boolean;
@@ -95,13 +93,10 @@ function byId<T extends HTMLElement>(id: string): T {
 
 const app = byId<HTMLDivElement>('liveApp');
 const fx = byId<HTMLCanvasElement>('liveFx');
-const queueCountEl = byId<HTMLElement>('liveQueueCount');
-const playedCountEl = byId<HTMLElement>('livePlayedCount');
 const liveNext = byId<HTMLElement>('liveNext');
 const liveNow = byId<HTMLElement>('liveNow');
 const liveNowUser = byId<HTMLElement>('liveNowUser');
 const liveNowText = byId<HTMLElement>('liveNowText');
-const liveNowMeta = byId<HTMLElement>('liveNowMeta');
 const liveNotice = byId<HTMLElement>('liveNotice');
 const liveAudioHint = byId<HTMLButtonElement>('liveAudioHint');
 
@@ -141,7 +136,6 @@ let state: LiveState = {
   nowPlaying: null,
   queue: [],
   shows: [],
-  playedCount: 0,
   warmup: { enabled: false, ambient: false, idleSeconds: WARMUP_IDLE_DEFAULT_SECONDS, effects: [] },
 };
 
@@ -388,19 +382,7 @@ function updateChrome(): void {
   // Keep the projection used to compile the current round until it ends.
   if (!livePlaying) app.dataset.framing = state.framing ?? 'phone';
   app.toggleAttribute('data-special', Boolean(livePlaying?.show));
-  queueCountEl.textContent = `排队 ${state.queue.length} 条`;
-  playedCountEl.textContent = `已放 ${state.playedCount} 轮`;
-
-  if (state.paused) {
-    liveNext.textContent = '播放已暂停';
-  } else if (state.queue.length) {
-    const size = state.batchSize ?? 1;
-    const next = state.queue.slice(0, size);
-    liveNext.textContent = '下一轮集结 ' + next.length + '/' + size +
-      (state.showNickname ? ' · ' + next.map(item => item.user).join('、') : '');
-  } else {
-    liveNext.textContent = state.nowPlaying ? '下一发准备中' : '等待第一条弹幕';
-  }
+  liveNext.textContent = state.paused ? '播放已暂停' : '';
 
   if (livePlaying) {
     if (livePlaying.show) {
@@ -409,24 +391,15 @@ function updateChrome(): void {
       currentColor = show?.halo[0] ?? 'gold';
       liveNowUser.textContent = livePlaying.user || '操作台';
       liveNowText.textContent = (livePlaying.mode === 'single' ? show?.shapeName : show?.name) ?? '';
-      liveNowMeta.textContent = state.shows.length
-        ? `还有 ${state.shows.length} 个特效排队`
-        : '特效烟花';
     } else if (warmupPlaying) {
       liveNowUser.textContent = '发一句祝福，燃放你的烟花';
       liveNowText.textContent = livePlaying.text;
-      liveNowMeta.textContent = state.queue.length
-        ? `已有 ${state.queue.length} 条弹幕等待播放`
-        : '轮到你的弹幕时，会立刻接上这一发';
     } else {
       const group = livePlaying.members ?? [livePlaying];
       const item = group[featured] ?? group[0];
       currentColor = colorFor(livePlaying.index + featured);
-      const name = state.showNickname ? '@' + item.user : '直播间观众';
-      liveNowUser.textContent = group.length > 1 ? name + ' · 本轮 ' + (featured + 1) + '/' + group.length : name;
+      liveNowUser.textContent = state.showNickname ? '@' + item.user : '直播间观众';
       liveNowText.textContent = item.text;
-      liveNowMeta.textContent = '第 ' + livePlaying.index + ' 轮 · ' +
-        (state.queue.length || state.paused ? liveNext.textContent : '等待下一条弹幕');
     }
     liveNow.style.setProperty('--now-accent', COLOR_BY_ID[currentColor].hex);
   }

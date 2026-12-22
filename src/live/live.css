@@ -144,25 +144,6 @@ button {
   line-height: 1.4;
 }
 
-.live-stats {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 13px;
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  border-radius: 999px;
-  background: rgba(5, 8, 16, 0.34);
-  color: var(--muted);
-  font-size: clamp(10px, 0.92vw, 12px);
-  letter-spacing: 0.08em;
-  white-space: nowrap;
-  backdrop-filter: blur(10px);
-}
-
-.live-stat-sep {
-  color: var(--dim);
-}
-
 .live-idle {
   position: absolute;
   inset: 0;
@@ -213,6 +194,8 @@ button {
     0 3px 26px rgba(0, 0, 0, 0.6),
     0 0 70px rgba(255, 179, 92, 0.1);
 }
+
+.live-next:empty { display: none; }
 
 .live-next {
   display: inline-flex;
@@ -292,13 +275,6 @@ button {
   text-shadow: 0 2px 22px rgba(0, 0, 0, 0.55);
 }
 
-.live-now-meta {
-  margin: 8px 0 0;
-  color: var(--dim);
-  font-size: clamp(9px, 0.86vw, 12px);
-  letter-spacing: 0.1em;
-}
-
 .live-notice {
   position: absolute;
   top: clamp(82px, 11vh, 126px);
@@ -346,10 +322,6 @@ button {
 }
 
 @media (max-width: 900px) {
-  .live-stats {
-    padding: 7px 10px;
-  }
-
   .live-brand {
     gap: 9px;
   }
@@ -376,11 +348,6 @@ button {
 
   .live-badge {
     display: none;
-  }
-
-  .live-stats {
-    gap: 5px;
-    font-size: 9px;
   }
 
   .live-now {
@@ -417,13 +384,13 @@ button {
   backdrop-filter: none;
 }
 
-.live-now-user, .live-now-meta, .live-next {
+.live-now-user, .live-next {
   overflow-wrap: anywhere;
   max-width: 100%;
   line-height: 1.5;
 }
 
-.live-now-user, .live-now-meta {
+.live-now-user {
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
@@ -468,9 +435,9 @@ button {
   .live-top {
     top: max(10%, env(safe-area-inset-top));
     left: 10%;
-    right: 12%;
+    right: 10%;
+    justify-content: center;
     padding: 0;
-    gap: 2cqw;
   }
   #liveApp[data-playing="1"] .live-top,
   #liveApp[data-special] .live-now { display: none; }
@@ -484,14 +451,7 @@ button {
   .live-brand { gap: 1.6cqw; }
   .live-mark { width: 6.5cqw; height: 6.5cqw; font-size: 3.4cqw; }
   .live-brand-name { font-size: 3.8cqw; letter-spacing: .06em; }
-  .live-badge, .live-now-meta { display: none; }
-  .live-stats {
-    gap: 1cqw;
-    font-size: 3.1cqw;
-    letter-spacing: 0;
-    padding: 1.1cqw 2cqw;
-    color: var(--ink);
-  }
+  .live-badge { display: none; }
   #interactionHint {
     top: 16%;
     max-width: 76%;
