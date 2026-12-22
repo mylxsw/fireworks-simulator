@@ -661,11 +661,15 @@ function capturePeak(): void {
 
 function startLoop(): void {
   if (rafId) cancelAnimationFrame(rafId);
-  lastFrame = 0;
+  lastFrame = currentSpec?.title ? performance.now() : 0;
   rafId = requestAnimationFrame(tick);
 }
 
 function tick(now: number): void {
+  if (now < lastFrame) {
+    rafId = requestAnimationFrame(tick);
+    return;
+  }
   const delta = lastFrame ? (now - lastFrame) / 1000 : 1 / 60;
   lastFrame = now;
   sim.update(delta);
@@ -693,6 +697,8 @@ function playAudio(spec: FireworkSpec): void {
     spec.satellites.map((satellite) => satellite.delay),
     spec.coastTime,
     spec.centers?.slice(1).map((center) => center.delay),
+    true,
+    spec.title ? 0 : undefined,
   );
 }
 
@@ -717,6 +723,7 @@ async function playSpec(spec: FireworkSpec): Promise<void> {
   drawScene.setAttribute('aria-hidden', 'true');
   showScene.setAttribute('aria-hidden', 'false');
   resultCard.classList.remove('is-visible');
+  if (spec.title) audio.prepareSounds();
   instance.resize();
   sim.start(spec, reducedMotion, currentBackdrop.launchY);
   instance.render(sim);
@@ -747,7 +754,8 @@ async function launch(): Promise<void> {
 async function playStagedShow(show: StagedShow): Promise<void> {
   let spec: FireworkSpec;
   try {
-    spec = buildShow(show, undefined, { aspect: window.innerWidth / window.innerHeight });
+    // The desktop editor keeps a portrait canvas even in a wide window.
+    spec = buildShow(show, undefined, { aspect: fx.clientWidth / Math.max(1, fx.clientHeight) });
   } catch (error) {
     console.error(error);
     toast('这套演出暂时放不出来');

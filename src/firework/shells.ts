@@ -144,6 +144,27 @@ function addPistil(
   });
 }
 
+/** Small double-break companion with a late coloured core and falling gold tips. */
+export function buildAccentBurst(rng: Rng, rim: ColorId, core: ColorId): ShowBurst {
+  const stars: StarSpec[] = [];
+  addLayer(stars, rng, {
+    count: 94, speed: [4.8, 5.5], colors: [rim, rim, 'gold'],
+    kind: 'kiku', size: [0.059, 0.085], life: [1.25, 1.9], intensity: [4, 6],
+    trail: [0.17, 0.28], gravity: [0.08, 0.14], delay: [0, 0.04], streak: 30,
+  }, true);
+  addLayer(stars, rng, {
+    count: 44, speed: [2.1, 2.95], colors: [core, core, 'white'],
+    kind: 'botan', size: [0.068, 0.092], life: [0.85, 1.28], intensity: [4.6, 6.8],
+    trail: 0.06, gravity: 0.08, delay: [0.14, 0.22], streak: 9,
+  }, true);
+  addLayer(stars, rng, {
+    count: 21, speed: [4.9, 5.45], colors: ['gold'],
+    kind: 'willow', size: [0.045, 0.068], life: [1.8, 2.6], intensity: [3.8, 5],
+    trail: [0.23, 0.36], gravity: [0.14, 0.21], streak: 36,
+  }, true);
+  return { stars, colors: uniqueColors(stars) };
+}
+
 export function buildGoldChrysanthemumBurst(rng: Rng): ShowBurst {
   const stars: StarSpec[] = [];
   addLayer(stars, rng, {

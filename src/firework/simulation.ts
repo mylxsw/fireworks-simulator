@@ -791,6 +791,9 @@ export class ShowSimulation {
       fade = smoothstep(onset, onset + 0.32, star.age);
       const burn = Math.sin(star.seed * 159 + star.age * (4 + star.seed * 5));
       fade *= (0.86 + 0.31 * burn) * Math.exp(-0.36 * Math.max(0, star.age - TARGET_TIME));
+    } else if (this.spec?.liveFx && star.hold && star.life > 0.5) {
+      // Let the launch sparks separate before lighting a dense staged outline.
+      fade = smoothstep(0.05, 0.32 + 0.2 * star.seed, star.age);
     } else if (star.age < 0.045) fade = star.age / 0.045;
     fade *= 1 - smoothstep(0.58 + star.seed * 0.15, 1, t);
     if (star.kind === 'crackle') {

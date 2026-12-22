@@ -710,7 +710,8 @@ async function startShow(request: LiveRequest, warmup: WarmupEffect | null = nul
     return;
   }
   // Decode and mix the first set before starting the visual clock.
-  if (state.sfx !== 'default' && state.soundEnabled) audio.prepareSounds();
+  const syncStart = state.soundEnabled && (state.sfx !== 'default' || !!request.show);
+  if (syncStart) audio.prepareSounds();
   app.dataset.rendered = '1';
   lastFrame = 0;
   currentSpec = spec;
@@ -730,7 +731,7 @@ async function startShow(request: LiveRequest, warmup: WarmupEffect | null = nul
   syncAmbient();
   instance.render(sim, ambientSim.hasEffects ? ambientSim : undefined);
   app.dataset.playing = '1';
-  if (state.sfx !== 'default' && state.soundEnabled) lastFrame = performance.now();
+  if (syncStart) lastFrame = performance.now();
   startLoop();
   updateChrome();
 
@@ -744,7 +745,7 @@ async function startShow(request: LiveRequest, warmup: WarmupEffect | null = nul
         spec.coastTime,
         spec.centers?.slice(1).map(center => center.delay),
         false,
-        spec.blessing ? sim.time : undefined,
+        spec.blessing ? sim.time : request.show ? 0 : undefined,
       );
     }
   });

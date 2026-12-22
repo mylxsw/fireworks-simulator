@@ -13,25 +13,25 @@
       "id": "tree",
       "shapeName": "圣诞树",
       "showName": "圣诞树专场",
-      "hint": "主树 · 双星 · 金色礼花"
+      "hint": "彩带点灯 · 双星 · 金菊压轴"
     },
     {
       "id": "heart-deluxe",
       "shapeName": "梦幻爱心",
       "showName": "梦幻爱心专场",
-      "hint": "大爱心 · 双心 · 粉色礼花"
+      "hint": "层叠爱心 · 双心 · 樱粉花冠"
     },
     {
       "id": "phoenix",
       "shapeName": "凤凰",
       "showName": "凤凰专场",
-      "hint": "展翅 · 长尾 · 流火礼花"
+      "hint": "赤羽展翼 · 流火 · 垂金"
     },
     {
       "id": "sphere-bloom",
       "shapeName": "球形礼花",
       "showName": "球形礼花专场",
-      "hint": "金菊圆球 · 红幕垂金"
+      "hint": "金菊 · 银星双绽 · 红幕垂金"
     }
   ],
   "sfx": [

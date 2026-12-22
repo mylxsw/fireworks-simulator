@@ -396,6 +396,34 @@ function buildTree(): Stroke[] {
   return strokes;
 }
 
+/** Garlands sweep across the tree after the green branches open. */
+export function buildStageTree(): Stroke[] {
+  const strokes = buildTree().filter(s => s.color === 'green' || s.mode === 'dots');
+  for (let tier = 0; tier < 5; tier++) {
+    const half = 0.21 + tier * 0.15;
+    const y = 0.39 - tier * 0.24;
+    const side = tier % 2 ? -1 : 1;
+    const ribbon = quadPoints([-half * side, y], [0, y - 0.25], [half * side, y - 0.09], 36, 0.023);
+    const delay = 0.32 + tier * 0.085;
+    strokes.push(lineStroke(ribbon, tier % 2 ? 'red' : 'gold', 'botan', 0.023, { boost: 1.65, delay, sweep: 0.25 }));
+    strokes.push(dotStroke(ribbon.filter((_, i) => i % 6 === 2), 'yellow', 'crackle', { boost: 2, delay: delay + 0.22 }));
+  }
+  const tip = Array.from({ length: 11 }, (_, i) => {
+    const angle = Math.PI * (0.5 + i / 5);
+    const radius = i % 2 ? 0.29 : 0.66;
+    return point(Math.cos(angle) * radius / WORLD_SCALE_X, 0.71 + Math.sin(angle) * radius / WORLD_SCALE_Y, 0.032);
+  });
+  strokes.push(lineStroke(tip, 'yellow', 'kiku', 0.032, { boost: 2, delay: 0.74 }));
+  const base = circlePoints(0, 0, 0.42, 0, Math.PI * 2, 48, 0.02)
+    .map(p => ({ ...p, y: -1.05 + p.y * 0.16 }));
+  strokes.push(lineStroke(base, 'gold', 'kiku', 0.02, { delay: 0.48, sweep: 0.28 }));
+  for (const side of [-1, 1]) {
+    strokes.push(lineStroke(quadPoints([side * 0.05, -0.77], [side * 0.04, -0.97], [side * 0.12, -1.05], 14, 0.024),
+      'gold', 'willow', 0.024, { delay: 0.42, boost: 1.6 }));
+  }
+  return strokes;
+}
+
 function buildHeartDeluxe(): Stroke[] {
   const strokes: Stroke[] = [];
   const cx = 0;
@@ -546,15 +574,17 @@ function worldFeather(
   return quadPoints(origin, control, tip, steps, width);
 }
 
-function buildPhoenix(): Stroke[] {
+export function buildPhoenix(staged = false): Stroke[] {
   const strokes: Stroke[] = [];
-  const featherColors: ColorId[] = ['gold', 'orange', 'yellow'];
+  const featherColors: ColorId[] = staged ? ['red', 'orange', 'gold'] : ['gold', 'orange', 'yellow'];
   const wingTips: StrokePoint[] = [];
 
   for (const side of [-1, 1]) {
     const shoulder: Pt = [side * 0.1, 0.28];
     for (let j = 0; j < 8; j += 1) {
-      const feather = worldFeather(shoulder, side, 84 - j * 7.7, 1.8 + j * 0.164, 0.24, 26, 0.022);
+      const feather = staged
+        ? worldFeather(shoulder, side, 60 - j * 9, 2.18 + j * 0.105, 0.8, 26, 0.022)
+        : worldFeather(shoulder, side, 84 - j * 7.7, 1.8 + j * 0.164, 0.24, 26, 0.022);
       strokes.push(
         lineStroke(feather, featherColors[j % 3], 'kiku', 0.022, {
           boost: 2,
@@ -567,7 +597,7 @@ function buildPhoenix(): Stroke[] {
     for (let j = 0; j < 5; j += 1) {
       strokes.push(
         lineStroke(
-          worldFeather([side * 0.1, 0.24], side, 72 - j * 8, 1.05 + j * 0.05, 0.16, 18, 0.016),
+          worldFeather([side * 0.1, 0.24], side, (staged ? 46 : 72) - j * 8, 1.05 + j * 0.05, 0.16, 18, 0.016),
           j % 2 ? 'white' : 'yellow',
           'kiku',
           0.016,
@@ -614,13 +644,13 @@ function buildPhoenix(): Stroke[] {
   for (let k = -3; k <= 3; k += 1) {
     const start: Pt = [k * 0.05, -0.2];
     const end: Pt = [k * 0.2, -1.25 + Math.abs(k) * 0.06];
-    const wave = k % 2 === 0 ? 0.15 : -0.15;
+    const wave = staged ? 0.38 : k % 2 === 0 ? 0.15 : -0.15;
     const c1: Pt = [k * 0.1 + wave, -0.5];
     const c2: Pt = [k * 0.22 - wave, -0.92];
     strokes.push(
       lineStroke(
         cubicPoints(start, c1, c2, end, 36, 0.02),
-        k % 2 === 0 ? 'gold' : 'orange',
+        k % 2 === 0 ? 'gold' : staged ? 'red' : 'orange',
         'willow',
         0.02,
         { boost: 2, delay: 0.3 + Math.abs(k) * 0.04, sweep: 0.6 },

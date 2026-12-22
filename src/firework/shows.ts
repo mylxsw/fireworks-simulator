@@ -1,15 +1,17 @@
 import catalog from '../../shared/firework-catalog.json';
-import { buildHalo, buildSatellite, buildShapeStars, mulberry32 } from './compiler';
-import { solveInitialVelocity } from './physics';
+import { buildShapeStars, mulberry32 } from './compiler';
+import { textVelocity } from './physics';
 import {
   SPHERE_SHOW_PREVIEW,
+  buildAccentBurst,
   buildCrimsonWillowBurst,
   buildGoldChrysanthemumBurst,
 } from './shells';
-import { buildShapePreset } from '../presets';
+import { buildPhoenix, buildShapePreset, buildStageTree } from '../presets';
 import {
   BURST_TIME,
   SHOW_DURATION,
+  TARGET_Y_OFFSET,
   type ColorId,
   type FireworkSpec,
   type ShowBurst,
@@ -22,7 +24,7 @@ export interface ShowPart {
   strokes?: Stroke[];
   /** Procedural free-flying burst centred on the part origin. */
   burst?: (rng: () => number) => ShowBurst;
-  /** Burst centre in world units; (0, 0) is where a canvas drawing lands. */
+  /** Burst centre in world units. */
   x: number;
   y: number;
   /** Seconds after the first shell bursts. */
@@ -32,14 +34,6 @@ export interface ShowPart {
   maxStars?: number;
 }
 
-export interface ShowSatellite {
-  delay: number;
-  x: number;
-  y: number;
-  flare: number;
-  palette: ColorId[];
-}
-
 export interface StagedShow {
   id: string;
   name: string;
@@ -47,85 +41,70 @@ export interface StagedShow {
   shapeName: string;
   hint: string;
   parts: ShowPart[];
-  satellites: ShowSatellite[];
   halo: ColorId[];
   /** Optional 2D preview for the inspiration card; defaults to the first part's strokes. */
   preview?: Stroke[];
-  /** Use live-style free-star physics and glow for procedural bursts. */
-  liveFx?: boolean;
-  /** Seconds after the last shell bursts when the photo is taken. */
+  /** Seconds after the first shell bursts when the photo is taken. */
   peakDelay?: number;
-  /** Optional total show length; defaults to the single-shell duration plus part delays. */
+  /** Optional total show length; defaults to the single-shell duration. */
   duration?: number;
 }
 
-/** Photo moment after the first burst: every shell has landed and the first one still glows. */
+/** Default photo moment for a single shape. */
 const SHOW_PEAK_DELAY = 1.55;
 
 type ShowDefinition = Omit<StagedShow, 'id' | 'name' | 'shapeName' | 'hint'>;
 
-// Metadata lives in shared/firework-catalog.json so the live server, operator
-// console and desktop app all list the same shows. Add a definition here and a
-// matching catalog entry to expose a new staged show everywhere.
+// A pair is launched in sequence. The wide framing uses the flanks of the
+// stage, while a phone stacks the same shells at different heights.
+function pair(x: number, y: number, delay: number, part: Omit<ShowPart, 'x' | 'y' | 'delay'>): ShowPart[] {
+  return [-1, 1].map((side, i) => ({ ...part, x: side * x, y, delay: delay + i * 0.22 }));
+}
+
+// Compensate for the editor's 2:3 drawing plane and put one tip at the top.
+const uprightStar = buildShapePreset('star', 'gold', 'kiku').map(stroke => ({
+  ...stroke, points: stroke.points.map(p => ({ ...p, y: (0.12 - p.y) * 2 / 3 })),
+}));
+
+// Match the catalog shared by the desktop, operator and live server.
 const SHOW_DEFINITIONS: Record<string, ShowDefinition> = {
   tree: {
     parts: [
-      { strokes: buildShapePreset('tree', 'gold', 'botan'), x: 0, y: 0, delay: 0 },
-      { strokes: buildShapePreset('star', 'gold', 'kiku'), x: -2.25, y: 2.95, delay: 0.5, scale: 0.3, maxStars: 260 },
-      { strokes: buildShapePreset('star', 'yellow', 'kiku'), x: 2.25, y: 2.95, delay: 0.7, scale: 0.3, maxStars: 260 },
-    ],
-    satellites: [
-      { delay: 0.95, x: -2.7, y: 0.9, flare: 1.3, palette: ['gold', 'white', 'green'] },
-      { delay: 1.3, x: 2.7, y: 0.8, flare: 1.25, palette: ['gold', 'yellow', 'red'] },
+      { strokes: buildStageTree(), x: 0, y: 1.9, delay: 0 },
+      ...pair(2.38, 3.64, 0.72, { strokes: uprightStar, scale: 0.33, maxStars: 155 }),
+      ...pair(2.44, -0.75, 1.68, { burst: rng => buildAccentBurst(rng, 'green', 'red'), scale: 0.4 }),
+      { x: 0, y: 3.45, delay: 2.52, scale: 0.84, burst: buildGoldChrysanthemumBurst },
     ],
     halo: ['gold', 'white', 'green'],
+    peakDelay: 1.65,
   },
   'heart-deluxe': {
     parts: [
-      { strokes: buildShapePreset('heart-deluxe', 'pink', 'kiku'), x: 0, y: 0, delay: 0 },
-      { strokes: buildShapePreset('heart', 'pink', 'kiku'), x: -2.56, y: -4.68, delay: 0.55, scale: 0.19, maxStars: 240 },
-      { strokes: buildShapePreset('heart', 'pink', 'kiku'), x: 2.56, y: -4.68, delay: 0.7, scale: 0.19, maxStars: 240 },
-    ],
-    satellites: [
-      { delay: 0.9, x: -2.75, y: 2.6, flare: 1.3, palette: ['pink', 'white', 'gold'] },
-      { delay: 1.2, x: 2.75, y: 2.4, flare: 1.25, palette: ['pink', 'white', 'violet'] },
+      { strokes: buildShapePreset('heart-deluxe', 'pink', 'kiku'), x: 0, y: 1.8, delay: 0 },
+      ...pair(2.27, -1.85, 0.82, { strokes: buildShapePreset('heart', 'pink', 'kiku'), scale: 0.24, maxStars: 175 }),
+      ...pair(2.32, 3.45, 1.96, { burst: rng => buildAccentBurst(rng, 'pink', 'white'), scale: 0.49 }),
     ],
     halo: ['pink', 'white', 'gold'],
+    peakDelay: 1.63,
   },
   phoenix: {
     parts: [
-      { strokes: buildShapePreset('phoenix', 'gold', 'kiku'), x: 0, y: 0, delay: 0 },
-      { strokes: buildShapePreset('sparkle', 'gold', 'kiku'), x: -2.6, y: -0.6, delay: 0.55, scale: 0.2, maxStars: 240 },
-      { strokes: buildShapePreset('sparkle', 'orange', 'kiku'), x: 2.6, y: -0.6, delay: 0.7, scale: 0.2, maxStars: 240 },
-    ],
-    satellites: [
-      { delay: 0.95, x: -2.7, y: 1.4, flare: 1.3, palette: ['gold', 'orange', 'white'] },
-      { delay: 1.3, x: 2.7, y: 1.2, flare: 1.25, palette: ['gold', 'yellow', 'violet'] },
+      { strokes: buildPhoenix(true), x: 0, y: 2.07, delay: 0 },
+      ...pair(2.38, 3.85, 1.32, { burst: rng => buildAccentBurst(rng, 'orange', 'red'), scale: 0.43 }),
+      { x: 0, y: 1.35, delay: 2.28, scale: 1.04, burst: buildCrimsonWillowBurst },
     ],
     halo: ['gold', 'orange', 'white'],
+    peakDelay: 1.86,
   },
   'sphere-bloom': {
     parts: [
-      {
-        x: 0,
-        y: 0.45,
-        delay: 0,
-        scale: 1.15,
-        burst: (rng) => buildGoldChrysanthemumBurst(rng),
-      },
-      {
-        x: 0.05,
-        y: 0.4,
-        delay: 1.35,
-        scale: 1.15,
-        burst: (rng) => buildCrimsonWillowBurst(rng),
-      },
+      { x: 0, y: 0.85, delay: 0, scale: 1.09, burst: buildGoldChrysanthemumBurst },
+      ...pair(2.36, -0.85, 1.05, { burst: rng => buildAccentBurst(rng, 'white', 'gold'), scale: 0.39 }),
+      { x: 0, y: 1.42, delay: 1.92, scale: 1.18, burst: buildCrimsonWillowBurst },
     ],
-    satellites: [],
     halo: [],
     preview: SPHERE_SHOW_PREVIEW,
-    liveFx: true,
-    peakDelay: 1.05,
+    peakDelay: 2.76,
     duration: 6.2,
   },
 };
@@ -164,15 +143,20 @@ export function buildShow(
   const stars: StarSpec[] = [];
   const colors = new Set<ColorId>();
   let sourceCount = 0;
-  let hasBurst = false;
+  const aspect = options.aspect ?? 0.5625;
+  const fit = Math.min(1, aspect / 0.5625);
+  const wide = Math.min(1, Math.max(0, (aspect - 0.56) / 1.04));
+  const centers = parts.map(part => ({
+    x: part.x * fit * (1 + 1.85 * wide),
+    y: part.y,
+    delay: part.delay,
+  }));
 
-  for (const part of parts) {
-    const scale = part.scale ?? 1;
+  for (const [index, part] of parts.entries()) {
+    const center = centers[index];
+    const scale = (part.scale ?? 1) * fit * (part.x ? 1 + wide * 0.82 : 1);
     if (part.burst) {
-      hasBurst = true;
       const burst = part.burst(rng);
-      // Keep a round silhouette even on phones narrower than the 9:16 framing.
-      const fit = scale * Math.min(1, (options.aspect ?? 1) / 0.5625);
       for (const color of burst.colors) colors.add(color);
       sourceCount += burst.sourceCount ?? burst.stars.length;
       const stride = part.maxStars ? Math.max(1, burst.stars.length / part.maxStars) : 1;
@@ -180,11 +164,11 @@ export function buildShow(
         const star = burst.stars[Math.floor(i)];
         stars.push({
           ...star,
-          x: part.x + star.x * scale,
-          y: part.y + star.y * scale,
-          vx: star.vx * fit,
-          vy: star.vy * fit,
-          vz: star.vz === undefined ? undefined : star.vz * fit,
+          x: center.x + star.x * scale,
+          y: center.y + star.y * scale,
+          vx: star.vx * scale,
+          vy: star.vy * scale,
+          vz: star.vz === undefined ? undefined : star.vz * scale,
           size: star.size * (0.6 + 0.4 * scale),
           delay: star.delay + part.delay,
           hold: false,
@@ -195,38 +179,45 @@ export function buildShow(
     if (!part.strokes) continue;
     for (const stroke of part.strokes) colors.add(stroke.color);
     sourceCount += part.strokes.length;
+    if (index === 0) {
+      // Short-lived spokes reveal the initial break before the shape resolves.
+      const opening = buildAccentBurst(rng, show.halo[0], 'white');
+      for (const star of opening.stars) {
+        if (star.kind !== 'kiku') continue;
+        stars.push({ ...star, x: center.x, y: center.y, life: star.life * 0.55,
+          vx: star.vx * fit, vy: star.vy * fit, vz: (star.vz ?? 0) * fit });
+      }
+    }
     const shape = buildShapeStars(part.strokes, rng, false).stars;
     const stride = part.maxStars ? Math.max(1, shape.length / part.maxStars) : 1;
     for (let i = 0; i < shape.length; i += stride) {
       const star = shape[Math.floor(i)];
-      const velocity = solveInitialVelocity(star.x * scale, star.y * scale);
+      // Compensate for the descent of the early stars as later tiers light.
+      const delay = star.delay * 0.72;
+      const velocity = textVelocity(star.x * scale, (star.y - TARGET_Y_OFFSET) * scale - 0.68 * delay);
       stars.push({
         ...star,
-        x: part.x,
-        y: part.y,
+        x: center.x,
+        y: center.y,
         vx: velocity.x,
         vy: velocity.y,
         size: star.size * (0.55 + 0.45 * scale),
-        delay: star.delay + part.delay,
+        intensity: star.intensity * 0.72,
+        delay: delay + part.delay,
       });
     }
   }
-  if (show.halo.length) stars.push(...buildHalo(show.halo, rng));
-
-  const lastDelay = Math.max(0, ...parts.map((part) => part.delay));
   return {
     stars,
-    satellites: options.single ? [] : show.satellites.map((satellite) =>
-      buildSatellite(satellite.delay, satellite.x, satellite.y, satellite.flare, satellite.palette, rng),
-    ),
+    satellites: [],
     seed,
-    centers: parts.map((part) => ({ x: part.x, y: part.y, delay: part.delay })),
+    centers,
     burstTime: BURST_TIME,
-    duration: options.single ? SHOW_DURATION : (show.duration ?? SHOW_DURATION + lastDelay),
-    peakDelay: show.peakDelay ?? SHOW_PEAK_DELAY + lastDelay,
+    duration: options.single ? SHOW_DURATION : (show.duration ?? SHOW_DURATION),
+    peakDelay: options.single ? SHOW_PEAK_DELAY : (show.peakDelay ?? SHOW_PEAK_DELAY),
     sourceCount,
     colorCount: colors.size,
     title: options.single ? show.shapeName : show.name,
-    liveFx: hasBurst || show.liveFx === true,
+    liveFx: true,
   };
 }
