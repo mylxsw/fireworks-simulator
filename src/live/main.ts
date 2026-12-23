@@ -102,7 +102,8 @@ const liveAudioHint = byId<HTMLButtonElement>('liveAudioHint');
 
 const params = new URLSearchParams(window.location.search);
 const rehearsal = params.has('rehearsal');
-const preview = params.get('preview') === '1' || rehearsal;
+const simulator = params.has('simulation');
+const preview = simulator || params.get('preview') === '1' || rehearsal;
 const urlToken = params.get('token');
 if (urlToken) sessionStorage.setItem('hanabi-live-token', urlToken);
 const token = urlToken ?? sessionStorage.getItem('hanabi-live-token') ?? '';
@@ -280,7 +281,7 @@ function updateHint(): void {
 window.setInterval(() => { hintIndex++; updateHint(); }, 5000);
 
 function receivePulse(styles: string[]): void {
-  if (!styles.length || preview || festivalScene || state.paused || reserving(9)) return;
+  if (!styles.length || (preview && !simulator) || festivalScene || state.paused || reserving(9)) return;
   // Bound both backlog and launch rate. Totals are maintained before sampling on the server.
   pendingStyles.push(...styles.slice(0, Math.max(0, 10 - pendingStyles.length)));
   ambientUntil = performance.now() + 7500;
@@ -661,6 +662,7 @@ function failShow(request: LiveRequest, message: string): void {
   syncAmbient();
   audio.stopShow(0.2);
   updateChrome();
+  if (simulator) return playSimulation();
   if (preview) return;
   nextAllowedAt = Date.now() + 1000;
   void acknowledge(request);
@@ -790,6 +792,7 @@ function finishShow(): void {
   state.nowPlaying = null;
   if (preview) {
     updateChrome();
+    if (simulator) return playSimulation();
     liveNext.textContent = '预览结束 · 刷新重播';
     return;
   }
@@ -952,7 +955,44 @@ function connectEvents(): void {
   };
 }
 
+// Embedded operator preview. No live event stream, screen heartbeat, claim or acknowledgement.
+const simulatedShows: LiveRequest[] = [];
+function playSimulation(): void {
+  if (livePlaying || !simulatedShows.length) return;
+  void startShow(simulatedShows.shift()!);
+}
+
+async function startSimulator(): Promise<void> {
+  const snapshot = await api('/api/live/state');
+  if (!snapshot.ok) throw new Error();
+  const { city, mainBrightness, ambientBrightness } = await snapshot.json();
+  applyState({ ...state, city, mainBrightness, ambientBrightness, soundEnabled: false });
+  window.addEventListener('message', event => {
+    if (event.origin !== location.origin || event.source !== parent || event.data?.type !== 'simulate') return;
+    const styles: string[] = [];
+    let merged = false;
+    for (const item of event.data.samples) {
+      if (item.action === 'ambient' && AMBIENT_STYLE_IDS.includes(item.id)) {
+        styles.push(item.id);
+      } else if (item.action === 'show' && STAGED_SHOWS.some(show => show.id === item.id)) {
+        if (simulatedShows.length >= 2) { merged = true; continue; }
+        simulatedShows.push({ id: 'simulation', user: '模拟观众', text: '', show: item.id,
+          mode: item.mode, createdAt: Date.now(), index: 1 });
+      }
+    }
+    playSimulation();
+    receivePulse(styles);
+    if (merged) parent.postMessage({ run: params.get('run'), type: 'simulation-full' }, location.origin);
+  });
+  parent.postMessage({ run: params.get('run'), type: 'simulation-ready' }, location.origin);
+}
+
 async function bootstrap(): Promise<void> {
+  if (simulator) {
+    try { await startSimulator(); }
+    catch { parent.postMessage({ run: params.get('run'), type: 'simulation-error' }, location.origin); }
+    return;
+  }
   if (rehearsal) {
     try {
       const options = JSON.parse(decodeURIComponent(location.hash.slice(1)));

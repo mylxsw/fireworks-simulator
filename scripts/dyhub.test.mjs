@@ -737,6 +737,24 @@ test('live server switches modes and ingests signed dyhub webhooks end to end', 
   const registered = upstream.calls.filter(c => c.path === '/api/webhooks' && c.method === 'POST').at(-1);
   assert.deepEqual(registered.body.types, ['chat', 'roomStatus', 'like', 'gift']);
   const snapshot = async () => (await api('/api/live/state')).json();
+  // Rehearsals must neither consume one another's progress nor broadcast a show.
+  const simulate = async (run, test, demo = false) => (await api('/api/live/interactions', {
+    method: 'POST', body: JSON.stringify({ run, test, demo }),
+  })).json();
+  const likeTest = count => ({ type: 'like', count });
+  assert.match((await simulate('one', likeTest(99))).progress[0], /99\/100/);
+  assert.equal((await simulate('two', likeTest(1))).fired, 0);
+  assert.equal((await simulate('one', likeTest(1))).samples[0].id, like.pool[0]);
+  assert.equal((await simulate('one', { type: 'gift', name: '玫瑰', count: 2 })).fired, 0);
+  assert.equal((await simulate('one', { type: 'gift', name: '玫瑰', count: 1 })).fired, 1);
+  assert.equal((await simulate('one', { type: 'chat', text: '666' })).fired, 1);
+  const burst = await simulate('one', likeTest(1000000), true);
+  assert.equal(burst.samples.filter(x => x.action === 'ambient').length, 10);
+  assert.equal(burst.samples.filter(x => x.action === 'show').length, 2);
+  const afterTests = await snapshot();
+  assert.equal(afterTests.shows.length, 0);
+  assert.equal(afterTests.queue.length, liveState.queue.length);
+  assert.match(afterTests.hints[0], / 0\/100/);
   const likes = event({ id: 'likes', type: 'like', data: { count: 78, total: 9800 } });
   await sendEvent(likes);
   await sendEvent(likes);

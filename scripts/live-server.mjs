@@ -449,7 +449,7 @@ let interactions = { visible: true, rules: [] };
 if (validateRules(savedRules, catalog, blocked)) interactions = savedRules;
 else if (existsSync(ruleFile)) warnConfig('互动规则');
 
-let session = createSession(), rehearsal = createSession();
+let session = createSession();
 let lastInteraction = false;
 let unavailable = new Set();
 const shells = [];
@@ -463,7 +463,6 @@ function resetSession(failed = []) {
   unavailable = new Set(failed);
   lastInteraction = false;
   session = createSession();
-  rehearsal = createSession();
   shells.length = 0;
   state.shows = state.shows.filter(item => item.source !== 'interaction');
   broadcastState();
@@ -474,21 +473,55 @@ function flushPulse() {
   if (state.paused || festival.reserved(0)) styles.length = 0;
   broadcast({ type: 'pulse', styles, hints: hints() });
 }
-function interact(event, testing = false) {
-  if (!testing && unavailable.has(event.type)) return null;
+// A rehearsal has its own counts and cooldowns. It cannot call the live emitter.
+const rehearsals = new Map();
+const demoRules = [
+  { id: 'spark', type: 'like', every: 1, action: 'ambient', pool: AMBIENT_STYLE_IDS },
+  { id: 'milestone', type: 'like', every: 20, pool: ['sphere-bloom'] },
+  { id: 'rose', type: 'gift', words: ['玫瑰'], every: 1, pool: ['heart-deluxe'] },
+  { id: 'star', type: 'gift', words: ['星星'], every: 10, pool: ['phoenix'] },
+  { id: 'tree', type: 'chat', words: ['圣诞快乐', '666'], every: 1, pool: ['tree'] },
+].map(rule => ({ enabled: true, action: 'show', mode: 'full', cooldown: 0, match: 'equals', words: [], ...rule }));
+
+function simulate(body) {
+  const event = body.test;
+  const key = body.run ?? 'legacy';
+  if (typeof key !== 'string' || !/^[\w-]{1,64}$/.test(key) || !['like', 'gift', 'chat'].includes(event.type)) {
+    return { ok: false, reason: '模拟请求无效' };
+  }
+  const demo = body.demo === true;
+  const rules = demo ? demoRules : interactions.rules;
+  const id = (demo ? 'demo:' : 'custom:') + key;
+  const run = rehearsals.get(id) ?? createSession();
+  rehearsals.delete(id);
+  if (rehearsals.size >= 64) rehearsals.delete(rehearsals.keys().next().value);
+  rehearsals.set(id, run);
+  const text = normalizeDanmakuInput(event.text);
+  if (event.type === 'chat' && (!text || blocked(text) || Array.from(text).length > 600)) {
+    return { ok: false, reason: '弹幕为空、过长或包含屏蔽词' };
+  }
+  const samples = [];
+  const result = run.process(rules, { type: event.type, count: event.type === 'chat' ? 1 : event.count,
+    text, name: event.name, giftId: event.giftId }, (rule, id) => {
+    if (samples.filter(item => item.action === rule.action).length >= (rule.action === 'ambient' ? 10 : 2)) {
+      return '密集触发已合并';
+    }
+    const name = catalog[rule.action].find(item => item.id === id).name;
+    samples.push({ action: rule.action, id, mode: rule.mode, name });
+  });
+  const progress = rules.filter(r => r.enabled && r.every > 1)
+    .map(r => describe(r, catalog, run.counts.get(r.id)));
+  return { ...(result ?? { ok: true, message: '未命中规则' }), samples, progress };
+}
+
+function interact(event) {
+  if (unavailable.has(event.type)) return null;
   if (event.type === 'chat') {
     const text = normalizeDanmakuInput(event.text);
     if (!text || blocked(text) || Array.from(text).length > 600) return null;
     event = { type: 'chat', text, count: 1 };
   }
-  const samples = testing ? new Map() : null;
-  const result = (testing ? rehearsal : session).process(interactions.rules, event, (rule, id) => {
-    if (testing) {
-      const key = rule.id;
-      const name = catalog[rule.action].find(item => item.id === id).name;
-      samples.set(key, { action: rule.action, id, mode: rule.mode, name });
-      return;
-    }
+  const result = session.process(interactions.rules, event, (rule, id) => {
     if (state.paused || festival.reserved(9)) return '暂停或倒计时留场';
     if (rule.action === 'ambient') {
       if (shells.length >= 12) return '密集触发已合并';
@@ -499,8 +532,7 @@ function interact(event, testing = false) {
       if (!queued.ok) return queued.reason;
     }
   });
-  if (result && testing) result.samples = [...samples.values()];
-  if (result && !testing && !pendingPulse) pendingPulse = setTimeout(flushPulse, 100);
+  if (result && !pendingPulse) pendingPulse = setTimeout(flushPulse, 100);
   return result;
 }
 
@@ -547,7 +579,7 @@ function statePayload() {
     nowPlaying: publicRequest(state.nowPlaying),
     queue: state.queue.map(publicRequest),
     shows: state.shows.map(publicRequest),
-    interactions, hints: hints(),
+    interactions, demoRules, hints: hints(),
     showCatalog: SHOWS,
     ambientStyleCatalog: AMBIENT_STYLE_CATALOG,
     sfxCatalog: SFX_CATALOG,
@@ -1082,8 +1114,7 @@ async function handleApi(req, res, url) {
     try {
       const body = await readJson(req, 128 * 1024);
       if (body.test) {
-        const result = interact(body.test, true);
-        return respondJson(res, 200, result ?? { ok: true, message: '未命中或内容无效' });
+        return respondJson(res, 200, simulate(body));
       }
       const next = body.config;
       if (!validateRules(next, catalog, blocked)) {
@@ -1096,11 +1127,10 @@ async function handleApi(req, res, url) {
       catch { return respondJson(res, 500, { ok: false, reason: '保存失败，请检查磁盘后重试' }); }
       for (const old of interactions.rules) {
         if (next.rules.some(r => JSON.stringify(r) === JSON.stringify(old))) continue;
-        for (const run of [session, rehearsal]) {
-          run.counts.delete(old.id);
-          run.last.delete(old.id);
-        }
+        session.counts.delete(old.id);
+        session.last.delete(old.id);
       }
+      if (JSON.stringify(next.rules) !== JSON.stringify(interactions.rules)) rehearsals.clear();
       interactions = next;
       broadcastState();
       return respondJson(res, 200, { ok: true, config: interactions });
