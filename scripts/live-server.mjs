@@ -213,6 +213,8 @@ function persistFestival(force = false) {
     storageError = true;
   }
 }
+// Rehearsal uses the same model with a separate batch, cache and capacity.
+const previewIntent = createFireworkIntentClassifier();
 const fireworkIntent = createFireworkIntentClassifier({ canSend: () => hasQueueSpace() || festival.collecting() });
 
 const sseClients = new Set();
@@ -249,15 +251,15 @@ const REVIEW_FAILURES = {
 
 // Both platform callbacks and operator simulations use this gate. Only the
 // operator needs a reason. Never forward raw provider errors to the browser.
-async function reviewDanmaku(value, audience = false) {
+async function reviewDanmaku(value, audience = false, preview = false) {
   const raw = normalizeDanmakuInput(value);
   if (!raw) return { ok: false, reason: '请写一句祝福' };
   if (BLOCKLIST.some(word => raw.includes(word))) return { ok: false, reason: '包含屏蔽词' };
   if (Array.from(raw).length > 600) return { ok: false, reason: '弹幕超过 600 字' };
-  if (!hasQueueSpace() && !(audience && festival.collecting())) return { ok: false, reason: QUEUE_FULL };
+  if (!preview && !hasQueueSpace() && !(audience && festival.collecting())) return { ok: false, reason: QUEUE_FULL };
   const parsed = parseDanmaku(raw, { loose: true });
   if (!parsed.ok) return parsed;
-  const decision = await fireworkIntent.classify(raw, danmakuMode === 'official' ? 1600 : undefined);
+  const decision = await (preview ? previewIntent : fireworkIntent).classify(raw, danmakuMode === 'official' ? 1600 : undefined);
   if (!decision.ok) {
     return { ok: false, reason: REVIEW_FAILURES[decision.code] ?? 'AI 审核繁忙，请稍后重试' };
   }
@@ -483,7 +485,7 @@ const demoRules = [
   { id: 'tree', type: 'chat', words: ['圣诞快乐', '666'], every: 1, pool: ['tree'] },
 ].map(rule => ({ enabled: true, action: 'show', mode: 'full', cooldown: 0, match: 'equals', words: [], ...rule }));
 
-function simulate(body) {
+async function simulate(body) {
   const event = body.test;
   const key = body.run ?? 'legacy';
   if (typeof key !== 'string' || !/^[\w-]{1,64}$/.test(key) || !['like', 'gift', 'chat'].includes(event.type)) {
@@ -509,9 +511,19 @@ function simulate(body) {
     const name = catalog[rule.action].find(item => item.id === id).name;
     samples.push({ action: rule.action, id, mode: rule.mode, name });
   });
+  if (!result && event.type === 'chat') {
+    previewIntent.configure(settings.jevSize, settings.jevWindow);
+    const review = await reviewDanmaku(text, false, true);
+    if (!review.ok) return review;
+    const parsed = parseDanmaku(text, { loose: true });
+    if (!parsed.ok) return parsed;
+    samples.push({ action: 'blessing', user: sanitizeUser(event.user), text: parsed.content,
+      timing: planBlessings(settings, 1), textDensity: state.textDensity, textFont: state.textFont,
+      showNickname: state.showNickname });
+  }
   const progress = rules.filter(r => r.enabled && r.every > 1)
     .map(r => describe(r, catalog, run.counts.get(r.id)));
-  return { ...(result ?? { ok: true, message: '未命中规则' }), samples, progress };
+  return { ...(result ?? { ok: true, message: samples.length ? 'AI 审核通过 · 仅预览' : '未命中规则' }), samples, progress };
 }
 
 function interact(event) {
@@ -1110,11 +1122,29 @@ async function handleApi(req, res, url) {
     return;
   }
 
+  // Separate endpoint: preview requests cannot be promoted by a mode flag.
+  if (pathname === '/api/live/trigger' && req.method === 'POST') {
+    try {
+      const { type, count, name } = await readJson(req);
+      if (!['like', 'gift'].includes(type) || !Number.isSafeInteger(count) || count < 1 || count > 1000000 ||
+          (type === 'gift' && (typeof name !== 'string' || !name.trim() || name.length > 40))) {
+        return respondJson(res, 400, { ok: false, reason: '请检查互动类型、数量或礼物' });
+      }
+      const event = { type, count, name, giftId: name };
+      const result = interact(event);
+      return respondJson(res, 200, { ...(result ?? { ok: true, message: '未命中可用规则' }),
+        progress: interactions.rules.filter(r => r.enabled && r.every > 1)
+          .map(r => describe(r, catalog, session.counts.get(r.id))) });
+    } catch {
+      return respondJson(res, 400, { ok: false, reason: '互动请求无效' });
+    }
+  }
+
   if (pathname === '/api/live/interactions' && req.method === 'POST') {
     try {
       const body = await readJson(req, 128 * 1024);
       if (body.test) {
-        return respondJson(res, 200, simulate(body));
+        return respondJson(res, 200, await simulate(body));
       }
       const next = body.config;
       if (!validateRules(next, catalog, blocked)) {

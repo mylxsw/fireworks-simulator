@@ -692,7 +692,7 @@
         color: var(--red);
       }
 
-      /* 手动发弹幕 */
+      /* 模拟互动 */
       .send-fields {
         display: grid;
         grid-template-columns: 150px minmax(0, 1fr) auto;
@@ -832,7 +832,7 @@
 
       .tabs {
         display: grid;
-        grid-template-columns: repeat(6, minmax(0, 1fr));
+        grid-template-columns: repeat(5, minmax(0, 1fr));
         gap: 3px;
         margin: 0 18px 12px;
         padding: 3px;
@@ -864,31 +864,50 @@
       }
 
       #panel-rules { font-size: 12px; }
-      #panel-rules button, #panel-sim button {
+      #panel-rules button, #panel-sim button:not(.primary) {
         background: var(--panel-2); color: var(--muted); font-size: 12px;
         border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px;
         cursor: pointer; text-decoration: none;
       }
-      #panel-rules button.accent, #panel-rules button:hover, #panel-sim button.accent, #panel-sim button:hover {
+      #panel-rules button.accent, #panel-rules button:hover, #panel-sim button:not(.primary).accent, #panel-sim button:not(.primary):hover {
         background: rgba(255,179,92,.09); border-color: rgba(255,179,92,.26); color: var(--gold-soft);
       }
-      #panel-sim { font-size: 12px; }
-      #panel-sim button { white-space: nowrap; padding-inline: 7px; touch-action: manipulation; user-select: none; }
-      #panel-sim button:active { background: #764413; }
-      #panel-sim button:disabled { opacity: .5; }
+      #panel-sim { font-size: 12px; container-type: inline-size; }
+      #panel-sim .switches, #simOptions { display: flex; gap: 4px; }
+      #panel-sim .switches button[aria-pressed=true] { background: #392b20; color: var(--gold-soft); border-color: #785336; }
+      #panel-sim #liveMode[aria-pressed=true] { background: #51242a; color: #ffccc6; border-color: #bb5454; }
+      #panel-sim.live { border-color: #bb5454; }
+      #panel-sim.live #targetNote { color: var(--red); }
+      #panel-sim.live .sim-layout { grid-template-columns: 1fr; }
+      #panel-sim .rule-line { flex-wrap: wrap; }
+      #panel-sim .action-body { min-width: 0; }
+      #panel-sim .send-fields { grid-template-columns: minmax(90px, 1fr) minmax(110px, 2fr) auto; }
+      #panel-sim #targetNote { margin-bottom: 10px; }
+      #reviewToggle { justify-content: flex-start; margin-bottom: 8px; }
+      #simMode { width: 132px; }
+      #simWords { margin-top: 6px; }
+      #panel-sim button:not(.primary) { white-space: nowrap; padding-inline: 7px; touch-action: manipulation; user-select: none; }
+      #panel-sim button:not(.primary):active { background: #764413; }
+      #panel-sim button:not(.primary):disabled { opacity: .5; }
       #panel-sim output, #simProgress { color: var(--gold-soft); font-variant-numeric: tabular-nums; }
-      .sim-layout { display: grid; grid-template-columns: 44% minmax(0, 1fr); gap: 12px; align-items: center; }
+      .sim-layout { display: grid; grid-template-columns: min(23%, 170px) minmax(0, 1fr); gap: 16px; align-items: start; }
+      @container (max-width: 560px) {
+        #panel-sim .send-fields { grid-template-columns: 1fr; }
+        .sim-layout { grid-template-columns: 1fr; }
+        #panel-sim #simFrame { width: 115px; justify-self: center; }
+        #panel-sim .quick { display: flex; flex-wrap: wrap; }
+      }
       #simFrame { width: 100%; aspect-ratio: 9/16; border: 1px solid var(--line); border-radius: 12px; background: #03050b; }
       #simActions { border: 0; min-width: 0; margin: 0; padding: 0; }
       #simActions [data-repeat=like] { width: 100%; min-height: 38px; }
-      #simBatch { display: grid; grid-template-columns: 35% 1fr auto; gap: 4px; }
+      #simBatch { display: grid; grid-template-columns: 1fr auto; gap: 4px; }
       #simBatch :is(input,select) { padding-inline: 4px; }
       #simWords { display: flex; flex-wrap: wrap; gap: 5px; }
       #simWords button { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
       #simProgress { margin-top: 8px; line-height: 1.8; overflow-wrap: anywhere; }
       #simResult { position: sticky; bottom: 0; background: var(--panel); }
       @media (max-width: 430px) {
-        .sim-layout { grid-template-columns: 37% 1fr; gap: 8px; }
+
         .tabs .tab { padding-inline: 0; font-size: 11px; }
       }
       #panel-rules input[type=checkbox] { accent-color: var(--gold); vertical-align: middle; }
@@ -1379,48 +1398,96 @@
             </div>
           </section>
 
-          <section class="card send-card" aria-labelledby="sendHeading">
+          <section class="card send-card" id="panel-sim" aria-labelledby="sendHeading">
             <div class="card-head">
-              <h2 id="sendHeading">手动发弹幕</h2>
-              <label class="toggle">
-                <input type="checkbox" id="simulateAudience" autocomplete="off" />
-                模拟观众 · AI 审核
-              </label>
+              <h2 id="sendHeading">模拟互动</h2>
+              <div class="switches" id="destination" role="group" aria-label="发送模式">
+                <button id="previewMode" aria-pressed="true">模拟观众</button>
+                <button id="liveMode" aria-pressed="false" disabled>发送到直播</button>
+              </div>
             </div>
-            <form id="sendForm">
-              <div class="send-fields">
-                <label class="field">
-                  <span>观众昵称</span>
-                  <input class="input" id="userInput" maxlength="24" value="测试观众" autocomplete="off" />
-                </label>
-                <label class="field">
-                  <span>弹幕内容</span>
-                  <input
-                    class="input"
-                    id="contentInput"
-                    maxlength="12"
-                    placeholder="新年快乐"
-                    autocomplete="off"
-                  />
-                </label>
-                <button class="primary send-btn" id="sendBtn" type="submit">加入队列</button>
+            <div class="sim-layout">
+              <iframe id="simFrame" title="独立模拟画面"></iframe>
+              <div class="action-body">
+                <div class="rule-line">
+                  <div class="switches" id="actionKinds" role="group" aria-label="互动行为">
+                    <button data-kind="chat" aria-pressed="true">弹幕</button>
+                    <button data-kind="like" aria-pressed="false">点赞</button>
+                    <button data-kind="gift" aria-pressed="false">礼物</button>
+                  </div>
+                  <div id="simOptions">
+                    <select id="simMode" aria-label="模拟规则">
+                      <option value="custom">当前互动规则</option>
+                      <option value="demo">示例规则</option>
+                    </select>
+                    <button id="simReset">重置</button>
+                  </div>
+                </div>
+                <p class="hint" id="targetNote">独立预览，不影响直播</p>
+                <div id="chatAction">
+                  <label class="toggle" id="reviewToggle" hidden>
+                    <input type="checkbox" id="simulateAudience" autocomplete="off" />按观众规则和 AI 审核
+                  </label>
+                  <form id="sendForm">
+                    <div class="send-fields">
+                      <label class="field">
+                        <span>观众昵称</span>
+                        <input class="input" id="userInput" maxlength="24" value="测试观众" autocomplete="off" />
+                      </label>
+                      <label class="field">
+                        <span>弹幕内容</span>
+                        <input
+                          class="input"
+                          id="contentInput"
+                          placeholder="新年快乐"
+                          autocomplete="off"
+                        />
+                      </label>
+                      <button class="primary send-btn" id="sendBtn" type="submit" disabled>模拟发送</button>
+                    </div>
+                    <div class="quick" id="quick">
+                      <button type="button" data-text="暴富">暴富</button>
+                      <button type="button" data-text="安康">安康</button>
+                      <button type="button" data-text="新年快乐">新年快乐</button>
+                      <button type="button" data-text="生日快乐">生日快乐</button>
+                      <button type="button" data-text="平安喜乐">平安喜乐</button>
+                      <button type="button" data-text="心想事成">心想事成</button>
+                      <button type="button" data-text="岁岁常欢愉">岁岁常欢愉</button>
+                      <button type="button" data-text="愿你万事顺遂">愿你万事顺遂</button>
+                      <button type="button" data-text="新的一岁万事胜意">新的一岁万事胜意</button>
+                      <button type="button" data-text="愿你被世界温柔以待">愿你被世界温柔以待</button>
+                      <button type="button" data-text="所求皆如愿所行化坦途">所求皆如愿所行化坦途</button>
+                      <button type="button" data-text="天天开心不止今天">天天开心不止今天</button>
+                    </div>
+                    <p class="feedback" id="feedback" role="status"></p>
+                  </form>
+                  <div id="simWords"></div>
+                </div>
+                <fieldset id="simActions" hidden disabled>
+                  <div id="likeAction">
+                    <div class="rule-line"><strong>点赞</strong><output id="likeTotal">0</output></div>
+                    <button class="accent" data-repeat="like">♥ 点赞 +1</button>
+                    <div class="rule-grid">
+                      <button data-like="10">+10</button><button data-like="100">+100</button>
+                    </div>
+                  </div>
+                  <div id="giftAction" hidden>
+                    <div class="rule-line"><strong>送礼</strong><output id="giftTotal">0</output></div>
+                    <select id="simGift" aria-label="选择礼物"></select>
+                    <input class="input" id="customGift" placeholder="礼物名称或 ID" aria-label="自定义礼物" maxlength="40" hidden>
+                    <div class="rule-grid">
+                      <button data-repeat="gift">送 1 个</button><button data-gift="10">连送 10</button>
+                    </div>
+                  </div>
+                  <form id="simBatch">
+                    <input class="input" name="amount" aria-label="批量数量" type="number" value="50" min="1" max="1000000" required>
+                    <button>批量发送</button>
+                  </form>
+                </fieldset>
+                <div id="simProgress"></div>
+                <p id="simResult" class="feedback" role="status"></p>
               </div>
-              <div class="quick" id="quick">
-                <button type="button" data-text="暴富">暴富</button>
-                <button type="button" data-text="安康">安康</button>
-                <button type="button" data-text="新年快乐">新年快乐</button>
-                <button type="button" data-text="生日快乐">生日快乐</button>
-                <button type="button" data-text="平安喜乐">平安喜乐</button>
-                <button type="button" data-text="心想事成">心想事成</button>
-                <button type="button" data-text="岁岁常欢愉">岁岁常欢愉</button>
-                <button type="button" data-text="愿你万事顺遂">愿你万事顺遂</button>
-                <button type="button" data-text="新的一岁万事胜意">新的一岁万事胜意</button>
-                <button type="button" data-text="愿你被世界温柔以待">愿你被世界温柔以待</button>
-                <button type="button" data-text="所求皆如愿所行化坦途">所求皆如愿所行化坦途</button>
-                <button type="button" data-text="天天开心不止今天">天天开心不止今天</button>
-              </div>
-              <p class="feedback" id="feedback" role="status"></p>
-            </form>
+            </div>
           </section>
 
           <div class="ops-grid">
@@ -1506,7 +1573,6 @@
               <button class="tab" id="tab-warmup" type="button" role="tab" aria-selected="false" aria-controls="panel-warmup" tabindex="-1">暖场</button>
               <button class="tab" id="tab-festival" type="button" role="tab" aria-selected="false" aria-controls="panel-festival" tabindex="-1">倒计时</button>
               <button class="tab" id="tab-rules" type="button" role="tab" aria-selected="false" aria-controls="panel-rules" tabindex="-1">互动</button>
-              <button class="tab" id="tab-sim" type="button" role="tab" aria-selected="false" aria-controls="panel-sim" tabindex="-1">模拟</button>
               <button class="tab" id="tab-advanced" type="button" role="tab" aria-selected="false" aria-controls="panel-advanced" tabindex="-1">高级</button>
             </div>
             <div class="tab-panels">
@@ -1697,44 +1763,6 @@
                 </form>
                 <button id="openSim">模拟互动 →</button>
                 <p id="ruleFeedback" class="feedback" role="status"></p>
-              </div>
-              <div class="tab-panel" id="panel-sim" role="tabpanel" aria-labelledby="tab-sim" hidden>
-                <div class="rule-line">
-                  <select id="simMode" aria-label="模拟规则">
-                    <option value="custom">当前互动规则</option>
-                    <option value="demo">示例规则</option>
-                  </select>
-                  <button id="simReset">重置</button>
-                </div>
-                <p class="hint">独立预览，不影响直播。长按可连续点赞或送礼。</p>
-                <div class="sim-layout">
-                  <iframe id="simFrame" title="模拟烟花画面"></iframe>
-                  <fieldset id="simActions" disabled>
-                    <div class="rule-line"><strong>点赞</strong><output id="likeTotal">0</output></div>
-                    <button class="accent" data-repeat="like">♥ 点赞 +1</button>
-                    <div class="rule-grid">
-                      <button data-like="10">+10</button><button data-like="100">+100</button>
-                    </div>
-                    <div class="rule-line"><strong>送礼</strong><output id="giftTotal">0</output></div>
-                    <select id="simGift" aria-label="选择礼物"></select>
-                    <input class="input" id="customGift" placeholder="礼物名称或 ID" aria-label="自定义礼物" maxlength="40" hidden>
-                    <div class="rule-grid">
-                      <button data-repeat="gift">送 1 个</button><button data-gift="10">连送 10</button>
-                    </div>
-                    <form id="simBatch">
-                      <select aria-label="批量行为" name="kind"><option value="like">赞</option><option value="gift">礼物</option></select>
-                      <input class="input" name="amount" aria-label="批量数量" type="number" value="50" min="1" max="1000000" required>
-                      <button>发送</button>
-                    </form>
-                  </fieldset>
-                </div>
-                <form id="simChat" class="rule-line">
-                  <input class="input" name="content" aria-label="模拟弹幕" placeholder="输入弹幕测试触发词" maxlength="600" required>
-                  <button disabled>发弹幕</button>
-                </form>
-                <div id="simWords"></div>
-                <div id="simProgress"></div>
-                <p id="simResult" class="feedback" role="status"></p>
               </div>
               <div class="tab-panel" id="panel-advanced" role="tabpanel" aria-labelledby="tab-advanced" hidden>
                 <div class="panel-title">
@@ -2537,7 +2565,8 @@
           const signature = JSON.stringify(config.rules);
           if (signature !== simSignature) {
             simSignature = signature;
-            simMode.value = config.rules.some(r => r.enabled) ? 'custom' : 'demo';
+            $('liveMode').disabled = false;
+            simMode.value = isLive || config.rules.some(r => r.enabled) ? 'custom' : 'demo';
             simOptions();
           }
           $('guideToggle').checked = config.visible;
@@ -2569,8 +2598,8 @@
             list.append(row);
           }
         }
-        async function ruleRequest(body) {
-          const res = await api('/api/live/interactions', {
+        async function ruleRequest(body, path = '/api/live/interactions') {
+          const res = await api(path, {
             method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
           });
           const data = await res.json();
@@ -2652,21 +2681,58 @@
         const simGift = $('simGift');
         const simResult = $('simResult');
         let run, holdTimer, simSignature, simReady = false;
-        const inSimulator = () => !$('panel-sim').hidden;
+        let isLive = false, kind = 'chat';
+        function chooseAction(next) {
+          stopRepeating();
+          kind = next;
+          $('simProgress').hidden = kind === 'chat';
+          if (simReady) simResult.textContent = '';
+          for (const button of $('actionKinds').children) {
+            const selected = button.dataset.kind === kind;
+            button.setAttribute('aria-pressed', String(selected));
+            $(button.dataset.kind + 'Action').hidden = !selected;
+          }
+          $('simActions').hidden = kind === 'chat';
+          $('targetNote').textContent = isLive
+            ? '将影响直播画面和累计进度，不向平台送礼或点赞'
+            : kind === 'chat' ? '仅预览 · 先匹配触发词，未命中再由 AI 审核' : '仅预览 · 长按可连续点赞或送礼';
+        }
+        function chooseMode(live) {
+          if (live === isLive) return;
+          isLive = live;
+          simulateAudience.checked = readLocal(simulationKey) === '1';
+          $('panel-sim').classList.toggle('live', live);
+          $('liveMode').setAttribute('aria-pressed', String(live));
+          $('previewMode').setAttribute('aria-pressed', String(!live));
+          $('simOptions').hidden = simFrame.hidden = live;
+          $('reviewToggle').hidden = !live;
+          simMode.value = live || state.interactions.rules.some(r => r.enabled) ? 'custom' : 'demo';
+          contentInput.value = '';
+          chooseAction(kind);
+          simOptions();
+        }
+        $('previewMode').onclick = () => chooseMode(false);
+        $('liveMode').onclick = () => chooseMode(true);
+        for (const button of $('actionKinds').children) button.onclick = () => chooseAction(button.dataset.kind);
+        chooseAction('chat');
         function stopRepeating() {
           clearTimeout(holdTimer);
           holdTimer = 0;
         }
         function resetSimulator() {
           stopRepeating();
-          run = { id: Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-'),
+          latestSubmission++;
+          setFeedback('');
+          syncSendMode();
+          run = { live: isLive, id: Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-'),
             like: 0, gift: 0, pending: [], busy: false };
           $('likeTotal').value = $('giftTotal').value = '0';
           $('simProgress').replaceChildren();
           simResult.textContent = '';
-          simReady = false;
-          $('simActions').disabled = $('simChat').querySelector('button').disabled = true;
-          if (inSimulator() && state.interactions) {
+          simReady = isLive;
+          $('simActions').disabled = sendBtn.disabled = !isLive;
+          simulateAudience.disabled = false;
+          if (!isLive && state.interactions) {
             simResult.textContent = '准备预览…';
             simFrame.src = '/live.html?simulation=1&run=' + run.id + (token ? '&token=' + encodeURIComponent(token) : '');
           } else simFrame.removeAttribute('src');
@@ -2681,7 +2747,7 @@
           for (const text of words) {
             const button = document.createElement('button');
             button.textContent = text;
-            button.onclick = () => simulate('chat', 1, text);
+            button.onclick = () => { contentInput.value = text; if (!isLive) sendForm.requestSubmit(); else contentInput.focus(); };
             $('simWords').append(button);
           }
           resetSimulator();
@@ -2690,12 +2756,12 @@
         simMode.onchange = simOptions;
         $('simReset').onclick = resetSimulator;
         window.addEventListener('message', e => {
-          if (e.origin !== location.origin || e.source !== simFrame.contentWindow || !inSimulator() ||
+          if (e.origin !== location.origin || e.source !== simFrame.contentWindow || isLive ||
               e.data?.run !== run?.id) return;
           if (e.data.type === 'simulation-ready') {
             simReady = true;
-            $('simActions').disabled = $('simChat').querySelector('button').disabled = false;
-            simResult.textContent = simMode.value === 'demo' ? '每 20 赞触发球形礼花 · 10 颗星星触发凤凰' : '使用已启用的互动规则';
+            $('simActions').disabled = sendBtn.disabled = false;
+            simResult.textContent = '';
           } else if (e.data.type === 'simulation-full') simResult.textContent = '预览已排满，密集触发已合并';
           else if (e.data.type === 'simulation-error') simResult.textContent = '预览加载失败，请重置';
         });
@@ -2705,7 +2771,8 @@
           try {
             while (current === run && current.pending.length) {
               const test = current.pending.shift();
-              const data = await ruleRequest({ test, run: current.id, demo: simMode.value === 'demo' });
+              const data = current.live ? await ruleRequest(test, '/api/live/trigger')
+                : await ruleRequest({ test, run: current.id, demo: simMode.value === 'demo' });
               if (current !== run) return;
               if (test.type !== 'chat') {
                 current[test.type] += test.count;
@@ -2716,19 +2783,19 @@
                 row.textContent = text;
                 return row;
               }));
-              simResult.textContent = data.message;
-              if (data.samples.length) simFrame.contentWindow.postMessage({ type: 'simulate', samples: data.samples }, location.origin);
+              if (kind === test.type) simResult.textContent = data.message;
+              if (!current.live && data.samples.length) simFrame.contentWindow.postMessage({ type: 'simulate', samples: data.samples }, location.origin);
             }
           } catch (error) {
             if (current === run) {
               stopRepeating();
               current.pending.length = 0;
-              simResult.textContent = error.message || '模拟失败，请重置';
+              simResult.textContent = error.message || (current.live ? '请核对直播状态' : '模拟失败，请重置');
             }
           } finally { current.busy = false; }
         }
         function simulate(type, count = 1, text = '') {
-          if (!inSimulator() || !simReady) return;
+          if (!simReady || type !== kind || !['like', 'gift'].includes(type)) return;
           const name = type === 'gift' ? simGift.value || $('customGift').value.trim() : '';
           if (type === 'gift' && !name) {
             simResult.textContent = '请填写礼物名称或 ID';
@@ -2767,13 +2834,8 @@
         $('simBatch').onsubmit = e => {
           e.preventDefault();
           const fields = e.target.elements;
-          simulate(fields.kind.value, Number(fields.amount.value));
+          simulate(kind, Number(fields.amount.value));
         };
-        $('simChat').onsubmit = e => {
-          e.preventDefault();
-          simulate('chat', 1, e.target.elements.content.value.trim());
-        };
-
         function renderShows() {
           const signature = JSON.stringify(state.showCatalog);
           if (signature !== showCatalogSignature) {
@@ -3266,9 +3328,9 @@
         let latestSubmission = 0;
 
         function syncSendMode() {
-          sendBtn.textContent = simulateAudience.checked ? '审核并入队' : '直接入队';
+          sendBtn.textContent = !isLive ? '模拟发送' : simulateAudience.checked ? '审核并发送' : '直接补发';
           // Check the entire comment, including anything after the 12 displayed characters.
-          if (simulateAudience.checked) contentInput.removeAttribute('maxlength');
+          if (!isLive || simulateAudience.checked) contentInput.removeAttribute('maxlength');
           else contentInput.maxLength = 12;
         }
         try {
@@ -3278,7 +3340,7 @@
         } catch { setOperationFeedback('无法恢复审核偏好，请确认发送方式', 'error'); }
         syncSendMode();
         window.addEventListener('storage', ({ key }) => {
-          if (key === simulationKey) {
+          if (key === simulationKey && !isLive) {
             simulateAudience.checked = readLocal(key) === '1';
             syncSendMode();
           } else if ([roomKey, showKey, userKey].includes(key)) {
@@ -3304,6 +3366,24 @@
           const submission = ++latestSubmission;
           contentInput.focus();
           if (!content) return setFeedback('先写点想放的内容', 'error');
+          if (!isLive) {
+            simResult.textContent = '';
+            const current = run;
+            sendBtn.disabled = true;
+            setFeedback('匹配规则与审核中…', 'pending');
+            try {
+              const data = await ruleRequest({ run: current.id, demo: simMode.value === 'demo',
+                test: { type: 'chat', text: content, user } });
+              if (run !== current) return;
+              simFrame.contentWindow.postMessage({ type: 'simulate', samples: data.samples }, location.origin);
+              setFeedback(data.message, 'ok');
+            } catch (e) {
+              if (run === current) setFeedback(e.message || '模拟失败', 'error');
+            } finally {
+              if (run === current) sendBtn.disabled = false;
+            }
+            return;
+          }
           if (!simulate && content.length > 12) return setFeedback('直接补发限 12 字，请缩短内容', 'error');
 
           // Prevent a double click during review without blocking rapid direct submissions.
@@ -3326,7 +3406,7 @@
           } catch {
             if (submission === latestSubmission) setFeedback('无法确认是否入队，请核对队列', 'error');
           } finally {
-            if (simulate) sendBtn.disabled = simulateAudience.disabled = false;
+            if (simulate && submission === latestSubmission) sendBtn.disabled = simulateAudience.disabled = false;
           }
         });
 
@@ -3457,6 +3537,8 @@
           void loadState();
         };
         window.addEventListener('pagehide', () => {
+          stopRepeating();
+          if (isLive) chooseMode(false);
           void saveSettings();
           void saveWarmupDraft();
         });
@@ -3469,12 +3551,15 @@
             const panel = $(tab.getAttribute('aria-controls'));
             if (panel) panel.hidden = !active;
           }
-          if (inSimulator() !== simFrame.hasAttribute('src')) resetSimulator();
           writeLocal('hanabi-settings-tab', button.id);
           if (button.id === 'tab-festival' || button.id === 'tab-display') void checkScreen();
           if (focus) button.focus();
         }
-        $('openSim').onclick = () => selectSettingsTab($('tab-sim'), true);
+        $('openSim').onclick = () => {
+          chooseMode(false);
+          $('sendHeading').scrollIntoView({ block: 'center' });
+          $('previewMode').focus();
+        };
         const savedTab = settingsTabs.find(tab => tab.id === readLocal('hanabi-settings-tab'));
         if (savedTab) selectSettingsTab(savedTab);
         settingsTabs.forEach((tab, index) => {

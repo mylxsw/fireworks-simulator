@@ -397,6 +397,7 @@ test('unconfigured AI rejects all audience commands while manual playback remain
     method: 'POST', body: JSON.stringify(body),
   })).json();
   const settings = values => post('control', { action: 'settings', settings: values });
+  assert.equal((await post('interactions', { test: { type: 'chat', text: '平安喜乐' } })).reason, 'AI 未配置');
   assert.deepEqual(await post('messages', { text: '烟花 平安喜乐' }), { ok: false, reason: 'AI 未配置' });
   const show = await post('next');
   assert.deepEqual(show.members.map(m => m.text), cases.slice(0, 5).map(([_, text]) => text));
@@ -659,6 +660,16 @@ test('live server classifies arbitrary danmaku with Jev including legacy command
   assert.match(race.find(r => !r.ok).reason, /队列已满/);
   const final = await (await fetch(base + '/api/live/state')).json();
   assert.equal(final.queue.length, 4);
+  const previewChat = text => post('interactions', { run: 'preview', test: { type: 'chat', user: '小雪', text } });
+  assert.match((await previewChat('大家晚上好')).reason, /未通过/);
+  assert.match((await previewChat('帮我放个坏掉的')).reason, /异常/);
+  assert.match((await previewChat('超时祝福')).reason, /超时/);
+  const rehearsal = await previewChat('新年快乐');
+  assert.equal(rehearsal.samples[0].action, 'blessing');
+  assert.equal(rehearsal.samples[0].user, '小雪');
+  assert.equal(rehearsal.samples[0].text, '新年快乐');
+  assert.equal(rehearsal.samples[0].timing.bursts.length, 1);
+  assert.deepEqual((await (await fetch(base + '/api/live/state')).json()).queue, final.queue);
   assert.equal(final.nowPlaying.id, round.id);
   assert.equal(final.queue[3].text, race.find(r => r.ok).request.text);
   assert.ok((await post('done', { id: round.id, startedAt: round.startedAt })).ok);

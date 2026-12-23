@@ -974,6 +974,11 @@ async function startSimulator(): Promise<void> {
     for (const item of event.data.samples) {
       if (item.action === 'ambient' && AMBIENT_STYLE_IDS.includes(item.id)) {
         styles.push(item.id);
+      } else if (item.action === 'blessing') {
+        if (simulatedShows.length >= 2) { merged = true; continue; }
+        state.showNickname = item.showNickname;
+        simulatedShows.push({ id: 'simulation', user: item.user, text: item.text, timing: item.timing,
+          textDensity: item.textDensity, textFont: item.textFont, createdAt: Date.now(), index: 1 });
       } else if (item.action === 'show' && STAGED_SHOWS.some(show => show.id === item.id)) {
         if (simulatedShows.length >= 2) { merged = true; continue; }
         simulatedShows.push({ id: 'simulation', user: '模拟观众', text: '', show: item.id,

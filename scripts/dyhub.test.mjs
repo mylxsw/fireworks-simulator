@@ -755,6 +755,18 @@ test('live server switches modes and ingests signed dyhub webhooks end to end', 
   assert.equal(afterTests.shows.length, 0);
   assert.equal(afterTests.queue.length, liveState.queue.length);
   assert.match(afterTests.hints[0], / 0\/100/);
+  const trigger = async event => (await api('/api/live/trigger', {
+    method: 'POST', body: JSON.stringify(event),
+  })).json();
+  assert.equal((await trigger({ type: 'chat', text: '666' })).ok, false);
+  assert.equal((await trigger(likeTest(-1))).ok, false);
+  assert.equal((await trigger({ type: 'gift', name: '玫瑰', count: 3 })).fired, 1);
+  assert.equal((await trigger(likeTest(100))).fired, 1);
+  assert.equal((await snapshot()).shows.length, 2);
+  for (const show of (await snapshot()).shows) {
+    await api('/api/live/control', { method: 'POST', body: JSON.stringify({ action: 'remove', id: show.id }) });
+  }
+  assert.equal((await snapshot()).shows.length, 0);
   const likes = event({ id: 'likes', type: 'like', data: { count: 78, total: 9800 } });
   await sendEvent(likes);
   await sendEvent(likes);
