@@ -5,7 +5,21 @@ import {
   buildAmbientStyle,
 } from '../firework/ambient-styles';
 import type { ShowSimulation } from '../firework/simulation';
-import { CAMERA_FOV, PALETTE } from '../firework/types';
+import { CAMERA_FOV, type StarSpec } from '../firework/types';
+
+type Dye = StarSpec['rgb'];
+// Linear-light pairs. Keep silver ignition points and the two gold cascades.
+const TINTS: Record<string, [Dye, Dye]> = {
+  lagoon: [[0.015, 0.93, 0.76], [0.09, 0.23, 1]],
+  sakura: [[1, 0.055, 0.36], [0.55, 0.09, 1]],
+  glacier: [[0.05, 0.43, 1], [0.16, 1, 0.94]],
+  citrus: [[1, 0.19, 0.015], [1, 0.72, 0.08]],
+  aurora: [[0.08, 1, 0.29], [0.06, 0.6, 1]],
+  iris: [[0.46, 0.07, 1], [1, 0.2, 0.59]],
+  ruby: [[1, 0.025, 0.08], [1, 0.38, 0.12]],
+  twilight: [[0.12, 0.17, 1], [1, 0.11, 0.38]],
+};
+const TINT_IDS = Object.keys(TINTS);
 
 export class AmbientFireworks {
   count = 3;
@@ -13,13 +27,12 @@ export class AmbientFireworks {
   styles: string[] = [...AMBIENT_STYLE_IDS];
   private nextLaunch = 0;
   private slot = 0;
-  private colorIndex = 0;
+  private tintBag = new StyleBag();
   private styleBag = new StyleBag();
 
   reset(): void {
     this.nextLaunch = 0;
     this.slot = Math.floor(Math.random() * 12);
-    this.colorIndex = Math.floor(Math.random() * PALETTE.length);
   }
 
   update(sim: ShowSimulation, aspect: number): void {
@@ -43,15 +56,20 @@ export class AmbientFireworks {
     const x = (2 * (column + 0.24 + Math.random() * 0.52) / columns - 1) * Math.max(0.3, halfWidth - 0.72);
     const height = 4.6 + 2.3 * row + Math.random() * 1.1;
     const y = sim.launchY + height;
-    const color = PALETTE[this.colorIndex].id;
-    this.colorIndex = (this.colorIndex + 3) % PALETTE.length;
     const scale = 0.5 + Math.random() * 0.36;
     const styleId = style ?? this.pickStyle();
     const flightTime = 1.1 + height * 0.075 + Math.random() * 0.24;
-    sim.launchAmbient({
-      x, y, flightTime, scale,
-      stars: buildAmbientStyle(styleId, { x, y, color, rng: Math.random, scale }),
-    }, delay);
+    this.tintBag.peek(TINT_IDS);
+    const [primary, accent] = TINTS[this.tintBag.take()];
+    // Blue marks the primary layer. Builders use violet, pink or gold for accents.
+    const stars = buildAmbientStyle(styleId, { x, y, color: 'blue', rng: Math.random, scale });
+    const gilded = styleId === 'willow' || styleId === 'palm';
+    for (const star of stars) {
+      if (styleId === 'ring') star.flat = true;
+      if (star.color === 'white' || (gilded && star.color !== 'blue')) continue;
+      star.rgb = star.color === 'blue' ? primary : accent;
+    }
+    sim.launchAmbient({ x, y, flightTime, scale, stars }, delay);
   }
 
   private pickStyle(): string {

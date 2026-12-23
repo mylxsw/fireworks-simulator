@@ -377,6 +377,93 @@ function buildPalm({ color, x, y, rng, scale }: AmbientStyleContext): StarSpec[]
   return stars;
 }
 
+// Pattern shells use a shallow plane so random depth projection cannot fill their gaps.
+function ray(ctx: AmbientStyleContext, angle: number, speed: number, color: ColorId,
+  delay = 0, life = 1.26, gravity = 0.16): StarSpec {
+  const star = ambientStar(ctx, {
+    angle: angle + (ctx.rng() - 0.5) * 0.022, speed: speed * ctx.scale,
+    kind: 'kiku', color, size: 0.054 + ctx.rng() * 0.012, life: life + ctx.rng() * 0.12,
+    intensity: 2.85 + ctx.rng() * 0.55, trail: 0.075, gravity, delay,
+  });
+  star.flat = true;
+  return star;
+}
+
+function buildSpiral(ctx: AmbientStyleContext): StarSpec[] {
+  const phase = ctx.rng() * TAU;
+  const spin = ctx.rng() < 0.5 ? -1 : 1;
+  return Array.from({ length: 60 }, (_, i) => {
+    const t = (i % 20) / 19;
+    const angle = phase + Math.floor(i / 20) * TAU / 3 + spin * t * 1.92;
+    return ray(ctx, angle, 1.2 + t * 4.8, t < 0.22 ? 'white' : t < 0.6 ? 'pink' : ctx.color, (1 - t) * 0.23);
+  });
+}
+
+function buildFan(ctx: AmbientStyleContext): StarSpec[] {
+  const reverse = ctx.rng() < 0.5;
+  return Array.from({ length: 55 }, (_, i) => {
+    const blade = Math.floor(i / 5);
+    const t = blade / 10;
+    const angle = 0.24 + t * (Math.PI - 0.48);
+    const color = blade % 2 ? 'pink' : ctx.color;
+    return ray(ctx, angle, 3.4 + (i % 5) * 0.65, i % 5 === 4 ? 'white' : color,
+      (reverse ? 1 - t : t) * 0.32, 1.5, 0.52);
+  });
+}
+
+function buildOrbit(ctx: AmbientStyleContext): StarSpec[] {
+  const tilt = (ctx.rng() - 0.5) * 1.25;
+  return Array.from({ length: 68 }, (_, i) => {
+    const a = i * TAU / 44;
+    if (i >= 44) return ambientStar(ctx, {
+      angle: ctx.rng() * TAU, speed: (1.7 + ctx.rng() * 0.9) * ctx.scale, kind: 'botan',
+      color: ctx.color, size: 0.065, life: 1.32, intensity: 3, trail: 0.04,
+    });
+    const x = 6 * Math.cos(a), y = 1.8 * Math.sin(a);
+    return ray(ctx, tilt + Math.atan2(y, x), Math.hypot(x, y), i % 4 ? 'pink' : 'white', 0.09);
+  });
+}
+
+function buildButterfly(ctx: AmbientStyleContext): StarSpec[] {
+  const tilt = (ctx.rng() - 0.5) * 0.65;
+  return Array.from({ length: 64 }, (_, i) => {
+    const a = i * TAU / 64;
+    const r = 1.1 + Math.abs(Math.sin(2 * a)) * (Math.sin(a) > 0 ? 4.7 : 3.1);
+    return ray(ctx, a + tilt, r, Math.sin(a) > 0 ? ctx.color : 'pink', 0.07 * Math.abs(Math.cos(a)));
+  });
+}
+
+function buildSnow(ctx: AmbientStyleContext): StarSpec[] {
+  const phase = ctx.rng() * TAU;
+  return Array.from({ length: 66 }, (_, i) => {
+    const axis = phase + Math.floor(i / 11) * TAU / 6;
+    const j = i % 11;
+    if (j < 7) return ray(ctx, axis, 0.95 + j * 0.75, j === 6 ? 'white' : ctx.color);
+    const branch = j % 2 ? -1 : 1;
+    return ray(ctx, axis + branch * (j < 9 ? 0.15 : 0.27), j < 9 ? 3.85 : 4.5, 'white', 0.09);
+  });
+}
+
+function buildCrossette(ctx: AmbientStyleContext): StarSpec[] {
+  const phase = ctx.rng() * TAU;
+  const stars: StarSpec[] = [];
+  for (let i = 0; i < 8; i++) {
+    const angle = phase + i * TAU / 8;
+    stars.push(ray(ctx, angle, 4.9, 'white', 0, 0.43));
+    // At the split time the parent has travelled roughly 1.3 scaled world units.
+    const radius = 1.3 * ctx.scale;
+    const delay = 0.36 + ctx.rng() * 0.06;
+    for (let j = 0; j < 8; j++) {
+      const spark = ray(ctx, angle + j * TAU / 4, j < 4 ? 1.75 : 0.95,
+        i % 2 ? ctx.color : 'pink', delay, 0.9, 0.29);
+      spark.x += Math.cos(angle) * radius;
+      spark.y += Math.sin(angle) * radius - 0.07;
+      stars.push(spark);
+    }
+  }
+  return stars;
+}
+
 const BUILDERS: Record<string, AmbientStyleBuilder> = {
   crown: buildClassic,
   peony: buildPeony,
@@ -385,6 +472,12 @@ const BUILDERS: Record<string, AmbientStyleBuilder> = {
   crackle: buildCrackle,
   triple: buildTriple,
   palm: buildPalm,
+  spiral: buildSpiral,
+  fan: buildFan,
+  orbit: buildOrbit,
+  butterfly: buildButterfly,
+  snow: buildSnow,
+  crossette: buildCrossette,
 };
 
 export const AMBIENT_STYLE_CATALOG: AmbientStyleOption[] = catalog.ambient.map(({ id, name, hint }) => ({

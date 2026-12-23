@@ -6,7 +6,13 @@
     { "id": "willow", "name": "垂柳金瀑", "hint": "长尾曳光 · 金色垂落" },
     { "id": "crackle", "name": "星火碎响", "hint": "噼啪爆裂 · 银火星点" },
     { "id": "triple", "name": "三星报喜", "hint": "三心簇放 · 错落齐鸣" },
-    { "id": "palm", "name": "金色棕榈", "hint": "向上喷泉 · 弧形棕榈" }
+    { "id": "palm", "name": "金色棕榈", "hint": "向上喷泉 · 弧形棕榈" },
+    { "id": "spiral", "name": "星河旋涡", "hint": "三臂卷曲 · 由外向内" },
+    { "id": "fan", "name": "孔雀开屏", "hint": "彩羽扫过 · 银尖垂落" },
+    { "id": "orbit", "name": "土星光环", "hint": "球心先亮 · 斜环展开" },
+    { "id": "butterfly", "name": "蝶舞", "hint": "双色四翼 · 对称舒展" },
+    { "id": "snow", "name": "六角冰晶", "hint": "六芒绽放 · 银枝分叉" },
+    { "id": "crossette", "name": "十字分星", "hint": "八星飞散 · 二次裂变" }
   ],
   "shows": [
     {

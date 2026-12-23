@@ -708,7 +708,7 @@ export class ShowSimulation {
         if (star.shedTimer <= 0 && star.age < star.life * 0.82) {
           const shellScale = this.spec?.liveFx ? 1.6 : 1;
           star.shedTimer = (0.009 + this.rng() * 0.017 + star.age * 0.017) * (this.ambient ? 1.7 : shellScale);
-          const emberRgb: [number, number, number] = this.spec?.liveFx
+          const emberRgb: [number, number, number] = this.ambient || this.spec?.liveFx
             ? [star.rgb[0], star.rgb[1], star.rgb[2]]
             : [1, 0.45 + this.rng() * 0.26, 0.12];
           this.addSpark(star.x, star.y, star.z,

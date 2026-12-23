@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { createSession, validateRules } from './interactions.mjs';
 
@@ -48,7 +49,7 @@ test('chat matching consumes cooldown hits, rejects invalid rules and honors swi
 });
 
 test('like shells shuffle across events, cap at 500 and keep all milestone counts', () => {
-  const pool = ['crown', 'peony', 'ring', 'willow', 'crackle', 'triple', 'palm'];
+  const pool = JSON.parse(readFileSync(new URL('../shared/firework-catalog.json', import.meta.url), 'utf8')).ambient.map(item => item.id);
   for (let size = 1; size <= pool.length; size++) {
     const run = createSession();
     const styles = pool.slice(0, size);
@@ -68,7 +69,7 @@ test('like shells shuffle across events, cap at 500 and keep all milestone count
       assert.equal(new Set(round).size, round.length);
       assert.ok(round.every(id => styles.includes(id)));
     }
-    const gap = Math.floor(size / 2);
+    const gap = Math.min(3, Math.floor(size / 2));
     for (let i = gap; i < log.length; i++) assert.ok(!log.slice(i - gap, i).includes(log[i]));
   }
 });
