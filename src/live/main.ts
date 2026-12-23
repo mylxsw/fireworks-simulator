@@ -36,6 +36,7 @@ interface LiveRequest {
   show?: string;
   mode?: 'single' | 'full';
   source?: string;
+  gift?: { name: string; count: number; style: 'single' | 'double' | 'triple' | 'special' | 'gala' };
   members?: LiveRequest[];
   timing?: BlessingTiming;
 }
@@ -292,6 +293,12 @@ function receivePulse(styles: string[]): void {
 
 function syncAmbient(): void {
   if (festivalScene || state.paused) return;
+  if (livePlaying?.gift?.style === 'gala') {
+    ambientLoad = null;
+    if (ambientSim.ambient) ambientSim.end();
+    delete app.dataset.ambient;
+    return;
+  }
   if (state.warmup?.ambient !== true && !pendingStyles.length && performance.now() >= ambientUntil) {
     pendingStyles.length = 0;
     ambientLoad = null;
@@ -385,6 +392,7 @@ function updateChrome(): void {
   // Keep the projection used to compile the current round until it ends.
   if (!livePlaying) app.dataset.framing = state.framing ?? 'phone';
   app.toggleAttribute('data-special', Boolean(livePlaying?.show));
+  app.toggleAttribute('data-gift', !!livePlaying?.gift);
   liveNext.textContent = state.paused ? '播放已暂停' : '';
 
   if (livePlaying) {
@@ -403,6 +411,12 @@ function updateChrome(): void {
       currentColor = colorFor(livePlaying.index + featured);
       liveNowUser.textContent = state.showNickname ? '@' + item.user : '直播间观众';
       liveNowText.textContent = item.text;
+    }
+    if (livePlaying.gift) {
+      const { name, count } = livePlaying.gift;
+      liveNowUser.textContent = state.showNickname ? '感谢 @' + livePlaying.user : '感谢直播间观众';
+      liveNowText.textContent = '送出 ' + name + (count > 1 ? ' × ' + count : '');
+      if (livePlaying.show && livePlaying.text !== '谢谢你') liveNowText.textContent += ' · ' + livePlaying.text;
     }
     liveNow.style.setProperty('--now-accent', COLOR_BY_ID[currentColor].hex);
   }
@@ -679,6 +693,10 @@ function failShow(request: LiveRequest, message: string): void {
 
 async function startShow(request: LiveRequest, warmup: WarmupEffect | null = null): Promise<void> {
   if (state.paused || livePlaying) return;
+  if (request.gift?.style === 'gala' && request.show === 'phoenix' && (request.elapsed ?? 0) >= 6.85) {
+    request.show = 'heart-deluxe';
+    request.elapsed = (request.elapsed ?? 0) - 6.85;
+  }
   livePlaying = request;
   ambientLoad = null;
   warmupPlaying = Boolean(warmup);
@@ -742,7 +760,7 @@ async function startShow(request: LiveRequest, warmup: WarmupEffect | null = nul
   instance.resize();
   const cameraZ = !sim.hasEffects && ambientSim.hasEffects ? ambientSim.cameraZ : undefined;
   sim.start(spec, reducedMotion, citySpec.launchY, sceneCity === citySpec && sim.smoke.length > 0, cameraZ);
-  if (spec.blessing && request.elapsed) {
+  if ((spec.blessing || request.gift) && request.elapsed) {
     sim.update(request.elapsed);
     syncFeatured(spec);
     if (sim.time >= spec.duration - 0.55) {
@@ -751,7 +769,11 @@ async function startShow(request: LiveRequest, warmup: WarmupEffect | null = nul
     }
   }
   sceneCity = citySpec;
+  if (request.gift?.style === 'double') ambientUntil = performance.now() + 7500;
   syncAmbient();
+  if (request.gift?.style === 'double' && ambientSim.ambient && !reducedMotion && sim.time < 1) {
+    for (let i = 0; i < 6; i++) ambient.launch(ambientSim, stageAspect(), 0.3 + i * 0.39);
+  }
   instance.render(sim, ambientSim.hasEffects ? ambientSim : undefined);
   app.dataset.playing = '1';
   if (syncStart) lastFrame = performance.now();
@@ -768,7 +790,8 @@ async function startShow(request: LiveRequest, warmup: WarmupEffect | null = nul
         spec.coastTime,
         spec.centers?.slice(1).map(center => center.delay),
         false,
-        spec.blessing ? sim.time : request.show ? 0 : undefined,
+        spec.blessing || request.gift ? sim.time : request.show ? 0 : undefined,
+        !!request.gift && !(request.gift.style === 'gala' && request.show === 'heart-deluxe'),
       );
     }
   });
@@ -776,6 +799,17 @@ async function startShow(request: LiveRequest, warmup: WarmupEffect | null = nul
 
 function finishShow(): void {
   if (!livePlaying) return;
+  if (livePlaying.gift?.style === 'gala' && livePlaying.show === 'phoenix') {
+    const next = { ...livePlaying, show: 'heart-deluxe', elapsed: 0 };
+    livePlaying = null;
+    currentSpec = null;
+    sim.end(true);
+    audio.stopShow(0.2);
+    void startShow(next).catch(() => {
+      if (livePlaying === next) failShow(next, '礼物演出加载失败');
+    });
+    return;
+  }
   if (warmupPlaying) {
     warmupPlaying = false;
     livePlaying = null;
@@ -799,6 +833,7 @@ function finishShow(): void {
   app.dataset.playing = '0';
   audio.stopShow(0.7);
   state.nowPlaying = null;
+  if (request.gift) syncAmbient();
   if (preview) {
     updateChrome();
     liveNext.textContent = '预览结束 · 刷新重播';

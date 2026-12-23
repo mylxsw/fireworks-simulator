@@ -46,7 +46,29 @@ test('operator preferences survive restarts without replaying actions', { timeou
   write('warmup', { enabled: false, idleSeconds: 10, effects: [{ text: '平安', color: 'gold' }] });
   const items = [{ id: '1', name: '星星', source: 'dyhub', price: 10, count: 3 }];
   write('gift-library', { items });
+  write('interactions', { visible: true, rules: [
+    { id: 'other', type: 'gift', match: 'fallback', words: [], every: 1, enabled: true,
+      cooldown: 0, action: 'ambient', pool: ['peony'], mode: 'single' },
+  ] });
   const initial = await restart();
+  assert.equal(initial.interactions.rules[0].action, 'tribute');
+  await control('pause');
+  const sendGift = nickname => request('trigger', { type: 'gift', name: '纸飞机', count: 1, nickname });
+  const batch = await Promise.all(Array.from({ length: 30 }, (_, i) => sendGift('观众' + i)));
+  assert.ok(batch.every(result => result.fired === 1));
+  assert.equal((await sendGift('观众0')).fired, 1);
+  assert.match((await sendGift('下一位')).message, /队列已满/);
+  const gifts = (await state()).shows;
+  assert.equal(gifts.length, 30);
+  assert.equal(gifts.find(g => g.user === '观众0').gift.count, 2);
+  await control('remove', { id: gifts[0].id });
+  assert.equal((await sendGift('下一位')).fired, 1);
+  await control('resume');
+  const single = await request('next', {});
+  assert.deepEqual(single.timing.offsets, [0]);
+  assert.equal(single.timing.scale, 3);
+  await request('done', single);
+  await control('clear');
   assert.equal(initial.framing, 'phone');
   assert.equal((await control('framing', { value: 'invalid' })).ok, false);
   assert.ok((await control('framing', { value: 'window' })).ok);

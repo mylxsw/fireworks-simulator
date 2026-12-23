@@ -479,7 +479,7 @@ export function createDouyinService({
         const hit = onInteraction(type === 'live_follow'
           ? { type: 'follow', user, count: 1, following: [1, 2].includes(item.use_follow_action) ? item.use_follow_action === 1 : following }
           : type === 'live_like' ? { type: 'like', user, following, count: item.like_num }
-          : { type: 'gift', user, following, source: 'official', unit: 'fen',
+          : { type: 'gift', user, nickname: item.nickname, following, source: 'official', unit: 'fen',
             price: Number.isSafeInteger(item.gift_value) && item.gift_value > 0 && item.gift_num > 0
               ? item.gift_value / item.gift_num : undefined,
             giftId: String(item.sec_gift_id ?? item.gift_id ?? ''), name: item.gift_name, count: item.gift_num });

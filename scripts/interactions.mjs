@@ -11,7 +11,7 @@ export function validateRules(config, catalog, blocked) {
         !['chat', 'like', 'gift', 'follow'].includes(r.type) || typeof r.enabled !== 'boolean' ||
         !Number.isInteger(r.every) || r.every < 1 || r.every > 1000000 ||
         !Number.isInteger(r.cooldown) || r.cooldown < 0 || r.cooldown > 3600 ||
-        !['ambient', 'show'].includes(r.action) || !['single', 'full'].includes(r.mode) ||
+        (!['ambient', 'show'].includes(r.action) && !(r.type === 'gift' && r.action === 'tribute' && catalog.tribute && r.pool?.length === 1)) || !['single', 'full'].includes(r.mode) ||
         !Array.isArray(r.pool) || !r.pool.length || new Set(r.pool).size !== r.pool.length ||
         !r.pool.every(id => catalog[r.action].some(item => item.id === id)) ||
         !['equals', 'contains', 'fallback', 'price'].includes(r.match) || !Array.isArray(r.words) ||
@@ -31,7 +31,7 @@ export function validateRules(config, catalog, blocked) {
           o.min <= (r.max ?? Infinity) && r.min <= (o.max ?? Infinity))) return false;
     } else if (['unit', 'min', 'max', 'copies'].some(k => k in r)) return false;
     if (r.match === 'fallback') {
-      if (fallback || r.type !== 'gift' || r.action !== 'ambient' || r.every !== 1) return false;
+      if (fallback || r.type !== 'gift' || r.action === 'show' || r.every !== 1) return false;
       fallback = true;
     }
     ids.add(r.id);
@@ -100,7 +100,7 @@ export function createSession(recordGift) {
         if (rank && score > best) { selected = r; best = score; }
       }
     }
-    let matched = 0, fired = 0;
+    let matched = 0, fired = 0, attempted = false;
     const notes = new Set();
     for (const r of eligible) {
       if (r.type === 'chat' && !r.words.some(w => r.match === 'equals' ? event.text === w : event.text.includes(w))) continue;
@@ -112,19 +112,27 @@ export function createSession(recordGift) {
       if (!times) { notes.add('累计 ' + total + '/' + r.every); continue; }
       if (now - (last.get(r.id) ?? -Infinity) < r.cooldown * 1000) { notes.add('冷却中'); continue; }
       const limit = r.action === 'show' ? 2 : r.type === 'like' ? LIKE_SHELL_LIMIT : 12;
-      const n = Math.min((r.cooldown ? 1 : times) * (r.copies ?? 1), limit);
+      const n = gift && r.action !== 'ambient' ? 1 : Math.min((r.cooldown ? 1 : times) * (r.copies ?? 1), limit);
       if (r.action === 'ambient' && !bags.has(r.id)) bags.set(r.id, new StyleBag());
       const bag = bags.get(r.id);
       for (let i = 0; i < n; i++) {
-        const failure = emit(r, bag?.peek(r.pool) ?? r.pool[Math.floor(Math.random() * r.pool.length)]);
+        attempted = true;
+        const failure = emit(r, bag?.peek(r.pool) ?? r.pool[Math.floor(Math.random() * r.pool.length)], amount);
         if (failure) { notes.add(failure); break; }
         bag?.take();
         last.set(r.id, now);
         fired++;
       }
-      if (times * (r.copies ?? 1) > n) notes.add('密集触发已合并');
+      if (times * (r.copies ?? 1) > n) notes.add(gift ? '连送合并致谢' : '密集触发已合并');
     }
-    return matched ? { ok: true, interaction: true, matched, fired,
+    // A threshold or cooldown governs the upgrade, never the base thank-you.
+    if (gift && !attempted && eligible.some(r => r.action !== 'ambient')) {
+      const failure = emit({ action: 'tribute', minimum: true }, 'single', amount);
+      if (failure) notes.add(failure);
+      else fired++;
+      notes.add('基础致谢');
+    }
+    return matched || notes.size ? { ok: true, interaction: true, matched, fired,
       message: ['命中 ' + matched + ' 条规则，触发 ' + fired + ' 次', ...notes].join(' · ') } : null;
   }
   return { counts, last, bags, process, status };

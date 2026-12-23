@@ -746,7 +746,7 @@ test('live server switches modes and ingests signed dyhub webhooks end to end', 
   assert.match((await simulate('one', likeTest(99))).progress[0], /99\/100/);
   assert.equal((await simulate('two', likeTest(1))).fired, 0);
   assert.equal((await simulate('one', likeTest(1))).samples[0].id, like.pool[0]);
-  assert.equal((await simulate('one', { type: 'gift', name: '玫瑰', count: 2 })).fired, 0);
+  assert.equal((await simulate('one', { type: 'gift', name: '玫瑰', count: 2 })).samples[0].id, 'single');
   assert.equal((await simulate('one', { type: 'gift', name: '玫瑰', count: 1 })).fired, 1);
   assert.equal((await simulate('one', { type: 'chat', text: '666' })).fired, 1);
   const burst = await simulate('one', likeTest(1000000), true);
@@ -784,6 +784,18 @@ test('live server switches modes and ingests signed dyhub webhooks end to end', 
     await api('/api/live/control', { method: 'POST', body: JSON.stringify({ action: 'remove', id: show.id }) });
   }
   assert.equal((await api('/api/live/gifts', {}, { withToken: false })).status, 401);
+  for (const [price, style] of [[undefined, 'single'], [9, 'single'], [10, 'double'], [100, 'triple'], [500, 'special'], [1000, 'gala']]) {
+    const result = await trigger({ type: 'gift', name: '烟花城堡', nickname: '阿宁', count: 2,
+      unit: 'diamond', price, demoRun: 'tiers', note: '晚上好' });
+    assert.equal(result.fired, 1);
+    assert.match(result.message, /赠言未展示/);
+    const [item] = (await snapshot()).shows;
+    assert.equal(item.text, '谢谢你');
+    assert.equal(item.gift.style, style);
+    assert.equal(item.gift.count, 2);
+    assert.equal(item.user, '阿宁');
+    await api('/api/live/control', { method: 'POST', body: JSON.stringify({ action: 'remove', id: item.id }) });
+  }
   const follows = async (id, action) => (await sendEvent(event({ id, type: 'follow', data: { action } }))).json();
   assert.equal((await follows('share', 2)).ignored, 1);
   assert.equal((await follows('follow1', 1)).interactions, 1);
@@ -796,6 +808,7 @@ test('live server switches modes and ingests signed dyhub webhooks end to end', 
   await sendEvent(event({ id: 'more', type: 'like', data: { count: 22 } }));
   const writeBlock = resolve(dataDir, 'gift-library.json.tmp');
   mkdirSync(writeBlock);
+  await sendEvent(event({ id: 'note', data: { content: '赠言 生日快乐' } }));
   for (const [i, repeatCount] of [1, 2, 3, 3].entries()) {
     await sendEvent(event({ id: 'gift-' + i, type: 'gift',
       data: { repeatCount, giftName: '玫瑰', giftId: 'r1', diamondCount: 12, groupId: 'g', combo: true } }));
@@ -808,7 +821,10 @@ test('live server switches modes and ingests signed dyhub webhooks end to end', 
   assert.equal((await snapshot()).queue.length, liveState.queue.length);
   const next = async () => (await api('/api/live/next', { method: 'POST' })).json();
   const firstShow = await next();
-  assert.equal(firstShow.source, 'interaction');
+  assert.equal(firstShow.source, 'gift');
+  assert.deepEqual(firstShow.gift, { style: 'special', name: '玫瑰', count: 3 });
+  assert.equal(firstShow.user, '小明');
+  assert.equal(firstShow.text, '生日快乐');
   await api('/api/live/done', { method: 'POST', body: JSON.stringify(firstShow) });
   assert.ok(!(await next()).show, 'a queued blessing follows the first interactive show');
 

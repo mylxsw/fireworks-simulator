@@ -268,7 +268,26 @@ async function reviewDanmaku(value, audience = false, preview = false) {
   return decision.accepted ? { ok: true } : { ok: false, reason: '未通过 AI 祝福审核' };
 }
 
-async function matchesDanmaku(value) {
+// Bind an explicitly marked note once, to a verified account in this session only.
+const notes = new Map();
+async function matchesDanmaku(value, userId) {
+  const note = normalizeDanmakuInput(value).match(/^赠言[：:\s]+(.+)$/u);
+  if (note && interactions.rules.some(r => r.enabled && r.type === 'gift')) {
+    if (!userId || userId.endsWith(':0')) return false;
+    const slot = { expires: Date.now() + 60000 };
+    notes.delete(userId);
+    if (notes.size >= 512) notes.delete(notes.keys().next().value);
+    notes.set(userId, slot);
+    const review = await reviewDanmaku(note[1], true, true);
+    if (review.ok) {
+      slot.text = parseDanmaku(note[1], { loose: true }).content;
+      if (slot.request && state.shows.includes(slot.request)) {
+        slot.request.text = slot.text;
+        broadcastState();
+      }
+    }
+    return false;
+  }
   return (await reviewDanmaku(value, true)).ok;
 }
 
@@ -446,19 +465,20 @@ state.warmup = loadWarmup();
 restoreOperator();
 
 const ruleFile = resolve(DATA_DIR, 'interactions.json');
-const catalog = { ambient: AMBIENT_STYLE_CATALOG, show: SHOWS };
+const tribute = [
+  { id: 'single', name: '大型单爆' }, { id: 'double', name: '双爆花群' },
+  { id: 'triple', name: '三重奏 · 黄金天幕' }, { id: 'gala', name: '独享盛典 · 凤凰与爱心' },
+];
+const catalog = { ambient: AMBIENT_STYLE_CATALOG, show: SHOWS, tribute };
 const blocked = text => BLOCKLIST.some(word => text.includes(word));
 // Official regular gifts only. DyHub has its own IDs and supplies giftName.
 const giftNames = new Map(Object.entries(JSON.parse(readFileSync(resolve(ROOT, 'shared', 'douyin-gifts.json'), 'utf8'))));
 const priceRules = [
-  [1, 9, 'ambient', AMBIENT_STYLE_IDS, 1],
-  [10, 99, 'ambient', AMBIENT_STYLE_IDS, 3],
-  [100, 499, 'show', ['sphere-bloom'], 1],
-  [500, 999, 'show', ['phoenix'], 1],
-  [1000, null, 'show', ['heart-deluxe'], 1],
-].map(([min, max, action, pool, copies]) => ({
-  id: 'diamond-' + min, type: 'gift', match: 'price', unit: 'diamond', min, max, action, pool, copies,
-  mode: min === 1000 ? 'full' : 'single',
+  [1, 9, 'single'], [10, 99, 'double'], [100, 499, 'triple'],
+  [500, 999, 'phoenix'], [1000, null, 'gala'],
+].map(([min, max, style]) => ({
+  id: 'diamond-' + min, type: 'gift', match: 'price', unit: 'diamond', min, max,
+  action: style === 'phoenix' ? 'show' : 'tribute', pool: [style], copies: 1, mode: 'full',
 }));
 const starterRules = [
   { id: 'follow', type: 'follow', enabled: false, pool: ['heart-deluxe'] },
@@ -468,16 +488,29 @@ const starterRules = [
   { id: 'hundred', type: 'like', every: 100, pool: ['sphere-bloom'], cooldown: 10 },
   { id: 'butterfly', type: 'chat', words: ['蝴蝶'], action: 'ambient', pool: ['butterfly'] },
   { id: 'snow', type: 'chat', words: ['下雪啦'], action: 'ambient', pool: ['snow'] },
-  { id: 'wand', type: 'gift', words: ['仙女棒'], action: 'ambient', pool: ['spiral'] },
-  { id: 'donut', type: 'gift', words: ['甜甜圈'], action: 'ambient', pool: ['ring'] },
+  { id: 'wand', type: 'gift', words: ['仙女棒'], action: 'tribute', pool: ['single'] },
+  { id: 'donut', type: 'gift', words: ['甜甜圈'], action: 'tribute', pool: ['double'] },
   { id: 'energy', type: 'gift', words: ['能量电池'], pool: ['phoenix'] },
   { id: 'love', type: 'gift', words: ['爱的爆炸'], pool: ['heart-deluxe'] },
-  { id: 'other', type: 'gift', match: 'fallback', action: 'ambient', pool: ['peony'] },
+  { id: 'other', type: 'gift', match: 'fallback', action: 'tribute', pool: ['single'] },
 ].map(rule => ({ enabled: rule.type !== 'gift', action: 'show', mode: 'single', every: 1,
   cooldown: 0, match: 'equals', words: [], ...rule })).filter(rule => !rule.words.some(blocked));
 const savedRules = readConfig(ruleFile, '互动规则');
 let interactions = { visible: true, rules: [] };
-if (validateRules(savedRules, catalog, blocked)) interactions = savedRules;
+// Upgrade old gift-only ambient effects without changing subscriptions or thresholds.
+function upgradeGift(rule) {
+  if (rule.type !== 'gift') return rule;
+  const preset = priceRules.find(item => item.id === rule.id && item.unit === rule.unit &&
+    item.min === rule.min && item.max === rule.max);
+  if (preset && (rule.action === 'ambient' || (rule.pool.length === 1 &&
+      rule.pool[0] === ({ 100: 'sphere-bloom', 500: 'phoenix', 1000: 'heart-deluxe' })[rule.min]))) {
+    return { ...rule, ...preset };
+  }
+  if (rule.action !== 'ambient') return rule;
+  const style = rule.id === 'donut' || rule.copies > 1 ? 'double' : 'single';
+  return { ...rule, action: 'tribute', pool: [style], ...(rule.match === 'price' ? { copies: 1 } : {}) };
+}
+if (validateRules(savedRules, catalog, blocked)) interactions = { ...savedRules, rules: savedRules.rules.map(upgradeGift) };
 else if (existsSync(ruleFile)) warnConfig('互动规则');
 else interactions.rules = starterRules;
 
@@ -534,18 +567,23 @@ const eventTypes = () => ['like', 'gift', 'follow'].filter(type =>
   (type === 'gift' && interactions.collect) || (type === 'follow' && interactions.fanTrio) || interactions.rules.some(r => r.enabled &&
     (r.type === type || (type === 'follow' && r.audience && r.audience !== 'all'))));
 function hints() {
-  return interactions.visible ? interactions.rules.filter(r => r.enabled && !unavailable.has(r.type) &&
+  const messages = interactions.visible ? interactions.rules.filter(r => r.enabled && !unavailable.has(r.type) &&
     r.match !== 'fallback' && (r.match !== 'price' || r.unit === (danmakuMode === 'dyhub' ? 'diamond' : 'fen')) &&
     !(r.type === 'gift' && r.words[0]?.length > 40 && !giftNames.has(r.words[0])))
     .map(r => describe(r.type === 'gift' && giftNames.has(r.words[0]) ? { ...r, words: [giftNames.get(r.words[0])] } : r,
       catalog, session.counts.get(r.id))) : [];
+  if (interactions.visible && !unavailable.has('gift') && interactions.rules.some(r => r.type === 'gift' && r.enabled && (!r.audience || r.audience === 'all'))) {
+    messages.push('先发「赠言 生日快乐」，60 秒内送礼 · 赠言需审核');
+  }
+  return messages;
 }
 function resetSession(failed = []) {
   unavailable = new Set(failed);
   lastInteraction = false;
+  notes.clear();
   session = createSession(recordGift);
   clearPulses();
-  state.shows = state.shows.filter(item => item.source !== 'interaction');
+  state.shows = state.shows.filter(item => item.source !== 'interaction' && !item.gift);
   broadcastState();
 }
 function flushPulse() {
@@ -557,6 +595,7 @@ function flushPulse() {
 // A rehearsal has its own counts and cooldowns. It cannot call the live emitter.
 const rehearsals = new Map();
 const demoRules = [
+  { id: 'demo-other', type: 'gift', match: 'fallback', action: 'tribute', pool: ['single'] },
   { id: 'demo-follow', type: 'follow', pool: ['heart-deluxe'] },
   ...priceRules,
   { id: 'spark', type: 'like', every: 1, action: 'ambient', pool: AMBIENT_STYLE_IDS },
@@ -618,6 +657,55 @@ function playbackRules(demoRun) {
   return { rules: demoRules, run: sessionFor('play:' + demoRun) };
 }
 
+const giftOwners = new WeakMap();
+function queueGift(event, rule, id, amount) {
+  const owner = event.user && event.user !== '0'
+    ? (event.source === 'official' ? 'douyin' : event.source ?? 'simulation') + ':' + event.user : '';
+  const key = owner && JSON.stringify([owner, event.giftId || event.name, event.group || '']);
+  const existing = key && state.shows.find(item => giftOwners.get(item) === key);
+  if (!existing && state.shows.filter(item => item.gift).length >= 30) return '礼物队列已满';
+  const name = sanitizeUser(event.name || '礼物');
+  const user = sanitizeUser(event.nickname);
+  const style = rule.action === 'show' ? 'special' : id;
+  const request = existing || {
+    id: randomUUID(), user: blocked(user) ? '匿名观众' : user, text: '谢谢你',
+    source: 'gift', createdAt: Date.now(), index: 0,
+    gift: { name: blocked(name) ? '礼物' : truncateGraphemes(name, 12), style, count: 0 },
+    ...(style === 'special' ? { show: id, mode: rule.mode } : {}),
+    ...(style === 'gala' ? { show: 'phoenix', mode: 'full' } : {}),
+  };
+  if (existing && !rule.minimum) {
+    request.gift.style = style;
+    if (style === 'special' || style === 'gala') {
+      request.show = style === 'gala' ? 'phoenix' : id;
+      request.mode = style === 'gala' ? 'full' : rule.mode;
+    } else {
+      delete request.show;
+      delete request.mode;
+    }
+  }
+  request.gift.count += amount;
+  const slot = notes.get(owner);
+  notes.delete(owner);
+  if (slot && slot.expires > Date.now()) {
+    slot.request = request;
+    if (slot.text) request.text = slot.text;
+  }
+  if (event.note) request.text = event.note;
+  if (!existing) {
+    if (key) giftOwners.set(request, key);
+    const pos = state.shows.findIndex(item => !item.gift && !item.immediate);
+    state.shows.splice(pos < 0 ? state.shows.length : pos, 0, request);
+  }
+  broadcastState();
+}
+
+function showTiming(request) {
+  if (request.show) return { bursts: [3.35], seconds: request.gift?.style === 'gala' ? 13.7 : 6.85 };
+  const repeats = { single: 1, double: 2, triple: 3 }[request.gift.style];
+  return planBlessings({ ...settings, scale: 3, smart: false, repeats, petals: repeats >= 2, finale: repeats === 3 }, 1);
+}
+
 function interact(event, { rules, run } = playbackRules()) {
   if (run === session && unavailable.has(event.type) && !event.simulated) return null;
   if (event.type === 'chat') {
@@ -625,7 +713,8 @@ function interact(event, { rules, run } = playbackRules()) {
     if (!text || blocked(text) || Array.from(text).length > 600) return null;
     event = { ...event, text, count: 1 };
   }
-  const result = run.process(rules, event, (rule, id) => {
+  const result = run.process(rules, event, (rule, id, amount) => {
+    if (event.type === 'gift') return queueGift(event, rule, id, amount);
     if (state.paused || festival.reserved(9)) return '暂停或倒计时留场';
     if (rule.action === 'ambient') {
       if (shells.length >= (rule.type === 'like' ? LIKE_SHELL_LIMIT : 12)) return '密集触发已合并';
@@ -645,6 +734,7 @@ function publicRequest(request) {
   const { id, user, text, createdAt, index, startedAt } = request;
   return {
     id, user, text, createdAt, index,
+    ...(request.gift ? { gift: request.gift, source: request.source } : {}),
     ...(request.show ? { show: request.show, mode: request.mode, source: request.source } : {}),
     ...(request.members ? { members: request.members.map(publicRequest) } : {}),
     ...(startedAt ? { startedAt, timing: request.timing, textDensity: request.textDensity, textFont: request.textFont } : {}),
@@ -665,8 +755,12 @@ function queuePlan(waiting) {
 function lastLaunchDelay() {
   if (!state.queue.length) return 0;
   let delay = 0;
+  const gifts = state.shows.filter(item => item.gift);
+  let alternate = lastInteraction;
   let waiting = state.queue.length;
   while (waiting > 0) {
+    if (gifts.length && !alternate) delay += showTiming(gifts.shift()).seconds + settings.gap;
+    alternate = false;
     const plan = queuePlan(waiting);
     waiting -= plan.bursts.length;
     if (!waiting) return delay + plan.bursts.at(-1) - plan.bursts[0];
@@ -694,7 +788,7 @@ function statePayload() {
     queue: state.queue.map(publicRequest),
     shows: state.shows.map(publicRequest),
     interactions, demoRules, starterRules, giftOptions: [...giftNames.values()], pulseGeneration, hints: hints(),
-    showCatalog: SHOWS,
+    showCatalog: SHOWS, tributeCatalog: tribute,
     ambientStyleCatalog: AMBIENT_STYLE_CATALOG,
     sfxCatalog: SFX_CATALOG,
     fontCatalog: FONT_CATALOG,
@@ -751,7 +845,7 @@ function enqueueShow(body) {
   if (!SHOWS.some((item) => item.id === show)) return { ok: false, reason: '未知特效' };
   const mode = body.mode === undefined ? 'full' : String(body.mode);
   if (!SHOW_MODES.has(mode)) return { ok: false, reason: '未知形态' };
-  if (state.shows.length >= MAX_SHOWS) return { ok: false, reason: '特效队列已满，稍后再来' };
+  if (state.shows.filter(item => !item.gift).length >= MAX_SHOWS) return { ok: false, reason: '特效队列已满，稍后再来' };
   const request = {
     id: randomUUID(),
     show,
@@ -766,6 +860,7 @@ function enqueueShow(body) {
     // Playing now also lifts a pause, otherwise no display could claim the show.
     state.paused = false;
     skipShow();
+    request.immediate = true;
     state.shows.unshift(request);
     broadcast({ type: 'show' });
   } else {
@@ -796,16 +891,17 @@ function claimNext() {
   }
 
   // Staged shows play alone and jump ahead of the danmaku queue.
-  if (state.shows.length && !(state.queue.length && lastInteraction && state.shows[0].source === 'interaction')) {
-    if (festival.reserved(9)) return null;
+  if (state.shows.length && !(state.queue.length && lastInteraction && (state.shows[0].gift || state.shows[0].source === 'interaction'))) {
+    const timing = showTiming(state.shows[0]);
+    if (festival.reserved(timing.seconds + 2)) return null;
     const request = state.shows.shift();
-    lastInteraction = request.source === 'interaction';
+    lastInteraction = !!request.gift || request.source === 'interaction';
     state.playedCount += 1;
     state.nowPlaying = {
       ...request,
       index: state.playedCount,
       startedAt: Date.now(),
-      timing: { bursts: [3.35], seconds: 6.85 },
+      timing,
       textDensity: state.textDensity,
       textFont: state.textFont,
     };
@@ -1236,7 +1332,7 @@ async function handleApi(req, res, url) {
   // Separate endpoint: preview requests cannot be promoted by a mode flag.
   if (pathname === '/api/live/trigger' && req.method === 'POST') {
     try {
-      const { type, count, name, demoRun, price, unit, following, actor } = await readJson(req);
+      const { type, count, name, demoRun, price, unit, following, actor, nickname, note } = await readJson(req);
       if (!['like', 'gift', 'follow'].includes(type) ||
           (price != null && (!Number.isSafeInteger(price) || price < 1 || !['fen','diamond'].includes(unit))) ||
           (type === 'follow' && (count !== 1 || typeof actor !== 'string' || !actor.trim() || actor.length > 64)) ||
@@ -1246,9 +1342,22 @@ async function handleApi(req, res, url) {
       }
       const event = { type, count, simulated: true, name: giftNames.get(name) ?? name, giftId: name, price, unit,
         user: type === 'follow' ? 'sim:' + actor.trim() : undefined, following: type === 'follow' ? true : following };
+      let noteWarning = '';
+      if (type === 'gift') {
+        event.nickname = nickname || '测试观众';
+        event.user = JSON.stringify([demoRun, sanitizeUser(event.nickname), price, unit]);
+        if (typeof note === 'string' && note.trim()) {
+          const review = await reviewDanmaku(note, false, true);
+          if (review.ok) event.note = parseDanmaku(note, { loose: true }).content;
+          else noteWarning = ' · 赠言未展示：' + review.reason;
+        }
+      }
       const playback = playbackRules(demoRun);
       const repeated = type === 'follow' && playback.run.status(event.user) === true;
       const result = interact(event, playback);
+      if (result && type === 'gift') {
+        result.message = (result.fired ? '已排入礼物演出' : result.message) + noteWarning;
+      }
       const message = repeated ? '本场已关注，不重复计数' : '未命中可用规则';
       return respondJson(res, 200, { ...(result ?? { ok: true, message }),
         progress: playback.rules.filter(r => r.enabled && r.every > 1)
@@ -1265,7 +1374,7 @@ async function handleApi(req, res, url) {
         return respondJson(res, 200, await simulate(body));
       }
       const next = body.config;
-      if (!validateRules(next, catalog, blocked)) {
+      if (!validateRules(next, catalog, blocked) || next.rules.some(r => r.type === 'gift' && r.action === 'ambient')) {
         return respondJson(res, 400, { ok: false, reason: '请检查规则和烟花选择，同一受众的单价区间不能重叠' });
       }
       if (body.expected !== JSON.stringify(interactions)) {

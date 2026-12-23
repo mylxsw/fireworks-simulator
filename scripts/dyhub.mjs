@@ -428,7 +428,7 @@ export function createDyhubService({
           (data.combo && (!group || group === '0') && !data.repeatEnd)) {
         return { status: 200, body: { ...empty, ignored: 1 } };
       }
-      const hit = onInteraction({ type, user: actor, source: 'dyhub',
+      const hit = onInteraction({ type, user: actor, nickname: user.nickname, source: 'dyhub',
         following: type === 'follow' ? true : undefined,
         unit: 'diamond', price: Number.isSafeInteger(data.diamondCount) && data.diamondCount > 0 ? data.diamondCount : undefined,
         giftId: String(data.giftId ?? ''), name: data.giftName,

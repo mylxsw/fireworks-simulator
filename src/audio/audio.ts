@@ -173,7 +173,7 @@ export class ShowAudio {
     if (value in SFX_LIFT_STYLE) this.sfx = value as SfxPreset;
   }
 
-  playShow(burstTime = BURST_TIME, satelliteDelays: number[] = [], coastTime = 0, followUps: number[] = [], withMusic = true, elapsed?: number): void {
+  playShow(burstTime = BURST_TIME, satelliteDelays: number[] = [], coastTime = 0, followUps: number[] = [], withMusic = true, elapsed?: number, gift = false): void {
     const synchronized = elapsed !== undefined;
     if (!this.enabled) return;
     const ctx = this.ensure();
@@ -192,6 +192,10 @@ export class ShowAudio {
     connectShow(ctx, showGain, this.master!, this.sfx === 'default');
     this.showGain = showGain;
 
+    if (gift && (elapsed ?? 0) < 0.25) {
+      const cue = ctx.currentTime + 0.02;
+      [76, 83, 88].forEach((note, i) => this.playBell(showGain, null, cue + i * 0.135, note, 0.055, 0));
+    }
     if (withMusic) {
       const music = this.scheduleMusic(showGain, start);
       this.scheduleChimes(music, start, burst);

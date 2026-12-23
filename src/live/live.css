@@ -440,7 +440,7 @@ button {
     padding: 0;
   }
   #liveApp[data-playing="1"] .live-top,
-  #liveApp[data-special] .live-now { display: none; }
+  #liveApp[data-special]:not([data-gift]) .live-now { display: none; }
   #liveApp[data-playing="1"] #interactionHint {
     top: 68%;
     font-size: 3.4cqw;
@@ -503,4 +503,14 @@ button {
     font-size: 3.1cqw;
     padding: 1.5cqw 3cqw;
   }
+}
+
+/* Keep the gift receipt clear of the portrait comment area. */
+#liveApp[data-gift] #interactionHint { display: none; }
+#liveApp[data-gift] .live-now-user { font-size: clamp(15px, 2cqw, 24px); letter-spacing: .03em; }
+#liveApp[data-gift] .live-now-text { font-size: clamp(18px, 2.4cqw, 30px); }
+@container (max-aspect-ratio: 4/5) {
+  #liveApp[data-gift][data-special] .live-now { top: max(10%, env(safe-area-inset-top)); }
+  #liveApp[data-gift] .live-now-user { font-size: 4.5cqw; }
+  #liveApp[data-gift] .live-now-text { font-size: 4.7cqw; }
 }

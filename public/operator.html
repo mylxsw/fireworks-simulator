@@ -1475,6 +1475,10 @@
                   </div>
                   <div id="giftAction" hidden>
                     <div class="rule-grid">
+                      <input class="input" id="giftUser" aria-label="送礼昵称" placeholder="送礼昵称" maxlength="24" value="测试观众">
+                      <input class="input" id="giftNote" aria-label="赠言" placeholder="赠言（选填，需审核）" maxlength="100">
+                    </div>
+                    <div class="rule-grid">
                       <input class="input" id="simPrice" aria-label="模拟单价" placeholder="单价（留空为未知）" type="number" min="1">
                       <select id="simUnit" aria-label="模拟单价单位"><option value="diamond">DyHub · 钻石</option><option value="fen">官方 · 分</option></select>
                     </div>
@@ -1553,10 +1557,10 @@
               <p class="hint">「立即」会打断当前这一发；「下一发」等当前结束，优先于待播弹幕。</p>
               <div class="queue-section">
                 <div class="queue-header">
-                  <h3 class="queue-heading" id="showQueueHeading">待播特效 <small id="showQueueCount">0 个</small></h3>
+                  <h3 class="queue-heading" id="showQueueHeading">待播礼物与特效 <small id="showQueueCount">0 个</small></h3>
                 </div>
                 <ol class="queue-list" id="showQueueList" tabindex="0" aria-labelledby="showQueueHeading" hidden></ol>
-                <p class="empty" id="showQueueEmpty" hidden>暂无待播特效</p>
+                <p class="empty" id="showQueueEmpty" hidden>暂无待播礼物与特效</p>
               </div>
               <details class="disclosure">
                 <summary>外部调用</summary>
@@ -1757,7 +1761,7 @@
                   <p class="hint" id="libraryNote" role="status"></p>
                   <div id="giftRows"></div>
                 </details>
-                <p class="hint">新增订阅后重新开始接收。关注需上游支持，未知状态仅匹配全部观众。官方礼物需先在抖音后台配置。</p>
+                <p class="hint">启用送礼规则后，未匹配、累计中或冷却时仍有大型单爆致谢。新增订阅后重新开始接收。关注需上游支持，未知状态仅匹配全部观众。官方礼物需先在抖音后台配置。</p>
                 <form id="ruleEditor" hidden>
                   <div class="rule-grid">
                     <label class="field"><span>观众行为</span><select name="kind">
@@ -1769,15 +1773,15 @@
                   <label class="field"><span>触发观众</span><select name="audience"><option value="all">全部观众</option><option value="fans">已关注</option><option value="others">未关注</option></select></label>
                   <div id="priceFields" class="rule-grid" hidden>
                     <label class="field"><span>单位</span><select name="unit"><option value="diamond">DyHub · 钻石</option><option value="fen">官方 · 分</option></select></label>
-                    <label class="field"><span>每件发射数</span><input class="input" name="copies" type="number" min="1" max="12" required></label>
+
                     <label class="field"><span>最低（含）</span><input class="input" name="low" type="number" min="1" required></label>
                     <label class="field"><span>最高（含）</span><input class="input" name="high" type="number" min="1" placeholder="不限"></label>
                   </div>
                   <label class="field"><span id="wordsLabel"></span><input class="input" name="words" required></label>
                   <datalist id="giftOptions"></datalist>
-                  <p class="hint" id="fallbackNote" hidden>仅未命中已启用礼物规则时，放小烟花。</p>
+                  <p class="hint" id="fallbackNote" hidden>未匹配指定礼物或单价时播放。</p>
                   <div class="rule-grid">
-                    <label class="field"><span>播放动作</span><select name="actionType"><option value="ambient">背景烟花</option><option value="show">特效烟花</option></select></label>
+                    <label class="field"><span>播放动作</span><select name="actionType"><option value="ambient">背景烟花</option><option value="tribute">礼物演出</option><option value="show">特效烟花</option></select></label>
                     <label class="field"><span>形态</span><select name="mode"><option value="full">完整演出</option><option value="single">单发</option></select></label>
                     <label class="field"><span>冷却秒数</span><input class="input" name="cooldown" type="number" min="0" max="3600" required></label>
                   </div>
@@ -2404,7 +2408,7 @@
           user.className = 'now-user';
           const text = document.createElement('p');
           text.className = 'now-text';
-          if (now.show) {
+          if (now.show || now.gift) {
             user.textContent = '@' + (now.user || '操作台');
             text.textContent = showName(now);
           } else {
@@ -2548,6 +2552,11 @@
         }
 
         function showName(item) {
+          if (item.gift) {
+            const display = item.show && item.gift.style === 'special' ? showName({ show: item.show, mode: item.mode })
+              : state.tributeCatalog.find(x => x.id === item.gift.style)?.name;
+            return item.gift.name + ' × ' + item.gift.count + ' · ' + display + ' · ' + item.text;
+          }
           const entry = state.showCatalog.find((candidate) => candidate.id === item.show);
           if (!entry) return '未知特效';
           return item.mode === 'single' ? entry.name : entry.show;
@@ -2578,7 +2587,7 @@
         const editor = $('ruleEditor');
         const inputs = editor.elements;
         let editing, baseConfig, renderedConfig;
-        const choices = action => action === 'show' ? state.showCatalog : state.ambientStyleCatalog;
+        const choices = action => action === 'tribute' ? state.tributeCatalog : action === 'show' ? state.showCatalog : state.ambientStyleCatalog;
         function ruleNote(message, error = false) {
           $('ruleFeedback').textContent = message;
           $('ruleFeedback').className = 'feedback ' + (error ? 'error' : 'ok');
@@ -2701,12 +2710,13 @@
           $('priceFields').hidden = !price;
           for (const field of $('priceFields').querySelectorAll('select,input')) field.disabled = !price;
           inputs.audience.parentElement.hidden = kind === 'follow';
-          inputs.copies.disabled = !price || inputs.actionType.value === 'show';
-          if (inputs.copies.disabled) inputs.copies.value = 1;
+          const gift = kind === 'gift' || other || price;
           $('fallbackNote').hidden = !other;
-          inputs.actionType.disabled = other;
-          if (other && inputs.actionType.value !== 'ambient') {
-            inputs.actionType.value = 'ambient';
+          for (const option of inputs.actionType.options) {
+            option.disabled = option.hidden = option.value === 'ambient' ? gift : option.value === 'tribute' ? !gift : other;
+          }
+          if (inputs.actionType.selectedOptions[0]?.disabled) {
+            inputs.actionType.value = gift ? 'tribute' : 'ambient';
             updatePool();
           }
           if (kind === 'gift') { inputs.words.setAttribute('list', 'giftOptions'); void refreshLibrary(); }
@@ -2718,13 +2728,18 @@
         }
         function updatePool(selected) {
           inputs.mode.parentElement.hidden = inputs.actionType.value !== 'show';
+          const tribute = inputs.actionType.value === 'tribute';
+          $('allStyles').hidden = tribute;
+          if (tribute) $('choosePool').open = true;
+          $('choosePool').querySelector('summary').textContent = tribute ? '选择礼物演出' : '选择烟花（多选随机）';
           const pool = $('rulePool');
           pool.replaceChildren();
           for (const item of choices(inputs.actionType.value)) {
             const box = document.createElement('input');
-            box.type = 'checkbox';
+            box.type = tribute ? 'radio' : 'checkbox';
+            if (tribute) box.name = 'giftStyle';
             box.value = item.id;
-            box.checked = !selected || selected.includes(item.id);
+            box.checked = selected ? selected.includes(item.id) : !tribute || item.id === 'single';
             const label = document.createElement('label');
             label.append(box, ' ' + item.name);
             pool.append(label);
@@ -2737,7 +2752,6 @@
           inputs.audience.value = rule?.audience ?? 'all';
           inputs.low.value = rule?.min ?? 1;
           inputs.high.value = rule?.max ?? '';
-          inputs.copies.value = rule?.copies ?? 1;
           inputs.unit.value = rule?.unit ?? 'diamond';
           inputs.kind.value = rule?.match === 'price' ? 'price' : rule?.match === 'fallback' ? 'other' : rule?.type ?? 'like';
           inputs.actionType.value = rule?.action ?? 'ambient';
@@ -2748,7 +2762,7 @@
           inputs.match.value = rule?.match === 'contains' ? 'contains' : 'equals';
           updateTrigger();
           updatePool(rule?.pool);
-          $('choosePool').open = false;
+          $('choosePool').open = inputs.actionType.value === 'tribute';
           ruleNote('');
           editor.scrollIntoView({block: 'nearest'});
           inputs.kind.focus();
@@ -2769,7 +2783,7 @@
           const rule = {
             id: editing?.id ?? Date.now().toString(36), enabled: editing?.enabled ?? true, type,
             audience: type === 'follow' ? 'all' : inputs.audience.value,
-            ...(price ? { unit: inputs.unit.value, min: Number(inputs.low.value), max: Number(inputs.high.value) || null, copies: Number(inputs.copies.value) } : {}),
+            ...(price ? { unit: inputs.unit.value, min: Number(inputs.low.value), max: Number(inputs.high.value) || null, copies: 1 } : {}),
             words: inputs.words.disabled ? [] : inputs.words.value.normalize('NFKC').split(',').map(w => w.trim()),
             every: inputs.every.disabled ? 1 : Number(inputs.every.value), match: price ? 'price' : other ? 'fallback' : inputs.match.value,
             action: inputs.actionType.value, mode: inputs.mode.value, cooldown: Number(inputs.cooldown.value),
@@ -2798,6 +2812,7 @@
           if (kind === 'gift') void refreshLibrary();
           $('targetNote').textContent = kind === 'chat'
             ? '勾选审核后，先匹配触发词，未命中再由 AI 判断'
+            : kind === 'gift' ? '仅本地演出 · 赠言审核未通过时仍致谢'
             : kind === 'follow' ? '同一编号本场只计一次，不会操作平台账号'
             : (simMode.value === 'demo' ? '示例单独计数' : '计入直播进度') + ' · 长按可连发，不向平台点赞或送礼';
         }
@@ -2879,10 +2894,12 @@
           const price = type === 'gift' && $('simPrice').value ? Number($('simPrice').value) : undefined;
           const unit = $('simUnit').value;
           const following = simFollowing();
+          const nickname = type === 'gift' ? $('giftUser').value.trim() : undefined;
+          const note = type === 'gift' ? $('giftNote').value.trim() : undefined;
           const tail = run.pending.at(-1);
-          if (type !== 'follow' && tail?.type === type && tail.price === price && tail.unit === unit && tail.following === following && tail.name === name && tail.count + count <= 1000000) {
+          if (type !== 'follow' && tail?.type === type && tail.nickname === nickname && tail.note === note && tail.price === price && tail.unit === unit && tail.following === following && tail.name === name && tail.count + count <= 1000000) {
             tail.count += count;
-          } else if (run.pending.length < 30) run.pending.push({ type, count, name, price, unit, following, actor });
+          } else if (run.pending.length < 30) run.pending.push({ type, count, name, price, unit, following, actor, ...(type === 'gift' ? { nickname, note } : {}) });
           else { simResult.textContent = '请求过多，请稍后再试'; return; }
           void flushSimulation(run);
         }
