@@ -1,3 +1,4 @@
+import { LIKE_SHELL_LIMIT } from '../shared/ambient.mjs';
 import { validateRules, createSession, describe } from './interactions.mjs';
 import { countdownPresets, createNewYear, program } from './new-year.mjs';
 import { planBlessings } from './blessing.mjs';
@@ -455,6 +456,11 @@ let session = createSession();
 let lastInteraction = false;
 let unavailable = new Set();
 const shells = [];
+let pulseGeneration = 0;
+function clearPulses() {
+  shells.length = 0;
+  pulseGeneration++;
+}
 let pendingPulse;
 const eventTypes = () => ['like', 'gift'].filter(type => interactions.rules.some(r => r.enabled && r.type === type));
 function hints() {
@@ -465,7 +471,7 @@ function resetSession(failed = []) {
   unavailable = new Set(failed);
   lastInteraction = false;
   session = createSession();
-  shells.length = 0;
+  clearPulses();
   state.shows = state.shows.filter(item => item.source !== 'interaction');
   broadcastState();
 }
@@ -547,7 +553,7 @@ function interact(event, { rules, run } = playbackRules()) {
   const result = run.process(rules, event, (rule, id) => {
     if (state.paused || festival.reserved(9)) return '暂停或倒计时留场';
     if (rule.action === 'ambient') {
-      if (shells.length >= 12) return '密集触发已合并';
+      if (shells.length >= (rule.type === 'like' ? LIKE_SHELL_LIMIT : 12)) return '密集触发已合并';
       shells.push(id);
     } else {
       if (state.shows.filter(item => item.source === 'interaction').length >= 2) return '互动特效已满';
@@ -602,7 +608,7 @@ function statePayload() {
     nowPlaying: publicRequest(state.nowPlaying),
     queue: state.queue.map(publicRequest),
     shows: state.shows.map(publicRequest),
-    interactions, demoRules, hints: hints(),
+    interactions, demoRules, pulseGeneration, hints: hints(),
     showCatalog: SHOWS,
     ambientStyleCatalog: AMBIENT_STYLE_CATALOG,
     sfxCatalog: SFX_CATALOG,
@@ -796,6 +802,7 @@ function applyControl(body) {
       broadcast({ type: 'play' });
       break;
     case 'pause':
+      clearPulses();
       state.paused = true;
       if (state.nowPlaying) state.nowPlaying.restartPending = true;
       break;
@@ -806,6 +813,7 @@ function applyControl(body) {
       skipShow();
       return { ok: true };
     case 'clear':
+      clearPulses();
       state.queue = [];
       state.shows = [];
       break;
@@ -1171,6 +1179,7 @@ async function handleApi(req, res, url) {
         if (next.rules.some(r => JSON.stringify(r) === JSON.stringify(old))) continue;
         session.counts.delete(old.id);
         session.last.delete(old.id);
+        session.bags.delete(old.id);
       }
       if (JSON.stringify(next.rules) !== JSON.stringify(interactions.rules)) rehearsals.clear();
       interactions = next;

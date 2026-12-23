@@ -1,3 +1,4 @@
+import { LIKE_SHELL_LIMIT } from '../../shared/ambient.mjs';
 import { CountdownScene, type Festival } from './new-year';
 import './live.css';
 import { AmbientFireworks } from './ambient-fireworks';
@@ -63,6 +64,7 @@ interface LiveState {
   textFont: string;
   mainBrightness: number;
   ambientBrightness: number;
+  pulseGeneration?: number;
   ambientCount: number;
   ambientInterval: number;
   ambientStyles: string[];
@@ -283,14 +285,14 @@ window.setInterval(() => { hintIndex++; updateHint(); }, 5000);
 function receivePulse(styles: string[]): void {
   if (!styles.length || preview || festivalScene || state.paused || reserving(9)) return;
   // Bound both backlog and launch rate. Totals are maintained before sampling on the server.
-  pendingStyles.push(...styles.slice(0, Math.max(0, 10 - pendingStyles.length)));
+  pendingStyles.push(...styles.slice(0, Math.max(0, LIKE_SHELL_LIMIT - pendingStyles.length)));
   ambientUntil = performance.now() + 7500;
   syncAmbient();
 }
 
 function syncAmbient(): void {
   if (festivalScene || state.paused) return;
-  if (state.warmup?.ambient !== true && performance.now() >= ambientUntil) {
+  if (state.warmup?.ambient !== true && !pendingStyles.length && performance.now() >= ambientUntil) {
     pendingStyles.length = 0;
     ambientLoad = null;
     if (ambientSim.ambient) {
@@ -517,6 +519,9 @@ function applyState(next: LiveState): void {
     void calibrate().then(syncFestival);
   }
   if (!calibrated && next.serverNow) clock = next.serverNow - performance.now();
+  if (next.pulseGeneration !== undefined && next.pulseGeneration !== state.pulseGeneration) {
+    pendingStyles.length = 0;
+  }
   const wasPaused = state.paused;
   state = {
     ...state,
@@ -620,9 +625,14 @@ function tick(now: number): void {
   if (ambientSim.hasEffects) ambientSim.update(delta);
   if (ambientSim.ambient) {
     const aspect = stageAspect();
-    if (pendingStyles.length && now - lastShell >= (reducedMotion ? 400 : currentSpec ? 250 : 140)) {
+    // Pace long bursts without spawning hundreds of particle systems in one frame.
+    if (pendingStyles.length && reserving(9)) pendingStyles.length = 0;
+    const dense = pendingStyles.length > 10;
+    const interval = reducedMotion ? 400 : currentSpec ? (dense ? 180 : 250) : (dense ? 85 : 140);
+    if (pendingStyles.length && now - lastShell >= interval) {
       ambient.launch(ambientSim, aspect, 0, pendingStyles.shift());
       lastShell = now;
+      ambientUntil = now + 7500;
     }
     if (state.warmup?.ambient && now - lastShell > 500) ambient.update(ambientSim, aspect);
     if (!state.warmup?.ambient && now >= ambientUntil) syncAmbient();

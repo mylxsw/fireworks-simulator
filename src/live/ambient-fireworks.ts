@@ -1,3 +1,4 @@
+import { StyleBag } from '../../shared/ambient.mjs';
 import {
   AMBIENT_STYLE_BY_ID,
   AMBIENT_STYLE_IDS,
@@ -13,14 +14,12 @@ export class AmbientFireworks {
   private nextLaunch = 0;
   private slot = 0;
   private colorIndex = 0;
-  private styleBag: string[] = [];
-  private stylePoolKey = '';
+  private styleBag = new StyleBag();
 
   reset(): void {
     this.nextLaunch = 0;
     this.slot = Math.floor(Math.random() * 12);
     this.colorIndex = Math.floor(Math.random() * PALETTE.length);
-    this.styleBag = [];
   }
 
   update(sim: ShowSimulation, aspect: number): void {
@@ -58,18 +57,7 @@ export class AmbientFireworks {
   private pickStyle(): string {
     const allowed = this.styles.filter((id) => AMBIENT_STYLE_BY_ID.has(id));
     const pool = allowed.length ? allowed : AMBIENT_STYLE_IDS;
-    const key = pool.join('|');
-    if (key !== this.stylePoolKey) {
-      this.stylePoolKey = key;
-      this.styleBag = [];
-    }
-    if (!this.styleBag.length) {
-      this.styleBag = [...pool];
-      for (let i = this.styleBag.length - 1; i > 0; i -= 1) {
-        const j = Math.floor(Math.random() * (i + 1));
-        [this.styleBag[i], this.styleBag[j]] = [this.styleBag[j], this.styleBag[i]];
-      }
-    }
-    return this.styleBag.pop() ?? pool[0];
+    this.styleBag.peek(pool);
+    return this.styleBag.take();
   }
 }

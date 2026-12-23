@@ -1,3 +1,5 @@
+import { LIKE_SHELL_LIMIT, StyleBag } from '../shared/ambient.mjs';
+
 // Rules are persisted. Counts, cooldowns and delivery buffers belong to one session.
 export function validateRules(config, catalog, blocked) {
   if (!config || Object.keys(config).some(key => !['visible', 'rules'].includes(key)) || typeof config.visible !== 'boolean' || !Array.isArray(config.rules) || config.rules.length > 40) return false;
@@ -31,6 +33,7 @@ export function describe(r, catalog, count = 0) {
 }
 
 export function createSession() {
+  const bags = new Map();
   const counts = new Map(), last = new Map(), groups = new Map();
   function delta(event, now) {
     if (!event.group || event.type !== 'gift') return event.count;
@@ -59,10 +62,14 @@ export function createSession() {
       const times = Math.floor(total / r.every);
       if (!times) { notes.add('累计 ' + total + '/' + r.every); continue; }
       if (now - (last.get(r.id) ?? -Infinity) < r.cooldown * 1000) { notes.add('冷却中'); continue; }
-      const n = Math.min(r.cooldown ? 1 : times, r.action === 'ambient' ? 12 : 2);
+      const limit = r.action === 'show' ? 2 : r.type === 'like' ? LIKE_SHELL_LIMIT : 12;
+      const n = Math.min(r.cooldown ? 1 : times, limit);
+      if (r.action === 'ambient' && !bags.has(r.id)) bags.set(r.id, new StyleBag());
+      const bag = bags.get(r.id);
       for (let i = 0; i < n; i++) {
-        const failure = emit(r, r.pool[Math.floor(Math.random() * r.pool.length)]);
+        const failure = emit(r, bag?.peek(r.pool) ?? r.pool[Math.floor(Math.random() * r.pool.length)]);
         if (failure) { notes.add(failure); break; }
+        bag?.take();
         last.set(r.id, now);
         fired++;
       }
@@ -71,5 +78,5 @@ export function createSession() {
     return matched ? { ok: true, interaction: true, matched, fired,
       message: ['命中 ' + matched + ' 条规则，触发 ' + fired + ' 次', ...notes].join(' · ') } : null;
   }
-  return { counts, last, process };
+  return { counts, last, bags, process };
 }

@@ -11,8 +11,8 @@ test('like milestones count all deltas while limiting bursts and keeping the rem
   const run = createSession();
   const log = [];
   const emit = (_, id) => { log.push(id); };
-  assert.equal(run.process([like, reward], { type: 'like', count: 99 }, emit).fired, 12);
-  assert.equal(run.process([like, reward], { type: 'like', count: 204 }, emit).fired, 14);
+  assert.equal(run.process([like, reward], { type: 'like', count: 99 }, emit).fired, 99);
+  assert.equal(run.process([like, reward], { type: 'like', count: 204 }, emit).fired, 206);
   assert.equal(run.counts.get('b'), 3);
   assert.equal(log.filter(id => id === 'tree').length, 2);
   assert.equal(createSession().counts.size, 0);
@@ -45,4 +45,42 @@ test('chat matching consumes cooldown hits, rejects invalid rules and honors swi
   assert.ok(!valid([rule, like]));
   assert.ok(!valid([{ ...rule, words: ['禁用'] }]));
   assert.ok(!valid([{ ...rule, pool: ['tree'] }]));
+});
+
+test('like shells shuffle across events, cap at 500 and keep all milestone counts', () => {
+  const pool = ['crown', 'peony', 'ring', 'willow', 'crackle', 'triple', 'palm'];
+  for (let size = 1; size <= pool.length; size++) {
+    const run = createSession();
+    const styles = pool.slice(0, size);
+    const rules = [{ ...like, pool: styles }, reward];
+    const log = [];
+    const send = count => run.process(rules, { type: 'like', count }, (rule, id) => {
+      if (rule.action === 'ambient') log.push(id);
+    });
+    send(1);
+    send(9);
+    assert.equal(send(500).fired, 502);
+    assert.equal(send(1000000).fired, 502);
+    assert.equal(run.counts.get('b'), 10);
+    assert.equal(log.length, 1010);
+    for (let i = 0; i < log.length; i += size) {
+      const round = log.slice(i, i + size);
+      assert.equal(new Set(round).size, round.length);
+      assert.ok(round.every(id => styles.includes(id)));
+    }
+    const gap = Math.floor(size / 2);
+    for (let i = gap; i < log.length; i++) assert.ok(!log.slice(i - gap, i).includes(log[i]));
+  }
+});
+
+test('a refused shell stays available and a changed pool discards old selections', () => {
+  const run = createSession();
+  const rule = { ...like, pool: ['ring', 'palm'] };
+  const attempts = [];
+  for (const reason of ['暂停', null, null]) {
+    run.process([rule], { type: 'like', count: 1 }, (_, id) => { attempts.push(id); return reason; });
+  }
+  assert.equal(attempts[0], attempts[1]);
+  assert.notEqual(attempts[1], attempts[2]);
+  run.process([{ ...rule, pool: ['willow'] }], { type: 'like', count: 1 }, (_, id) => assert.equal(id, 'willow'));
 });
