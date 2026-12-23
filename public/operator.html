@@ -1461,7 +1461,7 @@
                   <div id="giftAction" hidden>
                     <div class="rule-line"><strong>送礼</strong><output id="giftTotal">0</output></div>
                     <select id="simGift" aria-label="选择礼物"></select>
-                    <input class="input" id="customGift" placeholder="礼物名称或 ID" aria-label="自定义礼物" maxlength="40" hidden>
+                    <input class="input" id="customGift" list="giftOptions" placeholder="礼物名称或 ID" aria-label="自定义礼物" maxlength="128" hidden>
                     <div class="rule-grid">
                       <button data-repeat="gift">送 1 个</button><button data-gift="10">连送 10</button>
                     </div>
@@ -1724,19 +1724,22 @@
               <div class="tab-panel" id="panel-rules" role="tabpanel" aria-labelledby="tab-rules" hidden>
                 <div class="rule-line">
                   <label><input id="guideToggle" type="checkbox"> 直播画面轮播玩法</label>
+                  <button id="addStarters" hidden>补充预设（默认关闭）</button>
                   <button class="accent" id="newRule">＋ 添加规则</button>
                 </div>
-                <p class="hint">各条规则独立累计。新增点赞或礼物类型后，需重新开始接收才能订阅。</p>
+                <p class="hint">礼物需先在抖音后台配置。首次启用点赞或礼物后，重新开始接收。</p>
                 <div id="ruleList"></div>
                 <form id="ruleEditor" hidden>
                   <div class="rule-grid">
                     <label class="field"><span>观众行为</span><select name="kind">
-                      <option value="like">点赞</option><option value="gift">送礼</option><option value="chat">发弹幕</option>
+                      <option value="like">点赞</option><option value="gift">送礼</option><option value="other">其他礼物</option><option value="chat">发弹幕</option>
                     </select></label>
                     <label class="field"><span>每累计（全场）</span><input class="input" name="every" type="number" min="1" max="1000000" required></label>
                     <label class="field"><span>匹配方式</span><select name="match"><option value="equals">完全相同</option><option value="contains">包含关键词</option></select></label>
                   </div>
                   <label class="field"><span id="wordsLabel"></span><input class="input" name="words" required></label>
+                  <datalist id="giftOptions"></datalist>
+                  <p class="hint" id="fallbackNote" hidden>仅未命中已启用礼物规则时，放小烟花。</p>
                   <div class="rule-grid">
                     <label class="field"><span>播放动作</span><select name="actionType"><option value="ambient">背景烟花</option><option value="show">特效烟花</option></select></label>
                     <label class="field"><span>形态</span><select name="mode"><option value="full">完整演出</option><option value="single">单发</option></select></label>
@@ -2554,6 +2557,13 @@
             simMode.value = config.rules.some(r => r.enabled) ? 'custom' : 'demo';
             simOptions();
           }
+          $('giftOptions').replaceChildren(...state.giftOptions.map(name => new Option(name, name)));
+          const missing = state.starterRules.filter(r => !config.rules.some(old => old.id === r.id ||
+            (old.type === r.type && (r.type === 'like' ? old.every === r.every :
+              r.match === 'fallback' ? old.match === 'fallback' : old.words.includes(r.words[0])))));
+          $('addStarters').hidden = !missing.length || config.rules.length + missing.length > 40;
+          $('addStarters').onclick = () => saveRules({ ...config,
+            rules: [...config.rules, ...missing.map(r => ({ ...r, enabled: false }))] }, config);
           $('guideToggle').checked = config.visible;
           const list = $('ruleList');
           list.replaceChildren();
@@ -2566,7 +2576,7 @@
             const title = document.createElement('button');
             const names = choices(r.action).filter(x => r.pool.includes(x.id)).map(x => x.name);
             const trigger = r.type === 'chat' ? (r.match === 'equals' ? '发送 ' : '包含 ') + r.words.join(' / ')
-              : r.type === 'gift' ? r.words[0] + ' × ' + r.every : '每 ' + r.every + ' 赞';
+              : r.match === 'fallback' ? '其他礼物' : r.type === 'gift' ? r.words[0] + ' × ' + r.every : '每 ' + r.every + ' 赞';
             title.textContent = trigger + ' → ' + (names.length > 1 ? '随机' + (r.action === 'show' ? '特效' : '小烟花') : names[0]);
             title.title = '编辑 · ' + names.join('、') + ' · 冷却 ' + r.cooldown + ' 秒';
             title.setAttribute('aria-label', '编辑 ' + title.textContent);
@@ -2604,7 +2614,16 @@
         $('guideToggle').onchange = e => saveRules({ ...state.interactions, visible: e.target.checked }, state.interactions);
         function updateTrigger() {
           const kind = inputs.kind.value;
-          for (const [field, disabled] of [[inputs.words, kind === 'like'], [inputs.match, kind !== 'chat'], [inputs.every, kind === 'chat']]) {
+          const other = kind === 'other';
+          $('fallbackNote').hidden = !other;
+          inputs.actionType.disabled = other;
+          if (other && inputs.actionType.value !== 'ambient') {
+            inputs.actionType.value = 'ambient';
+            updatePool();
+          }
+          if (kind === 'gift') inputs.words.setAttribute('list', 'giftOptions');
+          else inputs.words.removeAttribute('list');
+          for (const [field, disabled] of [[inputs.words, kind === 'like' || other], [inputs.match, kind !== 'chat'], [inputs.every, kind === 'chat' || other]]) {
             field.disabled = field.parentElement.hidden = disabled;
           }
           $('wordsLabel').textContent = kind === 'gift' ? '礼物名称或平台 ID' : '关键词（多个用逗号分隔）';
@@ -2627,13 +2646,13 @@
           editing = rule;
           baseConfig = state.interactions;
           editor.hidden = false;
-          inputs.kind.value = rule?.type ?? 'like';
+          inputs.kind.value = rule?.match === 'fallback' ? 'other' : rule?.type ?? 'like';
           inputs.actionType.value = rule?.action ?? 'ambient';
           inputs.words.value = rule?.words.join('，') ?? '';
           inputs.every.value = rule?.every ?? 1;
           inputs.cooldown.value = rule?.cooldown ?? 0;
           inputs.mode.value = rule?.mode ?? 'full';
-          inputs.match.value = rule?.match ?? 'equals';
+          inputs.match.value = rule?.match === 'contains' ? 'contains' : 'equals';
           updateTrigger();
           updatePool(rule?.pool);
           $('choosePool').open = false;
@@ -2650,11 +2669,12 @@
         inputs.actionType.onchange = () => updatePool();
         editor.onsubmit = event => {
           event.preventDefault();
-          const type = inputs.kind.value;
+          const other = inputs.kind.value === 'other';
+          const type = other ? 'gift' : inputs.kind.value;
           const rule = {
             id: editing?.id ?? Date.now().toString(36), enabled: editing?.enabled ?? true, type,
-            words: type === 'like' ? [] : inputs.words.value.normalize('NFKC').split(',').map(w => w.trim()),
-            every: type === 'chat' ? 1 : Number(inputs.every.value), match: inputs.match.value,
+            words: type === 'like' || other ? [] : inputs.words.value.normalize('NFKC').split(',').map(w => w.trim()),
+            every: type === 'chat' || other ? 1 : Number(inputs.every.value), match: other ? 'fallback' : inputs.match.value,
             action: inputs.actionType.value, mode: inputs.mode.value, cooldown: Number(inputs.cooldown.value),
             pool: [...$('rulePool').querySelectorAll('input:checked')].map(box => box.value),
           };
@@ -2701,7 +2721,7 @@
         }
         function simOptions() {
           const rules = (simMode.value === 'demo' ? state.demoRules : state.interactions.rules).filter(r => r.enabled);
-          const gifts = new Set(rules.filter(r => r.type === 'gift').map(r => r.words[0]));
+          const gifts = new Set(rules.filter(r => r.type === 'gift' && r.words.length).map(r => r.words[0]));
           simGift.replaceChildren(...[...gifts].map(name => new Option(name, name)), new Option('自定义礼物', ''));
           $('customGift').hidden = !!simGift.value;
           $('simWords').replaceChildren();

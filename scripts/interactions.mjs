@@ -4,6 +4,7 @@ import { LIKE_SHELL_LIMIT, StyleBag } from '../shared/ambient.mjs';
 export function validateRules(config, catalog, blocked) {
   if (!config || Object.keys(config).some(key => !['visible', 'rules'].includes(key)) || typeof config.visible !== 'boolean' || !Array.isArray(config.rules) || config.rules.length > 40) return false;
   const ids = new Set();
+  let fallback = false;
   for (const r of config.rules) {
     if (!r || Object.keys(r).some(key => !['id', 'type', 'enabled', 'every', 'cooldown', 'action', 'mode', 'pool', 'match', 'words'].includes(key)) ||
         typeof r.id !== 'string' || !/^[\w-]{1,64}$/.test(r.id) || ids.has(r.id) ||
@@ -13,11 +14,15 @@ export function validateRules(config, catalog, blocked) {
         !['ambient', 'show'].includes(r.action) || !['single', 'full'].includes(r.mode) ||
         !Array.isArray(r.pool) || !r.pool.length || new Set(r.pool).size !== r.pool.length ||
         !r.pool.every(id => catalog[r.action].some(item => item.id === id)) ||
-        !['equals', 'contains'].includes(r.match) || !Array.isArray(r.words) ||
+        !['equals', 'contains', 'fallback'].includes(r.match) || !Array.isArray(r.words) ||
         r.words.length > 10 || !r.words.every(w => typeof w === 'string' && w.trim() === w &&
-          w.length > 0 && w.length <= 40 && !blocked(w)) ||
-        (r.type === 'gift' && r.words.length !== 1) ||
+          w.length > 0 && w.length <= (r.type === 'gift' ? 128 : 40) && !blocked(w)) ||
+        (r.type === 'gift' && r.words.length !== (r.match === 'fallback' ? 0 : 1)) ||
         (r.type === 'chat' && (!r.words.length || r.every !== 1))) return false;
+    if (r.match === 'fallback') {
+      if (fallback || r.type !== 'gift' || r.action !== 'ambient' || r.every !== 1) return false;
+      fallback = true;
+    }
     ids.add(r.id);
   }
   return true;
@@ -25,6 +30,7 @@ export function validateRules(config, catalog, blocked) {
 
 export function describe(r, catalog, count = 0) {
   const trigger = r.type === 'like' ? (r.every === 1 ? '点赞' : '每累计 ' + r.every + ' 赞')
+    : r.match === 'fallback' ? '其他礼物'
     : r.type === 'gift' ? '送出 ' + r.words[0] + ' × ' + r.every
     : (r.match === 'contains' ? '弹幕包含 ' : '发送 ') + r.words.join(' / ');
   const action = r.pool.length > 1 ? (r.action === 'show' ? '随机特效' : '随机小烟花')
@@ -48,6 +54,12 @@ export function createSession() {
   }
   function process(rules, event, emit, now = Date.now()) {
     if (!Number.isSafeInteger(event.count) || event.count <= 0 || event.count > 1000000) return null;
+    const gift = event.type === 'gift';
+    if (gift && !event.giftId && !event.name) return null;
+    const exact = r => r.enabled && r.type === 'gift' && r.match !== 'fallback' &&
+      (r.words[0] === event.giftId || r.words[0] === event.name);
+    // A threshold, cooldown or full queue never turns a known gift into a fallback.
+    const specific = gift && rules.some(exact);
     const amount = delta(event, now);
     if (!amount) return null;
     let matched = 0, fired = 0;
@@ -55,7 +67,7 @@ export function createSession() {
     for (const r of rules) {
       if (!r.enabled || r.type !== event.type) continue;
       if (r.type === 'chat' && !r.words.some(w => r.match === 'equals' ? event.text === w : event.text.includes(w))) continue;
-      if (r.type === 'gift' && ![event.giftId, event.name].includes(r.words[0])) continue;
+      if (gift && (specific ? !exact(r) : r.match !== 'fallback')) continue;
       matched++;
       const total = (counts.get(r.id) || 0) + amount;
       counts.set(r.id, total % r.every);

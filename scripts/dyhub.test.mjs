@@ -563,7 +563,7 @@ test('live server switches modes and ingests signed dyhub webhooks end to end', 
     roomId: ROOM_ID,
     url: `${publicUrl}${DYHUB_CALLBACK_PATH}`,
     secret: pushSecret,
-    types: ['chat', 'roomStatus'],
+    types: ['chat', 'roomStatus', 'like'],
   });
 
   const sendEvent = async (payload, secret = pushSecret) => {

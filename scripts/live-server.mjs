@@ -447,10 +447,25 @@ restoreOperator();
 const ruleFile = resolve(DATA_DIR, 'interactions.json');
 const catalog = { ambient: AMBIENT_STYLE_CATALOG, show: SHOWS };
 const blocked = text => BLOCKLIST.some(word => text.includes(word));
+// Official regular gifts only. DyHub has its own IDs and supplies giftName.
+const giftNames = new Map(Object.entries(JSON.parse(readFileSync(resolve(ROOT, 'shared', 'douyin-gifts.json'), 'utf8'))));
+const starterRules = [
+  { id: 'likes', type: 'like', action: 'ambient', pool: AMBIENT_STYLE_IDS },
+  { id: 'hundred', type: 'like', every: 100, pool: ['sphere-bloom'], cooldown: 10 },
+  { id: 'butterfly', type: 'chat', words: ['蝴蝶'], action: 'ambient', pool: ['butterfly'] },
+  { id: 'snow', type: 'chat', words: ['下雪啦'], action: 'ambient', pool: ['snow'] },
+  { id: 'wand', type: 'gift', words: ['仙女棒'], action: 'ambient', pool: ['spiral'] },
+  { id: 'donut', type: 'gift', words: ['甜甜圈'], action: 'ambient', pool: ['ring'] },
+  { id: 'energy', type: 'gift', words: ['能量电池'], pool: ['phoenix'] },
+  { id: 'love', type: 'gift', words: ['爱的爆炸'], pool: ['heart-deluxe'] },
+  { id: 'other', type: 'gift', match: 'fallback', action: 'ambient', pool: ['peony'] },
+].map(rule => ({ enabled: rule.type !== 'gift', action: 'show', mode: 'single', every: 1,
+  cooldown: 0, match: 'equals', words: [], ...rule })).filter(rule => !rule.words.some(blocked));
 const savedRules = readConfig(ruleFile, '互动规则');
 let interactions = { visible: true, rules: [] };
 if (validateRules(savedRules, catalog, blocked)) interactions = savedRules;
 else if (existsSync(ruleFile)) warnConfig('互动规则');
+else interactions.rules = starterRules;
 
 let session = createSession();
 let lastInteraction = false;
@@ -464,8 +479,10 @@ function clearPulses() {
 let pendingPulse;
 const eventTypes = () => ['like', 'gift'].filter(type => interactions.rules.some(r => r.enabled && r.type === type));
 function hints() {
-  return interactions.visible ? interactions.rules.filter(r => r.enabled && !unavailable.has(r.type))
-    .map(r => describe(r, catalog, session.counts.get(r.id))) : [];
+  return interactions.visible ? interactions.rules.filter(r => r.enabled && !unavailable.has(r.type) &&
+    r.match !== 'fallback' && !(r.type === 'gift' && r.words[0].length > 40 && !giftNames.has(r.words[0])))
+    .map(r => describe(r.type === 'gift' && giftNames.has(r.words[0]) ? { ...r, words: [giftNames.get(r.words[0])] } : r,
+      catalog, session.counts.get(r.id))) : [];
 }
 function resetSession(failed = []) {
   unavailable = new Set(failed);
@@ -608,7 +625,7 @@ function statePayload() {
     nowPlaying: publicRequest(state.nowPlaying),
     queue: state.queue.map(publicRequest),
     shows: state.shows.map(publicRequest),
-    interactions, demoRules, pulseGeneration, hints: hints(),
+    interactions, demoRules, starterRules, giftOptions: [...giftNames.values()], pulseGeneration, hints: hints(),
     showCatalog: SHOWS,
     ambientStyleCatalog: AMBIENT_STYLE_CATALOG,
     sfxCatalog: SFX_CATALOG,
@@ -919,7 +936,9 @@ function admitAudience({ user, text, userId }, receivedAt) {
 const douyin = createDouyinService({
   env: process.env,
   onComment: admitAudience,
-  onInteraction: interact, eventTypes, onSession: resetSession,
+  onInteraction: event => interact(event.type === 'gift'
+    ? { ...event, name: giftNames.get(event.giftId) ?? event.name } : event),
+  eventTypes, onSession: resetSession,
   matchesCommand: matchesDanmaku,
 });
 
@@ -1146,10 +1165,10 @@ async function handleApi(req, res, url) {
     try {
       const { type, count, name, demoRun } = await readJson(req);
       if (!['like', 'gift'].includes(type) || !Number.isSafeInteger(count) || count < 1 || count > 1000000 ||
-          (type === 'gift' && (typeof name !== 'string' || !name.trim() || name.length > 40))) {
+          (type === 'gift' && (typeof name !== 'string' || !name.trim() || name.length > 128))) {
         return respondJson(res, 400, { ok: false, reason: '请检查互动类型、数量或礼物' });
       }
-      const event = { type, count, name, giftId: name };
+      const event = { type, count, name: giftNames.get(name) ?? name, giftId: name };
       const playback = playbackRules(demoRun);
       const result = interact(event, playback);
       return respondJson(res, 200, { ...(result ?? { ok: true, message: '未命中可用规则' }),

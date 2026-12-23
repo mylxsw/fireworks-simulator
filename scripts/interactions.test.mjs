@@ -85,3 +85,23 @@ test('a refused shell stays available and a changed pool discards old selections
   assert.notEqual(attempts[1], attempts[2]);
   run.process([{ ...rule, pool: ['willow'] }], { type: 'like', count: 1 }, (_, id) => assert.equal(id, 'willow'));
 });
+
+test('gift fallback only covers unmatched gifts, never thresholds, cooldowns or failed delivery', () => {
+  const other = { ...like, type: 'gift', match: 'fallback' };
+  const gift = { ...other, id: 'gift', words: ['仙女棒'], match: 'equals', every: 2, cooldown: 10 };
+  const valid = rules => validateRules({ visible: true, rules }, catalog, () => false);
+  assert.ok(valid([other, gift]));
+  assert.ok(valid([{ ...gift, words: ['x'.repeat(60)] }]));
+  assert.ok(!valid([other, { ...other, id: 'dup' }]));
+  assert.ok(!valid([{ ...other, action: 'show', pool: ['tree'] }]));
+  const session = createSession();
+  const send = (name, count, rules = [other, gift], fail) =>
+    session.process(rules, { type: 'gift', name, count }, () => fail, 1000);
+  assert.equal(send('仙女棒', 1).fired, 0);
+  assert.equal(send('仙女棒', 1, undefined, '满').fired, 0);
+  assert.equal(send('仙女棒', 2).fired, 1);
+  assert.equal(send('仙女棒', 2).fired, 0);
+  assert.equal(send('其他', 1).fired, 1);
+  assert.equal(send('其他', 1, [gift]), null);
+  assert.equal(send('', 1), null);
+});
