@@ -494,10 +494,7 @@ async function simulate(body) {
   const demo = body.demo === true;
   const rules = demo ? demoRules : interactions.rules;
   const id = (demo ? 'demo:' : 'custom:') + key;
-  const run = rehearsals.get(id) ?? createSession();
-  rehearsals.delete(id);
-  if (rehearsals.size >= 64) rehearsals.delete(rehearsals.keys().next().value);
-  rehearsals.set(id, run);
+  const run = sessionFor(id);
   const text = normalizeDanmakuInput(event.text);
   if (event.type === 'chat' && (!text || blocked(text) || Array.from(text).length > 600)) {
     return { ok: false, reason: '弹幕为空、过长或包含屏蔽词' };
@@ -526,14 +523,28 @@ async function simulate(body) {
   return { ...(result ?? { ok: true, message: samples.length ? 'AI 审核通过 · 仅预览' : '未命中规则' }), samples, progress };
 }
 
-function interact(event) {
-  if (unavailable.has(event.type)) return null;
+function sessionFor(id) {
+  const run = rehearsals.get(id) ?? createSession();
+  rehearsals.delete(id);
+  if (rehearsals.size >= 64) rehearsals.delete(rehearsals.keys().next().value);
+  rehearsals.set(id, run);
+  return run;
+}
+
+function playbackRules(demoRun) {
+  if (demoRun === undefined) return { rules: interactions.rules, run: session };
+  if (typeof demoRun !== 'string' || !/^[\w-]{1,64}$/.test(demoRun)) throw new Error('模拟请求无效');
+  return { rules: demoRules, run: sessionFor('play:' + demoRun) };
+}
+
+function interact(event, { rules, run } = playbackRules()) {
+  if (run === session && unavailable.has(event.type)) return null;
   if (event.type === 'chat') {
     const text = normalizeDanmakuInput(event.text);
     if (!text || blocked(text) || Array.from(text).length > 600) return null;
     event = { type: 'chat', text, count: 1 };
   }
-  const result = session.process(interactions.rules, event, (rule, id) => {
+  const result = run.process(rules, event, (rule, id) => {
     if (state.paused || festival.reserved(9)) return '暂停或倒计时留场';
     if (rule.action === 'ambient') {
       if (shells.length >= 12) return '密集触发已合并';
@@ -1125,16 +1136,17 @@ async function handleApi(req, res, url) {
   // Separate endpoint: preview requests cannot be promoted by a mode flag.
   if (pathname === '/api/live/trigger' && req.method === 'POST') {
     try {
-      const { type, count, name } = await readJson(req);
+      const { type, count, name, demoRun } = await readJson(req);
       if (!['like', 'gift'].includes(type) || !Number.isSafeInteger(count) || count < 1 || count > 1000000 ||
           (type === 'gift' && (typeof name !== 'string' || !name.trim() || name.length > 40))) {
         return respondJson(res, 400, { ok: false, reason: '请检查互动类型、数量或礼物' });
       }
       const event = { type, count, name, giftId: name };
-      const result = interact(event);
+      const playback = playbackRules(demoRun);
+      const result = interact(event, playback);
       return respondJson(res, 200, { ...(result ?? { ok: true, message: '未命中可用规则' }),
-        progress: interactions.rules.filter(r => r.enabled && r.every > 1)
-          .map(r => describe(r, catalog, session.counts.get(r.id))) });
+        progress: playback.rules.filter(r => r.enabled && r.every > 1)
+          .map(r => describe(r, catalog, playback.run.counts.get(r.id))) });
     } catch {
       return respondJson(res, 400, { ok: false, reason: '互动请求无效' });
     }
@@ -1363,7 +1375,7 @@ async function handleApi(req, res, url) {
       const body = await readJson(req);
       const manual = pathname === '/api/live/manual';
       if (!manual) {
-        const hit = interact({ type: 'chat', text: body.text });
+        const hit = interact({ type: 'chat', text: body.text }, playbackRules(body.demoRun));
         if (hit) return respondJson(res, 200, hit);
         const review = await reviewDanmaku(body.text);
         if (!review.ok) return respondJson(res, 200, review);

@@ -767,6 +767,21 @@ test('live server switches modes and ingests signed dyhub webhooks end to end', 
     await api('/api/live/control', { method: 'POST', body: JSON.stringify({ action: 'remove', id: show.id }) });
   }
   assert.equal((await snapshot()).shows.length, 0);
+  // Example rules use real playback, with counters separate from viewers and dry runs.
+  assert.equal((await trigger({ ...likeTest(1), demoRun: '' })).ok, false);
+  assert.match((await trigger({ ...likeTest(1), demoRun: 'one' })).progress[0], /1\/20/);
+  assert.match((await trigger({ ...likeTest(1), demoRun: 'two' })).progress[0], /1\/20/);
+  assert.match((await snapshot()).hints[0], / 0\/100/);
+  assert.equal((await trigger({ type: 'gift', name: '星星', count: 10, demoRun: 'one' })).fired, 1);
+  const demoChat = await api('/api/live/messages', {
+    method: 'POST', body: JSON.stringify({ text: '圣诞快乐', demoRun: 'one' }),
+  });
+  assert.equal((await demoChat.json()).fired, 1);
+  const demoShows = (await snapshot()).shows;
+  assert.deepEqual(demoShows.map(item => item.show), ['phoenix', 'tree']);
+  for (const show of demoShows) {
+    await api('/api/live/control', { method: 'POST', body: JSON.stringify({ action: 'remove', id: show.id }) });
+  }
   const likes = event({ id: 'likes', type: 'like', data: { count: 78, total: 9800 } });
   await sendEvent(likes);
   await sendEvent(likes);

@@ -875,10 +875,6 @@
       #panel-sim { font-size: 12px; container-type: inline-size; }
       #panel-sim .switches, #simOptions { display: flex; gap: 4px; }
       #panel-sim .switches button[aria-pressed=true] { background: #392b20; color: var(--gold-soft); border-color: #785336; }
-      #panel-sim #liveMode[aria-pressed=true] { background: #51242a; color: #ffccc6; border-color: #bb5454; }
-      #panel-sim.live { border-color: #bb5454; }
-      #panel-sim.live #targetNote { color: var(--red); }
-      #panel-sim.live .sim-layout { grid-template-columns: 1fr; }
       #panel-sim .rule-line { flex-wrap: wrap; }
       #panel-sim .action-body { min-width: 0; }
       #panel-sim .send-fields { grid-template-columns: minmax(90px, 1fr) minmax(110px, 2fr) auto; }
@@ -890,14 +886,10 @@
       #panel-sim button:not(.primary):active { background: #764413; }
       #panel-sim button:not(.primary):disabled { opacity: .5; }
       #panel-sim output, #simProgress { color: var(--gold-soft); font-variant-numeric: tabular-nums; }
-      .sim-layout { display: grid; grid-template-columns: min(23%, 170px) minmax(0, 1fr); gap: 16px; align-items: start; }
       @container (max-width: 560px) {
         #panel-sim .send-fields { grid-template-columns: 1fr; }
-        .sim-layout { grid-template-columns: 1fr; }
-        #panel-sim #simFrame { width: 115px; justify-self: center; }
         #panel-sim .quick { display: flex; flex-wrap: wrap; }
       }
-      #simFrame { width: 100%; aspect-ratio: 9/16; border: 1px solid var(--line); border-radius: 12px; background: #03050b; }
       #simActions { border: 0; min-width: 0; margin: 0; padding: 0; }
       #simActions [data-repeat=like] { width: 100%; min-height: 38px; }
       #simBatch { display: grid; grid-template-columns: 1fr auto; gap: 4px; }
@@ -1401,13 +1393,8 @@
           <section class="card send-card" id="panel-sim" aria-labelledby="sendHeading">
             <div class="card-head">
               <h2 id="sendHeading">模拟互动</h2>
-              <div class="switches" id="destination" role="group" aria-label="发送模式">
-                <button id="previewMode" aria-pressed="true">模拟观众</button>
-                <button id="liveMode" aria-pressed="false" disabled>发送到直播</button>
-              </div>
+              <span class="hint">直接在实时画面播放</span>
             </div>
-            <div class="sim-layout">
-              <iframe id="simFrame" title="独立模拟画面"></iframe>
               <div class="action-body">
                 <div class="rule-line">
                   <div class="switches" id="actionKinds" role="group" aria-label="互动行为">
@@ -1416,17 +1403,17 @@
                     <button data-kind="gift" aria-pressed="false">礼物</button>
                   </div>
                   <div id="simOptions">
-                    <select id="simMode" aria-label="模拟规则">
+                    <select id="simMode" disabled aria-label="模拟规则">
                       <option value="custom">当前互动规则</option>
                       <option value="demo">示例规则</option>
                     </select>
-                    <button id="simReset">重置</button>
+                    <button id="simReset" hidden>重置示例</button>
                   </div>
                 </div>
-                <p class="hint" id="targetNote">独立预览，不影响直播</p>
+                <p class="hint" id="targetNote"></p>
                 <div id="chatAction">
-                  <label class="toggle" id="reviewToggle" hidden>
-                    <input type="checkbox" id="simulateAudience" autocomplete="off" />按观众规则和 AI 审核
+                  <label class="toggle" id="reviewToggle">
+                    <input type="checkbox" id="simulateAudience" checked autocomplete="off" />按观众规则和 AI 审核
                   </label>
                   <form id="sendForm">
                     <div class="send-fields">
@@ -1487,7 +1474,6 @@
                 <div id="simProgress"></div>
                 <p id="simResult" class="feedback" role="status"></p>
               </div>
-            </div>
           </section>
 
           <div class="ops-grid">
@@ -2565,8 +2551,7 @@
           const signature = JSON.stringify(config.rules);
           if (signature !== simSignature) {
             simSignature = signature;
-            $('liveMode').disabled = false;
-            simMode.value = isLive || config.rules.some(r => r.enabled) ? 'custom' : 'demo';
+            simMode.value = config.rules.some(r => r.enabled) ? 'custom' : 'demo';
             simOptions();
           }
           $('guideToggle').checked = config.visible;
@@ -2676,43 +2661,26 @@
           const rules = editing ? baseConfig.rules.map(r => r.id === editing.id ? rule : r) : [...baseConfig.rules, rule];
           void saveRules({ ...baseConfig, rules }, baseConfig);
         };
-        const simFrame = $('simFrame');
         const simMode = $('simMode');
         const simGift = $('simGift');
         const simResult = $('simResult');
-        let run, holdTimer, simSignature, simReady = false;
-        let isLive = false, kind = 'chat';
+        let run, holdTimer, simSignature;
+        let kind = 'chat';
         function chooseAction(next) {
           stopRepeating();
           kind = next;
           $('simProgress').hidden = kind === 'chat';
-          if (simReady) simResult.textContent = '';
+          simResult.textContent = '';
           for (const button of $('actionKinds').children) {
             const selected = button.dataset.kind === kind;
             button.setAttribute('aria-pressed', String(selected));
             $(button.dataset.kind + 'Action').hidden = !selected;
           }
           $('simActions').hidden = kind === 'chat';
-          $('targetNote').textContent = isLive
-            ? '将影响直播画面和累计进度，不向平台送礼或点赞'
-            : kind === 'chat' ? '仅预览 · 先匹配触发词，未命中再由 AI 审核' : '仅预览 · 长按可连续点赞或送礼';
+          $('targetNote').textContent = kind === 'chat'
+            ? '勾选审核后，先匹配触发词，未命中再由 AI 判断'
+            : (simMode.value === 'demo' ? '示例单独计数' : '计入直播进度') + ' · 长按可连发，不向平台点赞或送礼';
         }
-        function chooseMode(live) {
-          if (live === isLive) return;
-          isLive = live;
-          simulateAudience.checked = readLocal(simulationKey) === '1';
-          $('panel-sim').classList.toggle('live', live);
-          $('liveMode').setAttribute('aria-pressed', String(live));
-          $('previewMode').setAttribute('aria-pressed', String(!live));
-          $('simOptions').hidden = simFrame.hidden = live;
-          $('reviewToggle').hidden = !live;
-          simMode.value = live || state.interactions.rules.some(r => r.enabled) ? 'custom' : 'demo';
-          contentInput.value = '';
-          chooseAction(kind);
-          simOptions();
-        }
-        $('previewMode').onclick = () => chooseMode(false);
-        $('liveMode').onclick = () => chooseMode(true);
         for (const button of $('actionKinds').children) button.onclick = () => chooseAction(button.dataset.kind);
         chooseAction('chat');
         function stopRepeating() {
@@ -2721,21 +2689,15 @@
         }
         function resetSimulator() {
           stopRepeating();
-          latestSubmission++;
-          setFeedback('');
-          syncSendMode();
-          run = { live: isLive, id: Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-'),
+          if (!run) sendBtn.disabled = false;
+          run = { demoRun: simMode.value === 'demo' ? Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-') : undefined,
             like: 0, gift: 0, pending: [], busy: false };
           $('likeTotal').value = $('giftTotal').value = '0';
           $('simProgress').replaceChildren();
           simResult.textContent = '';
-          simReady = isLive;
-          $('simActions').disabled = sendBtn.disabled = !isLive;
-          simulateAudience.disabled = false;
-          if (!isLive && state.interactions) {
-            simResult.textContent = '准备预览…';
-            simFrame.src = '/live.html?simulation=1&run=' + run.id + (token ? '&token=' + encodeURIComponent(token) : '');
-          } else simFrame.removeAttribute('src');
+          $('simReset').hidden = !run.demoRun;
+          simMode.disabled = $('simActions').disabled = false;
+          chooseAction(kind);
         }
         function simOptions() {
           const rules = (simMode.value === 'demo' ? state.demoRules : state.interactions.rules).filter(r => r.enabled);
@@ -2747,7 +2709,7 @@
           for (const text of words) {
             const button = document.createElement('button');
             button.textContent = text;
-            button.onclick = () => { contentInput.value = text; if (!isLive) sendForm.requestSubmit(); else contentInput.focus(); };
+            button.onclick = () => { contentInput.value = text; contentInput.focus(); };
             $('simWords').append(button);
           }
           resetSimulator();
@@ -2755,56 +2717,42 @@
         simGift.onchange = () => { $('customGift').hidden = !!simGift.value; };
         simMode.onchange = simOptions;
         $('simReset').onclick = resetSimulator;
-        window.addEventListener('message', e => {
-          if (e.origin !== location.origin || e.source !== simFrame.contentWindow || isLive ||
-              e.data?.run !== run?.id) return;
-          if (e.data.type === 'simulation-ready') {
-            simReady = true;
-            $('simActions').disabled = sendBtn.disabled = false;
-            simResult.textContent = '';
-          } else if (e.data.type === 'simulation-full') simResult.textContent = '预览已排满，密集触发已合并';
-          else if (e.data.type === 'simulation-error') simResult.textContent = '预览加载失败，请重置';
-        });
         async function flushSimulation(current) {
           if (current.busy) return;
           current.busy = true;
           try {
             while (current === run && current.pending.length) {
               const test = current.pending.shift();
-              const data = current.live ? await ruleRequest(test, '/api/live/trigger')
-                : await ruleRequest({ test, run: current.id, demo: simMode.value === 'demo' });
+              const data = await ruleRequest({ ...test, demoRun: current.demoRun }, '/api/live/trigger');
               if (current !== run) return;
-              if (test.type !== 'chat') {
-                current[test.type] += test.count;
-                $(test.type + 'Total').value = current[test.type].toLocaleString();
-              }
+              current[test.type] += test.count;
+              $(test.type + 'Total').value = current[test.type].toLocaleString();
               $('simProgress').replaceChildren(...data.progress.map(text => {
                 const row = document.createElement('div');
                 row.textContent = text;
                 return row;
               }));
               if (kind === test.type) simResult.textContent = data.message;
-              if (!current.live && data.samples.length) simFrame.contentWindow.postMessage({ type: 'simulate', samples: data.samples }, location.origin);
             }
           } catch (error) {
             if (current === run) {
               stopRepeating();
               current.pending.length = 0;
-              simResult.textContent = error.message || (current.live ? '请核对直播状态' : '模拟失败，请重置');
+              simResult.textContent = error.message || '请核对直播状态';
             }
           } finally { current.busy = false; }
         }
-        function simulate(type, count = 1, text = '') {
-          if (!simReady || type !== kind || !['like', 'gift'].includes(type)) return;
+        function simulate(type, count = 1) {
+          if (!run || type !== kind || !['like', 'gift'].includes(type)) return;
           const name = type === 'gift' ? simGift.value || $('customGift').value.trim() : '';
           if (type === 'gift' && !name) {
             simResult.textContent = '请填写礼物名称或 ID';
             return;
           }
           const tail = run.pending.at(-1);
-          if (type !== 'chat' && tail?.type === type && tail.name === name && tail.count + count <= 1000000) {
+          if (tail?.type === type && tail.name === name && tail.count + count <= 1000000) {
             tail.count += count;
-          } else if (run.pending.length < 30) run.pending.push({ type, count, text, name, giftId: name });
+          } else if (run.pending.length < 30) run.pending.push({ type, count, name });
           else { simResult.textContent = '请求过多，请稍后再试'; return; }
           void flushSimulation(run);
         }
@@ -3328,20 +3276,20 @@
         let latestSubmission = 0;
 
         function syncSendMode() {
-          sendBtn.textContent = !isLive ? '模拟发送' : simulateAudience.checked ? '审核并发送' : '直接补发';
+          sendBtn.textContent = simulateAudience.checked ? '审核并发送' : '直接补发';
           // Check the entire comment, including anything after the 12 displayed characters.
-          if (!isLive || simulateAudience.checked) contentInput.removeAttribute('maxlength');
+          if (simulateAudience.checked) contentInput.removeAttribute('maxlength');
           else contentInput.maxLength = 12;
         }
         try {
           const previous = sessionStorage.getItem(simulationKey);
           if (readLocal(simulationKey) === null && previous !== null) writeLocal(simulationKey, previous);
-          simulateAudience.checked = (readLocal(simulationKey) ?? previous) === '1';
+          simulateAudience.checked = (readLocal(simulationKey) ?? previous) !== '0';
         } catch { setOperationFeedback('无法恢复审核偏好，请确认发送方式', 'error'); }
         syncSendMode();
         window.addEventListener('storage', ({ key }) => {
-          if (key === simulationKey && !isLive) {
-            simulateAudience.checked = readLocal(key) === '1';
+          if (key === simulationKey) {
+            simulateAudience.checked = readLocal(key) !== '0';
             syncSendMode();
           } else if ([roomKey, showKey, userKey].includes(key)) {
             restoreLocal(key);
@@ -3366,24 +3314,6 @@
           const submission = ++latestSubmission;
           contentInput.focus();
           if (!content) return setFeedback('先写点想放的内容', 'error');
-          if (!isLive) {
-            simResult.textContent = '';
-            const current = run;
-            sendBtn.disabled = true;
-            setFeedback('匹配规则与审核中…', 'pending');
-            try {
-              const data = await ruleRequest({ run: current.id, demo: simMode.value === 'demo',
-                test: { type: 'chat', text: content, user } });
-              if (run !== current) return;
-              simFrame.contentWindow.postMessage({ type: 'simulate', samples: data.samples }, location.origin);
-              setFeedback(data.message, 'ok');
-            } catch (e) {
-              if (run === current) setFeedback(e.message || '模拟失败', 'error');
-            } finally {
-              if (run === current) sendBtn.disabled = false;
-            }
-            return;
-          }
           if (!simulate && content.length > 12) return setFeedback('直接补发限 12 字，请缩短内容', 'error');
 
           // Prevent a double click during review without blocking rapid direct submissions.
@@ -3393,7 +3323,7 @@
             const response = await api(simulate ? '/api/live/messages' : '/api/live/manual', {
               method: 'POST',
               headers: { 'content-type': 'application/json' },
-              body: JSON.stringify({ user, text: content }),
+              body: JSON.stringify({ user, text: content, demoRun: simulate ? run.demoRun : undefined }),
               signal: AbortSignal.timeout(35000),
             });
             const data = await response.json();
@@ -3538,7 +3468,6 @@
         };
         window.addEventListener('pagehide', () => {
           stopRepeating();
-          if (isLive) chooseMode(false);
           void saveSettings();
           void saveWarmupDraft();
         });
@@ -3556,9 +3485,8 @@
           if (focus) button.focus();
         }
         $('openSim').onclick = () => {
-          chooseMode(false);
           $('sendHeading').scrollIntoView({ block: 'center' });
-          $('previewMode').focus();
+          $('actionKinds').querySelector('[aria-pressed=true]').focus();
         };
         const savedTab = settingsTabs.find(tab => tab.id === readLocal('hanabi-settings-tab'));
         if (savedTab) selectSettingsTab(savedTab);
