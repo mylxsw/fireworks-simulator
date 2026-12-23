@@ -283,7 +283,7 @@ export function createDouyinService({
           subscriptions.add(type);
         } catch { failed.push(kind); }
       }
-      task.interactionError = failed.length ? failed.map(kind => kind === 'like' ? '点赞' : '礼物').join('、') + '订阅失败，请检查权限' : '';
+      task.interactionError = failed.length ? failed.map(kind => kind === 'like' ? '点赞' : kind === 'follow' ? '关注' : '礼物').join('、') + '订阅失败，请检查权限' : '';
       task.status = 'running';
       task.startedAt = now();
       onSession(failed);
@@ -428,7 +428,7 @@ export function createDouyinService({
 
     const empty = { ok: true, accepted: 0, duplicates: 0, ignored: 0, rejected: 0 };
     const type = String(headers['x-msg-type'] ?? '');
-    if (type !== DOUYIN_COMMENT_MSG_TYPE && !(onInteraction && ['live_like', 'live_gift'].includes(type))) {
+    if (type !== DOUYIN_COMMENT_MSG_TYPE && !(onInteraction && ['live_like', 'live_gift', 'live_follow'].includes(type))) {
       return { status: 200, body: { ...empty, ignored: 1 } };
     }
 
@@ -474,9 +474,15 @@ export function createDouyinService({
           result.ignored++;
           continue;
         }
-        const hit = onInteraction(type === 'live_like' ? { type: 'like', count: item.like_num }
-          : { type: 'gift', giftId: String(item.sec_gift_id ?? item.gift_id ?? ''),
-            name: item.gift_name, count: item.gift_num });
+        const user = String(item.sec_openid ?? '').trim();
+        const following = typeof item.is_follow_anchor === 'boolean' ? item.is_follow_anchor : undefined;
+        const hit = onInteraction(type === 'live_follow'
+          ? { type: 'follow', user, count: 1, following: [1, 2].includes(item.use_follow_action) ? item.use_follow_action === 1 : following }
+          : type === 'live_like' ? { type: 'like', user, following, count: item.like_num }
+          : { type: 'gift', user, following, source: 'official', unit: 'fen',
+            price: Number.isSafeInteger(item.gift_value) && item.gift_value > 0 && item.gift_num > 0
+              ? item.gift_value / item.gift_num : undefined,
+            giftId: String(item.sec_gift_id ?? item.gift_id ?? ''), name: item.gift_name, count: item.gift_num });
         if (hit) result.interactions = (result.interactions || 0) + 1;
         else result.ignored++;
         continue;
@@ -490,11 +496,11 @@ export function createDouyinService({
         result.ignored += 1;
         continue;
       }
-      if (msgId && task.status === 'running' && callbackRoom === task.roomId && onInteraction?.({ type: 'chat', text })) {
+      if (msgId && task.status === 'running' && callbackRoom === task.roomId && onInteraction?.({ type: 'chat', text, user: openId, following: item.is_follow_anchor })) {
         result.interactions = (result.interactions || 0) + 1;
         continue;
       }
-      pending.push({ text, nickname, openId });
+      pending.push({ text, nickname, openId, following: item.is_follow_anchor });
     }
 
     const matches = await Promise.all(
@@ -512,10 +518,10 @@ export function createDouyinService({
         result.ignored += 1;
         continue;
       }
-      const { text, nickname, openId } = pending[index];
+      const { text, nickname, openId, following } = pending[index];
       let outcome;
       try {
-        outcome = await onComment({ user: nickname, text, userId: openId ? `douyin:${openId}` : '' }, receivedAt);
+        outcome = await onComment({ user: nickname, text, userId: openId ? `douyin:${openId}` : '', ...(typeof following === 'boolean' ? { following } : {}) }, receivedAt);
       } catch (error) {
         console.error('[douyin] 弹幕入队异常', error);
         outcome = { ok: false, reason: '弹幕入队失败' };

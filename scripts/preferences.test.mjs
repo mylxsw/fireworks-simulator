@@ -44,6 +44,8 @@ test('operator preferences survive restarts without replaying actions', { timeou
 
   write('display', { textDensity: 110, mainBrightness: -5 });
   write('warmup', { enabled: false, idleSeconds: 10, effects: [{ text: '平安', color: 'gold' }] });
+  const items = [{ id: '1', name: '星星', source: 'dyhub', price: 10, count: 3 }];
+  write('gift-library', { items });
   const initial = await restart();
   assert.equal(initial.framing, 'phone');
   assert.equal((await control('framing', { value: 'invalid' })).ok, false);
@@ -74,6 +76,7 @@ test('operator preferences survive restarts without replaying actions', { timeou
   assert.ok((await request('manual', { text: '不应重播' })).ok);
   assert.ok((await request('show', { show: 'tree' })).ok);
   const restored = await restart();
+  assert.deepEqual((await request('gifts')).items, items);
   assert.deepEqual(restored.settings, settings);
   for (const [key, value] of Object.entries({ ...display, framing: 'window', city: 'bund', showNickname: false, soundEnabled: false })) assert.deepEqual(restored[key], value);
   assert.deepEqual(restored.warmup, { enabled: true, ambient: true, idleSeconds: 30, effects });

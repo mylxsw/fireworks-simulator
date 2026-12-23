@@ -701,7 +701,21 @@ test('live server classifies arbitrary danmaku with Jev including legacy command
   assert.deepEqual(during.queue, beforeFestival.queue);
   assert.equal((await post('new-year', { cancel: during.festival.id })).ok, true);
   assert.equal((await snapshot()).festival, null);
-  assert.deepEqual((await post('next', {})).members.map(m => m.id), during.queue.map(m => m.id));
+  const resumed = await post('next', {});
+  assert.deepEqual(resumed.members.map(m => m.id), during.queue.map(m => m.id));
+  await post('done', resumed);
+  const previous = (await snapshot()).interactions;
+  assert.ok((await post('interactions', { expected: JSON.stringify(previous), config: { ...previous, fanTrio: true } })).ok);
+  await post('control', { action: 'settings', settings: { repeats: 1, smart: false, together: true } });
+  for (const following of [false, true, undefined]) {
+    assert.ok((await post('messages', { user: '观众', text: '新年快乐', following })).ok);
+  }
+  for (const stages of [1, 3, 1]) {
+    const show = await post('next', {});
+    assert.equal(show.members.length, 1);
+    assert.equal(show.timing.offsets.length, stages);
+    await post('done', show);
+  }
 });
 
 test('Jev shares duplicate decisions, correlates answers by key and isolates missing scores', async () => {

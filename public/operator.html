@@ -903,6 +903,10 @@
         .tabs .tab { padding-inline: 0; font-size: 11px; }
       }
       #panel-rules input[type=checkbox] { accent-color: var(--gold); vertical-align: middle; }
+      #panel-rules > .rule-line { flex-wrap: wrap; }
+      #refreshGifts { white-space: nowrap; }
+      #giftRows { max-height: 220px; overflow: auto; }
+      #giftRows button { white-space: normal; overflow-wrap: anywhere; width: 100%; text-align: left; margin: 3px 0; }
       #ruleEditor { border-top: 1px solid var(--line); padding-top: 12px; margin-top: 12px; }
       .rule-line { display: flex; gap: 8px; align-items: center; justify-content: space-between; margin: 8px 0; }
       .rule-grid { display: grid; gap: 8px; grid-template-columns: repeat(2,minmax(0,1fr)); margin: 8px 0; }
@@ -1400,6 +1404,7 @@
                   <div class="switches" id="actionKinds" role="group" aria-label="互动行为">
                     <button data-kind="chat" aria-pressed="true">弹幕</button>
                     <button data-kind="like" aria-pressed="false">点赞</button>
+                    <button data-kind="follow" aria-pressed="false">关注</button>
                     <button data-kind="gift" aria-pressed="false">礼物</button>
                   </div>
                   <div id="simOptions">
@@ -1410,6 +1415,9 @@
                     <button id="simReset" hidden>重置示例</button>
                   </div>
                 </div>
+                <select id="simAudience" aria-label="模拟关注状态">
+                  <option value="">关注状态未知</option><option value="fans">已关注</option><option value="others">未关注</option>
+                </select>
                 <p class="hint" id="targetNote"></p>
                 <div id="chatAction">
                   <label class="toggle" id="reviewToggle">
@@ -1458,7 +1466,18 @@
                       <button data-like="10">+10</button><button data-like="100">+100</button>
                     </div>
                   </div>
+                  <div id="followAction" hidden>
+                    <div class="rule-grid">
+                      <input class="input" id="simActor" aria-label="模拟观众编号" value="观众1" maxlength="48">
+                      <button id="simFollow">模拟关注</button>
+                    </div>
+                    <button id="nextFan">换一位观众关注</button>
+                  </div>
                   <div id="giftAction" hidden>
+                    <div class="rule-grid">
+                      <input class="input" id="simPrice" aria-label="模拟单价" placeholder="单价（留空为未知）" type="number" min="1">
+                      <select id="simUnit" aria-label="模拟单价单位"><option value="diamond">DyHub · 钻石</option><option value="fen">官方 · 分</option></select>
+                    </div>
                     <div class="rule-line"><strong>送礼</strong><output id="giftTotal">0</output></div>
                     <select id="simGift" aria-label="选择礼物"></select>
                     <input class="input" id="customGift" list="giftOptions" placeholder="礼物名称或 ID" aria-label="自定义礼物" maxlength="128" hidden>
@@ -1727,15 +1746,32 @@
                   <button id="addStarters" hidden>补充预设（默认关闭）</button>
                   <button class="accent" id="newRule">＋ 添加规则</button>
                 </div>
-                <p class="hint">礼物需先在抖音后台配置。首次启用点赞或礼物后，重新开始接收。</p>
-                <div id="ruleList"></div>
+                <div class="rule-line">
+                  <label><input type="checkbox" id="fanTrio"> 已关注观众的祝福单独放三爆</label>
+                  <button id="openSim">模拟互动 →</button>
+                </div>
+                <details id="giftLibrary">
+                  <summary>收到的礼物</summary>
+                  <label><input type="checkbox" id="collect"> 无送礼规则时也接收礼物</label>
+                  <div class="rule-line"><input class="input" id="giftSearch" placeholder="搜索名称或 ID" aria-label="搜索礼物"><button id="refreshGifts">刷新</button></div>
+                  <p class="hint" id="libraryNote" role="status"></p>
+                  <div id="giftRows"></div>
+                </details>
+                <p class="hint">新增订阅后重新开始接收。关注需上游支持，未知状态仅匹配全部观众。官方礼物需先在抖音后台配置。</p>
                 <form id="ruleEditor" hidden>
                   <div class="rule-grid">
                     <label class="field"><span>观众行为</span><select name="kind">
-                      <option value="like">点赞</option><option value="gift">送礼</option><option value="other">其他礼物</option><option value="chat">发弹幕</option>
+                      <option value="like">点赞</option><option value="gift">送礼</option><option value="price">礼物单价</option><option value="follow">关注主播</option><option value="other">其他礼物</option><option value="chat">发弹幕</option>
                     </select></label>
                     <label class="field"><span>每累计（全场）</span><input class="input" name="every" type="number" min="1" max="1000000" required></label>
                     <label class="field"><span>匹配方式</span><select name="match"><option value="equals">完全相同</option><option value="contains">包含关键词</option></select></label>
+                  </div>
+                  <label class="field"><span>触发观众</span><select name="audience"><option value="all">全部观众</option><option value="fans">已关注</option><option value="others">未关注</option></select></label>
+                  <div id="priceFields" class="rule-grid" hidden>
+                    <label class="field"><span>单位</span><select name="unit"><option value="diamond">DyHub · 钻石</option><option value="fen">官方 · 分</option></select></label>
+                    <label class="field"><span>每件发射数</span><input class="input" name="copies" type="number" min="1" max="12" required></label>
+                    <label class="field"><span>最低（含）</span><input class="input" name="low" type="number" min="1" required></label>
+                    <label class="field"><span>最高（含）</span><input class="input" name="high" type="number" min="1" placeholder="不限"></label>
                   </div>
                   <label class="field"><span id="wordsLabel"></span><input class="input" name="words" required></label>
                   <datalist id="giftOptions"></datalist>
@@ -1750,7 +1786,7 @@
                   </details>
                   <div class="rule-line"><button type="button" id="cancelRule">取消</button><button class="accent">保存规则</button></div>
                 </form>
-                <button id="openSim">模拟互动 →</button>
+                <div id="ruleList"></div>
                 <p id="ruleFeedback" class="feedback" role="status"></p>
               </div>
               <div class="tab-panel" id="panel-advanced" role="tabpanel" aria-labelledby="tab-advanced" hidden>
@@ -2547,6 +2583,46 @@
           $('ruleFeedback').textContent = message;
           $('ruleFeedback').className = 'feedback ' + (error ? 'error' : 'ok');
         }
+        let library = [];
+        function giftChoices() {
+          const names = new Set([...library.flatMap(row => [row.name, row.id]), ...(state.giftOptions || [])]);
+          $('giftOptions').replaceChildren(...[...names].filter(Boolean).map(name => new Option(name, name)));
+        }
+        function showLibrary() {
+          const query = $('giftSearch').value.trim().toLowerCase();
+          const rows = library.filter(row => (row.name + ' ' + row.id).toLowerCase().includes(query));
+          $('giftRows').replaceChildren(...rows.map(row => {
+            const button = document.createElement('button');
+            const source = row.source === 'official' ? '官方' : 'DyHub';
+            const price = row.price ? row.price + (row.source === 'official' ? ' 分' : ' 钻石') : '单价未知';
+            button.textContent = [row.name || row.id, source, price, '累计 ' + row.count, '＋ 配置'].join(' · ');
+            button.title = row.id;
+            button.onclick = () => {
+              editRule();
+              inputs.kind.value = 'gift';
+              updateTrigger();
+              inputs.words.value = row.id || row.name;
+            };
+            return button;
+          }));
+        }
+        async function refreshLibrary() {
+          try {
+            const result = await api('/api/live/gifts');
+            if (!result.ok) throw new Error();
+            const data = await result.json();
+            library = data.items;
+            $('libraryNote').textContent = data.error ? '保存失败，正在重试' : library.length ? '最近收到的礼物 · 点击按 ID 配置' : '尚未收到礼物，模拟送礼不会记录';
+            giftChoices();
+            showLibrary();
+          } catch { $('libraryNote').textContent = '读取失败，请刷新'; }
+        }
+        $('giftLibrary').ontoggle = () => { if ($('giftLibrary').open) refreshLibrary(); };
+        $('refreshGifts').onclick = refreshLibrary;
+        $('giftSearch').oninput = showLibrary;
+        for (const key of ['fanTrio', 'collect']) {
+          $(key).onchange = () => saveRules({ ...state.interactions, [key]: $(key).checked }, state.interactions);
+        }
         function renderRules() {
           const config = state.interactions;
           if (!config || JSON.stringify(config) === renderedConfig) return;
@@ -2557,10 +2633,12 @@
             simMode.value = config.rules.some(r => r.enabled) ? 'custom' : 'demo';
             simOptions();
           }
-          $('giftOptions').replaceChildren(...state.giftOptions.map(name => new Option(name, name)));
+          giftChoices();
+          $('fanTrio').checked = !!config.fanTrio;
+          $('collect').checked = !!config.collect;
           const missing = state.starterRules.filter(r => !config.rules.some(old => old.id === r.id ||
-            (old.type === r.type && (r.type === 'like' ? old.every === r.every :
-              r.match === 'fallback' ? old.match === 'fallback' : old.words.includes(r.words[0])))));
+            (old.type === r.type && (['follow', 'like'].includes(r.type) ? old.every === r.every :
+              r.match === 'price' ? old.unit === r.unit && old.min === r.min : r.match === 'fallback' ? old.match === 'fallback' : old.words.includes(r.words[0])))));
           $('addStarters').hidden = !missing.length || config.rules.length + missing.length > 40;
           $('addStarters').onclick = () => saveRules({ ...config,
             rules: [...config.rules, ...missing.map(r => ({ ...r, enabled: false }))] }, config);
@@ -2576,8 +2654,12 @@
             const title = document.createElement('button');
             const names = choices(r.action).filter(x => r.pool.includes(x.id)).map(x => x.name);
             const trigger = r.type === 'chat' ? (r.match === 'equals' ? '发送 ' : '包含 ') + r.words.join(' / ')
+              : r.type === 'follow' ? '每新增 ' + r.every + ' 位关注'
+              : r.match === 'price' ? '单价 ' + r.min + (r.max === null ? ' 以上' : '–' + r.max) + (r.unit === 'fen' ? ' 分' : ' 钻石')
               : r.match === 'fallback' ? '其他礼物' : r.type === 'gift' ? r.words[0] + ' × ' + r.every : '每 ' + r.every + ' 赞';
             title.textContent = trigger + ' → ' + (names.length > 1 ? '随机' + (r.action === 'show' ? '特效' : '小烟花') : names[0]);
+            if (r.copies > 1) title.textContent += ' × ' + r.copies;
+            if (r.audience && r.audience !== 'all') title.textContent = (r.audience === 'fans' ? '已关注' : '未关注') + ' · ' + title.textContent;
             title.title = '编辑 · ' + names.join('、') + ' · 冷却 ' + r.cooldown + ' 秒';
             title.setAttribute('aria-label', '编辑 ' + title.textContent);
             title.onclick = () => editRule(r);
@@ -2615,15 +2697,21 @@
         function updateTrigger() {
           const kind = inputs.kind.value;
           const other = kind === 'other';
+          const price = kind === 'price';
+          $('priceFields').hidden = !price;
+          for (const field of $('priceFields').querySelectorAll('select,input')) field.disabled = !price;
+          inputs.audience.parentElement.hidden = kind === 'follow';
+          inputs.copies.disabled = !price || inputs.actionType.value === 'show';
+          if (inputs.copies.disabled) inputs.copies.value = 1;
           $('fallbackNote').hidden = !other;
           inputs.actionType.disabled = other;
           if (other && inputs.actionType.value !== 'ambient') {
             inputs.actionType.value = 'ambient';
             updatePool();
           }
-          if (kind === 'gift') inputs.words.setAttribute('list', 'giftOptions');
+          if (kind === 'gift') { inputs.words.setAttribute('list', 'giftOptions'); void refreshLibrary(); }
           else inputs.words.removeAttribute('list');
-          for (const [field, disabled] of [[inputs.words, kind === 'like' || other], [inputs.match, kind !== 'chat'], [inputs.every, kind === 'chat' || other]]) {
+          for (const [field, disabled] of [[inputs.words, !['gift', 'chat'].includes(kind)], [inputs.match, kind !== 'chat'], [inputs.every, kind === 'chat' || other || price]]) {
             field.disabled = field.parentElement.hidden = disabled;
           }
           $('wordsLabel').textContent = kind === 'gift' ? '礼物名称或平台 ID' : '关键词（多个用逗号分隔）';
@@ -2646,7 +2734,12 @@
           editing = rule;
           baseConfig = state.interactions;
           editor.hidden = false;
-          inputs.kind.value = rule?.match === 'fallback' ? 'other' : rule?.type ?? 'like';
+          inputs.audience.value = rule?.audience ?? 'all';
+          inputs.low.value = rule?.min ?? 1;
+          inputs.high.value = rule?.max ?? '';
+          inputs.copies.value = rule?.copies ?? 1;
+          inputs.unit.value = rule?.unit ?? 'diamond';
+          inputs.kind.value = rule?.match === 'price' ? 'price' : rule?.match === 'fallback' ? 'other' : rule?.type ?? 'like';
           inputs.actionType.value = rule?.action ?? 'ambient';
           inputs.words.value = rule?.words.join('，') ?? '';
           inputs.every.value = rule?.every ?? 1;
@@ -2657,6 +2750,7 @@
           updatePool(rule?.pool);
           $('choosePool').open = false;
           ruleNote('');
+          editor.scrollIntoView({block: 'nearest'});
           inputs.kind.focus();
         }
         $('newRule').onclick = () => editRule();
@@ -2666,15 +2760,18 @@
           for (const box of $('rulePool').querySelectorAll('input')) box.checked = selected;
         };
         inputs.kind.onchange = updateTrigger;
-        inputs.actionType.onchange = () => updatePool();
+        inputs.actionType.onchange = () => { updateTrigger(); updatePool(); };
         editor.onsubmit = event => {
           event.preventDefault();
           const other = inputs.kind.value === 'other';
-          const type = other ? 'gift' : inputs.kind.value;
+          const price = inputs.kind.value === 'price';
+          const type = other || price ? 'gift' : inputs.kind.value;
           const rule = {
             id: editing?.id ?? Date.now().toString(36), enabled: editing?.enabled ?? true, type,
-            words: type === 'like' || other ? [] : inputs.words.value.normalize('NFKC').split(',').map(w => w.trim()),
-            every: type === 'chat' || other ? 1 : Number(inputs.every.value), match: other ? 'fallback' : inputs.match.value,
+            audience: type === 'follow' ? 'all' : inputs.audience.value,
+            ...(price ? { unit: inputs.unit.value, min: Number(inputs.low.value), max: Number(inputs.high.value) || null, copies: Number(inputs.copies.value) } : {}),
+            words: inputs.words.disabled ? [] : inputs.words.value.normalize('NFKC').split(',').map(w => w.trim()),
+            every: inputs.every.disabled ? 1 : Number(inputs.every.value), match: price ? 'price' : other ? 'fallback' : inputs.match.value,
             action: inputs.actionType.value, mode: inputs.mode.value, cooldown: Number(inputs.cooldown.value),
             pool: [...$('rulePool').querySelectorAll('input:checked')].map(box => box.value),
           };
@@ -2697,8 +2794,11 @@
             $(button.dataset.kind + 'Action').hidden = !selected;
           }
           $('simActions').hidden = kind === 'chat';
+          $('simBatch').hidden = $('simAudience').hidden = kind === 'follow';
+          if (kind === 'gift') void refreshLibrary();
           $('targetNote').textContent = kind === 'chat'
             ? '勾选审核后，先匹配触发词，未命中再由 AI 判断'
+            : kind === 'follow' ? '同一编号本场只计一次，不会操作平台账号'
             : (simMode.value === 'demo' ? '示例单独计数' : '计入直播进度') + ' · 长按可连发，不向平台点赞或送礼';
         }
         for (const button of $('actionKinds').children) button.onclick = () => chooseAction(button.dataset.kind);
@@ -2745,8 +2845,10 @@
               const test = current.pending.shift();
               const data = await ruleRequest({ ...test, demoRun: current.demoRun }, '/api/live/trigger');
               if (current !== run) return;
-              current[test.type] += test.count;
-              $(test.type + 'Total').value = current[test.type].toLocaleString();
+              if (test.type !== 'follow') {
+                current[test.type] += test.count;
+                $(test.type + 'Total').value = current[test.type].toLocaleString();
+              }
               $('simProgress').replaceChildren(...data.progress.map(text => {
                 const row = document.createElement('div');
                 row.textContent = text;
@@ -2762,17 +2864,25 @@
             }
           } finally { current.busy = false; }
         }
+        const simFollowing = () => $('simAudience').value ? $('simAudience').value === 'fans' : undefined;
+        $('simFollow').onclick = () => simulate('follow');
+        $('nextFan').onclick = () => { $('simActor').value = '观众' + Date.now(); simulate('follow'); };
         function simulate(type, count = 1) {
-          if (!run || type !== kind || !['like', 'gift'].includes(type)) return;
+          if (!run || type !== kind || !['like', 'gift', 'follow'].includes(type)) return;
           const name = type === 'gift' ? simGift.value || $('customGift').value.trim() : '';
           if (type === 'gift' && !name) {
             simResult.textContent = '请填写礼物名称或 ID';
             return;
           }
+          const actor = $('simActor').value.trim();
+          if (type === 'follow' && !actor) { simResult.textContent = '请填写模拟观众编号'; return; }
+          const price = type === 'gift' && $('simPrice').value ? Number($('simPrice').value) : undefined;
+          const unit = $('simUnit').value;
+          const following = simFollowing();
           const tail = run.pending.at(-1);
-          if (tail?.type === type && tail.name === name && tail.count + count <= 1000000) {
+          if (type !== 'follow' && tail?.type === type && tail.price === price && tail.unit === unit && tail.following === following && tail.name === name && tail.count + count <= 1000000) {
             tail.count += count;
-          } else if (run.pending.length < 30) run.pending.push({ type, count, name });
+          } else if (run.pending.length < 30) run.pending.push({ type, count, name, price, unit, following, actor });
           else { simResult.textContent = '请求过多，请稍后再试'; return; }
           void flushSimulation(run);
         }
@@ -3343,7 +3453,7 @@
             const response = await api(simulate ? '/api/live/messages' : '/api/live/manual', {
               method: 'POST',
               headers: { 'content-type': 'application/json' },
-              body: JSON.stringify({ user, text: content, demoRun: simulate ? run.demoRun : undefined }),
+              body: JSON.stringify({ user, text: content, following: simFollowing(), demoRun: simulate ? run.demoRun : undefined }),
               signal: AbortSignal.timeout(35000),
             });
             const data = await response.json();

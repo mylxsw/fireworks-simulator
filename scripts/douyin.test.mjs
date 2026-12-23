@@ -720,11 +720,15 @@ test('interactive subscriptions, signed counts, replay and chat short circuit', 
   };
   await push('live_like', { like_num: 12 });
   await push('live_like', { like_num: 12 });
-  await push('live_gift', { sec_gift_id: 'rose', gift_num: 2 });
+  await push('live_gift', { sec_gift_id: 'rose', gift_num: 2, gift_value: 300 });
   await push('live_comment', { content: '666' });
   assert.equal(reviews, 0);
   assert.deepEqual(events.map(e => [e.type, e.count]), [['like', 12], ['gift', 2], ['chat', undefined]]);
   assert.equal(events[1].giftId, 'rose');
+  assert.equal(events[1].price, 150);
+  assert.equal(events[1].unit, 'fen');
+  await push('live_follow', { sec_openid: 'fan', use_follow_action: 1 });
+  assert.equal(events[3].following, true);
   await service.stopTask(ROOM_ID);
   assert.deepEqual(calls, ['live_comment', 'live_like', 'live_gift', 'live_like', 'live_gift', 'live_comment']);
 });

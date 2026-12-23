@@ -391,7 +391,7 @@ export function createDyhubService({
       return { status: 200, body: { ...empty, roomStatus: status } };
     }
 
-    if (type !== 'chat' && !(onInteraction && ['like', 'gift'].includes(type))) {
+    if (type !== 'chat' && !(onInteraction && ['like', 'gift', 'follow'].includes(type))) {
       metrics.ignored += 1;
       return { status: 200, body: { ...empty, ignored: 1 } };
     }
@@ -418,20 +418,26 @@ export function createDyhubService({
 
     const data = payload.data && typeof payload.data === 'object' ? payload.data : {};
     const user = payload.user && typeof payload.user === 'object' ? payload.user : {};
+    const actor = String(user.id || user.secUid || '').trim();
     if (type !== 'chat') {
+      if (type === 'follow' && (data.action !== 1 || !actor || actor === '0')) {
+        return { status: 200, body: { ...empty, ignored: 1 } };
+      }
       const group = String(data.groupId ?? '');
       if (!eventId || !callbackRoom || task.status !== 'running' || callbackRoom !== task.roomId ||
           (data.combo && (!group || group === '0') && !data.repeatEnd)) {
         return { status: 200, body: { ...empty, ignored: 1 } };
       }
-      const hit = onInteraction({ type, user: String(user.id || user.secUid || ''),
+      const hit = onInteraction({ type, user: actor, source: 'dyhub',
+        following: type === 'follow' ? true : undefined,
+        unit: 'diamond', price: Number.isSafeInteger(data.diamondCount) && data.diamondCount > 0 ? data.diamondCount : undefined,
         giftId: String(data.giftId ?? ''), name: data.giftName,
         group: group === '0' ? '' : group,
-        count: type === 'like' ? data.count : data.repeatCount || data.comboCount || data.groupCount });
+        count: type === 'follow' ? 1 : type === 'like' ? data.count : data.repeatCount || data.comboCount || data.groupCount });
       return { status: 200, body: { ...empty, interactions: hit ? 1 : 0 } };
     }
     const text = extractChatText(data);
-    if (text && eventId && task.status === 'running' && callbackRoom === task.roomId && onInteraction?.({ type, text })) {
+    if (text && eventId && task.status === 'running' && callbackRoom === task.roomId && onInteraction?.({ type, text, user: actor })) {
       return { status: 200, body: { ...empty, interactions: 1 } };
     }
     const nickname = typeof user.nickname === 'string' ? user.nickname : '';

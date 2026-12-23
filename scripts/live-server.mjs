@@ -78,6 +78,7 @@ const MAX_SHOWS = 6;
 
 const DATA_DIR = resolve(process.env.LIVE_DATA_DIR || resolve(ROOT, 'data'));
 const WARMUP_FILE = resolve(DATA_DIR, 'warmup.json');
+const libraryFile = resolve(DATA_DIR, 'gift-library.json');
 const DISPLAY_FILE = resolve(DATA_DIR, 'display.json');
 const OPERATOR_FILE = resolve(DATA_DIR, 'operator.json');
 const configWarnings = new Set();
@@ -397,7 +398,7 @@ function saveConfig(file, config) {
   const temp = `${file}.tmp`;
   writeFileSync(temp, `${JSON.stringify(config, null, 2)}\n`);
   renameSync(temp, file);
-  if (file !== festivalFile) configRevision++;
+  if (file !== festivalFile && file !== libraryFile) configRevision++;
 }
 
 function validSetting(key, value) {
@@ -449,7 +450,20 @@ const catalog = { ambient: AMBIENT_STYLE_CATALOG, show: SHOWS };
 const blocked = text => BLOCKLIST.some(word => text.includes(word));
 // Official regular gifts only. DyHub has its own IDs and supplies giftName.
 const giftNames = new Map(Object.entries(JSON.parse(readFileSync(resolve(ROOT, 'shared', 'douyin-gifts.json'), 'utf8'))));
+const priceRules = [
+  [1, 9, 'ambient', AMBIENT_STYLE_IDS, 1],
+  [10, 99, 'ambient', AMBIENT_STYLE_IDS, 3],
+  [100, 499, 'show', ['sphere-bloom'], 1],
+  [500, 999, 'show', ['phoenix'], 1],
+  [1000, null, 'show', ['heart-deluxe'], 1],
+].map(([min, max, action, pool, copies]) => ({
+  id: 'diamond-' + min, type: 'gift', match: 'price', unit: 'diamond', min, max, action, pool, copies,
+  mode: min === 1000 ? 'full' : 'single',
+}));
 const starterRules = [
+  { id: 'follow', type: 'follow', enabled: false, pool: ['heart-deluxe'] },
+  { id: 'ten-follows', type: 'follow', enabled: false, every: 10, pool: ['phoenix'] },
+  ...priceRules,
   { id: 'likes', type: 'like', action: 'ambient', pool: AMBIENT_STYLE_IDS },
   { id: 'hundred', type: 'like', every: 100, pool: ['sphere-bloom'], cooldown: 10 },
   { id: 'butterfly', type: 'chat', words: ['蝴蝶'], action: 'ambient', pool: ['butterfly'] },
@@ -467,7 +481,46 @@ if (validateRules(savedRules, catalog, blocked)) interactions = savedRules;
 else if (existsSync(ruleFile)) warnConfig('互动规则');
 else interactions.rules = starterRules;
 
-let session = createSession();
+// Only validated upstream gifts reach this bounded, identity-free catalogue.
+const library = new Map();
+const libraryKey = row => JSON.stringify([row.source, row.id || row.name]);
+const savedLibrary = readConfig(libraryFile, '礼物库').items;
+if (Array.isArray(savedLibrary)) {
+  for (const row of savedLibrary.slice(-500)) {
+    if (row && ['official', 'dyhub'].includes(row.source) && typeof row.name === 'string' &&
+        typeof row.id === 'string' && row.id.length <= 128 && row.name.length <= 128 &&
+        Number.isSafeInteger(row.count) && row.count > 0 && (row.id || row.name) &&
+        !blocked(row.id) && !blocked(row.name)) {
+      const { id, name, source, count, price } = row;
+      library.set(libraryKey(row), { id, name, source, count, price: Number.isFinite(price) && price > 0 ? price : undefined });
+    }
+  }
+}
+let libraryTimer, libraryError = false;
+function flushLibrary() {
+  clearTimeout(libraryTimer);
+  libraryTimer = undefined;
+  try {
+    saveConfig(libraryFile, { items: [...library.values()] });
+    libraryError = false;
+  } catch {
+    libraryError = true;
+    libraryTimer = setTimeout(flushLibrary, 30000);
+  }
+}
+function recordGift(event, amount) {
+  const id = String(event.giftId || '').trim();
+  const name = typeof event.name === 'string' ? event.name.trim() : '';
+  if ((!id && !name) || id.length > 128 || name.length > 128 || blocked(name) || blocked(id)) return;
+  const key = libraryKey({ source: event.source, id, name });
+  const old = library.get(key);
+  library.delete(key);
+  library.set(key, { id, name: name || old?.name || '', source: event.source, price: event.price,
+    count: (old?.count ?? 0) + amount });
+  if (library.size > 500) library.delete(library.keys().next().value);
+  libraryTimer ??= setTimeout(flushLibrary, 750);
+}
+let session = createSession(recordGift);
 let lastInteraction = false;
 let unavailable = new Set();
 const shells = [];
@@ -477,17 +530,20 @@ function clearPulses() {
   pulseGeneration++;
 }
 let pendingPulse;
-const eventTypes = () => ['like', 'gift'].filter(type => interactions.rules.some(r => r.enabled && r.type === type));
+const eventTypes = () => ['like', 'gift', 'follow'].filter(type =>
+  (type === 'gift' && interactions.collect) || (type === 'follow' && interactions.fanTrio) || interactions.rules.some(r => r.enabled &&
+    (r.type === type || (type === 'follow' && r.audience && r.audience !== 'all'))));
 function hints() {
   return interactions.visible ? interactions.rules.filter(r => r.enabled && !unavailable.has(r.type) &&
-    r.match !== 'fallback' && !(r.type === 'gift' && r.words[0].length > 40 && !giftNames.has(r.words[0])))
+    r.match !== 'fallback' && (r.match !== 'price' || r.unit === (danmakuMode === 'dyhub' ? 'diamond' : 'fen')) &&
+    !(r.type === 'gift' && r.words[0]?.length > 40 && !giftNames.has(r.words[0])))
     .map(r => describe(r.type === 'gift' && giftNames.has(r.words[0]) ? { ...r, words: [giftNames.get(r.words[0])] } : r,
       catalog, session.counts.get(r.id))) : [];
 }
 function resetSession(failed = []) {
   unavailable = new Set(failed);
   lastInteraction = false;
-  session = createSession();
+  session = createSession(recordGift);
   clearPulses();
   state.shows = state.shows.filter(item => item.source !== 'interaction');
   broadcastState();
@@ -501,12 +557,14 @@ function flushPulse() {
 // A rehearsal has its own counts and cooldowns. It cannot call the live emitter.
 const rehearsals = new Map();
 const demoRules = [
+  { id: 'demo-follow', type: 'follow', pool: ['heart-deluxe'] },
+  ...priceRules,
   { id: 'spark', type: 'like', every: 1, action: 'ambient', pool: AMBIENT_STYLE_IDS },
   { id: 'milestone', type: 'like', every: 20, pool: ['sphere-bloom'] },
   { id: 'rose', type: 'gift', words: ['玫瑰'], every: 1, pool: ['heart-deluxe'] },
   { id: 'star', type: 'gift', words: ['星星'], every: 10, pool: ['phoenix'] },
   { id: 'tree', type: 'chat', words: ['圣诞快乐', '666'], every: 1, pool: ['tree'] },
-].map(rule => ({ enabled: true, action: 'show', mode: 'full', cooldown: 0, match: 'equals', words: [], ...rule }));
+].map(rule => ({ enabled: true, action: 'show', mode: 'full', every: 1, cooldown: 0, match: 'equals', words: [], ...rule }));
 
 async function simulate(body) {
   const event = body.test;
@@ -561,11 +619,11 @@ function playbackRules(demoRun) {
 }
 
 function interact(event, { rules, run } = playbackRules()) {
-  if (run === session && unavailable.has(event.type)) return null;
+  if (run === session && unavailable.has(event.type) && !event.simulated) return null;
   if (event.type === 'chat') {
     const text = normalizeDanmakuInput(event.text);
     if (!text || blocked(text) || Array.from(text).length > 600) return null;
-    event = { type: 'chat', text, count: 1 };
+    event = { ...event, text, count: 1 };
   }
   const result = run.process(rules, event, (rule, id) => {
     if (state.paused || festival.reserved(9)) return '暂停或倒计时留场';
@@ -594,12 +652,22 @@ function publicRequest(request) {
   };
 }
 
+// Keep the queue in arrival order. A fan trio gets its own round.
+function queuePlan(waiting) {
+  if (!state.queue.length) return planBlessings(settings, waiting);
+  const index = state.queue.length - waiting;
+  if (state.queue[index]?.trio) return planBlessings({ ...settings, repeats: 3, smart: false, petals: true, finale: true }, 1);
+  const plan = planBlessings(settings, waiting);
+  const split = state.queue.slice(index, index + plan.bursts.length).findIndex(item => item.trio);
+  return split > 0 ? planBlessings({ ...settings, size: split }, waiting) : plan;
+}
+
 function lastLaunchDelay() {
   if (!state.queue.length) return 0;
   let delay = 0;
   let waiting = state.queue.length;
   while (waiting > 0) {
-    const plan = planBlessings(settings, waiting);
+    const plan = queuePlan(waiting);
     waiting -= plan.bursts.length;
     if (!waiting) return delay + plan.bursts.at(-1) - plan.bursts[0];
     delay += plan.seconds + settings.gap;
@@ -615,7 +683,7 @@ function statePayload() {
     storageError,
     ...(festival.scheduled() ? {
       serverNow: Date.now(),
-      nextRoundSeconds: planBlessings(settings, state.queue.length || 1).seconds,
+      nextRoundSeconds: queuePlan(state.queue.length || 1).seconds,
     } : {}),
     ...state,
     batchSize: Math.min(MAX_QUEUE, batchSize()),
@@ -658,6 +726,7 @@ function addMessage(userValue, textValue, options) {
   const request = {
     id: randomUUID(),
     user: sanitizeUser(userValue),
+    trio: !!interactions.fanTrio && options.following === true,
     text: parsed.content,
     createdAt: Date.now(),
     index: 0,
@@ -745,7 +814,7 @@ function claimNext() {
   }
 
   if (!state.queue.length) return null;
-  const timing = planBlessings(settings, state.queue.length);
+  const timing = queuePlan(state.queue.length);
   if (festival.reserved(timing.seconds + 2)) return null;
   lastInteraction = false;
   const members = state.queue.splice(0, timing.bursts.length);
@@ -813,7 +882,7 @@ function applyControl(body) {
       break;
     }
     case 'play':
-      if (festival.reserved(planBlessings(settings, state.queue.length || 1).seconds + 2)) return { ok: false, reason: '倒计时演出已留场' };
+      if (festival.reserved(queuePlan(state.queue.length || 1).seconds + 2)) return { ok: false, reason: '倒计时演出已留场' };
       if (state.nowPlaying || !state.queue.length) return { ok: false, reason: '只能在空闲时立即开播待播批次' };
       state.paused = false;
       broadcast({ type: 'play' });
@@ -929,8 +998,8 @@ function applyControl(body) {
   return action === 'warmupEffects' ? { ok: true, effects: warmup.effects } : { ok: true };
 }
 
-function admitAudience({ user, text, userId }, receivedAt) {
-  return addMessage(user, text, { loose: true, audience: true, userId, receivedAt });
+function admitAudience({ user, text, userId, following }, receivedAt) {
+  return addMessage(user, text, { loose: true, audience: true, userId, following: session.status(userId?.replace(/^(douyin|dyhub):/, ''), following), receivedAt });
 }
 
 const douyin = createDouyinService({
@@ -1160,18 +1229,28 @@ async function handleApi(req, res, url) {
     return;
   }
 
+  if (pathname === '/api/live/gifts' && req.method === 'GET') {
+    return respondJson(res, 200, { error: libraryError, items: [...library.values()].reverse() });
+  }
+
   // Separate endpoint: preview requests cannot be promoted by a mode flag.
   if (pathname === '/api/live/trigger' && req.method === 'POST') {
     try {
-      const { type, count, name, demoRun } = await readJson(req);
-      if (!['like', 'gift'].includes(type) || !Number.isSafeInteger(count) || count < 1 || count > 1000000 ||
+      const { type, count, name, demoRun, price, unit, following, actor } = await readJson(req);
+      if (!['like', 'gift', 'follow'].includes(type) ||
+          (price != null && (!Number.isSafeInteger(price) || price < 1 || !['fen','diamond'].includes(unit))) ||
+          (type === 'follow' && (count !== 1 || typeof actor !== 'string' || !actor.trim() || actor.length > 64)) ||
+          !Number.isSafeInteger(count) || count < 1 || count > 1000000 ||
           (type === 'gift' && (typeof name !== 'string' || !name.trim() || name.length > 128))) {
         return respondJson(res, 400, { ok: false, reason: '请检查互动类型、数量或礼物' });
       }
-      const event = { type, count, name: giftNames.get(name) ?? name, giftId: name };
+      const event = { type, count, simulated: true, name: giftNames.get(name) ?? name, giftId: name, price, unit,
+        user: type === 'follow' ? 'sim:' + actor.trim() : undefined, following: type === 'follow' ? true : following };
       const playback = playbackRules(demoRun);
+      const repeated = type === 'follow' && playback.run.status(event.user) === true;
       const result = interact(event, playback);
-      return respondJson(res, 200, { ...(result ?? { ok: true, message: '未命中可用规则' }),
+      const message = repeated ? '本场已关注，不重复计数' : '未命中可用规则';
+      return respondJson(res, 200, { ...(result ?? { ok: true, message }),
         progress: playback.rules.filter(r => r.enabled && r.every > 1)
           .map(r => describe(r, catalog, playback.run.counts.get(r.id))) });
     } catch {
@@ -1187,7 +1266,7 @@ async function handleApi(req, res, url) {
       }
       const next = body.config;
       if (!validateRules(next, catalog, blocked)) {
-        return respondJson(res, 400, { ok: false, reason: '请检查规则数量、关键词、数值和烟花选择' });
+        return respondJson(res, 400, { ok: false, reason: '请检查规则和烟花选择，同一受众的单价区间不能重叠' });
       }
       if (body.expected !== JSON.stringify(interactions)) {
         return respondJson(res, 409, { ok: false, reason: '其他窗口已修改规则，请刷新后重试' });
@@ -1403,13 +1482,13 @@ async function handleApi(req, res, url) {
       const body = await readJson(req);
       const manual = pathname === '/api/live/manual';
       if (!manual) {
-        const hit = interact({ type: 'chat', text: body.text }, playbackRules(body.demoRun));
+        const hit = interact({ type: 'chat', text: body.text, following: body.following }, playbackRules(body.demoRun));
         if (hit) return respondJson(res, 200, hit);
         const review = await reviewDanmaku(body.text);
         if (!review.ok) return respondJson(res, 200, review);
       }
       // Queue capacity can change while AI is running. Only addMessage confirms admission.
-      const result = addMessage(body.user, body.text, manual ? { direct: true } : { loose: true });
+      const result = addMessage(body.user, body.text, manual ? { direct: true } : { loose: true, following: body.following });
       respondJson(res, 200, result);
     } catch {
       respondJson(res, 400, { ok: false, reason: '请求内容无法解析' });
@@ -1563,6 +1642,7 @@ function shutdown() {
     return;
   }
   shuttingDown = true;
+  if (libraryTimer) flushLibrary();
   persistFestival();
   console.log('\n  正在关闭直播服务…');
   for (const client of sseClients) {

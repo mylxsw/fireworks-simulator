@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -719,6 +719,7 @@ test('live server switches modes and ingests signed dyhub webhooks end to end', 
   const like = { id: 'like', type: 'like', every: 100, enabled: true, cooldown: 0, match: 'equals',
     words: [], action: 'show', mode: 'single', pool: [liveState.showCatalog[0].id] };
   const config = { visible: true, rules: [like,
+    { ...like, id: 'follow', type: 'follow', every: 1, action: 'ambient', pool: ['ring'] },
     { ...like, id: 'gift', type: 'gift', every: 3, words: ['玫瑰'] },
     { ...like, id: 'chat', type: 'chat', every: 1, words: ['666'] }] };
   const save = () => api('/api/live/interactions', {
@@ -735,7 +736,7 @@ test('live server switches modes and ingests signed dyhub webhooks end to end', 
   assert.equal(restarted.task.status, 'running');
   assert.equal(restarted.task.webhookId, 'wh_e2e_2');
   const registered = upstream.calls.filter(c => c.path === '/api/webhooks' && c.method === 'POST').at(-1);
-  assert.deepEqual(registered.body.types, ['chat', 'roomStatus', 'like', 'gift']);
+  assert.deepEqual(registered.body.types, ['chat', 'roomStatus', 'like', 'gift', 'follow']);
   const snapshot = async () => (await api('/api/live/state')).json();
   // Rehearsals must neither consume one another's progress nor broadcast a show.
   const simulate = async (run, test, demo = false) => (await api('/api/live/interactions', {
@@ -782,16 +783,26 @@ test('live server switches modes and ingests signed dyhub webhooks end to end', 
   for (const show of demoShows) {
     await api('/api/live/control', { method: 'POST', body: JSON.stringify({ action: 'remove', id: show.id }) });
   }
+  assert.equal((await api('/api/live/gifts', {}, { withToken: false })).status, 401);
+  const follows = async (id, action) => (await sendEvent(event({ id, type: 'follow', data: { action } }))).json();
+  assert.equal((await follows('share', 2)).ignored, 1);
+  assert.equal((await follows('follow1', 1)).interactions, 1);
+  assert.equal((await follows('follow2', 1)).interactions, 0);
+  assert.deepEqual((await (await api('/api/live/gifts')).json()).items, []);
   const likes = event({ id: 'likes', type: 'like', data: { count: 78, total: 9800 } });
   await sendEvent(likes);
   await sendEvent(likes);
   assert.match((await snapshot()).hints[0], /78\/100/);
   await sendEvent(event({ id: 'more', type: 'like', data: { count: 22 } }));
+  const writeBlock = resolve(dataDir, 'gift-library.json.tmp');
+  mkdirSync(writeBlock);
   for (const [i, repeatCount] of [1, 2, 3, 3].entries()) {
     await sendEvent(event({ id: 'gift-' + i, type: 'gift',
-      data: { repeatCount, giftName: '玫瑰', groupId: 'g', combo: true } }));
+      data: { repeatCount, giftName: '玫瑰', giftId: 'r1', diamondCount: 12, groupId: 'g', combo: true } }));
   }
   assert.equal((await snapshot()).shows.length, 2);
+  assert.deepEqual((await (await api('/api/live/gifts')).json()).items,
+    [{ source: 'dyhub', id: 'r1', name: '玫瑰', price: 12, count: 3 }]);
   const chat = await sendEvent(event({ id: 'hit', data: { content: '666' } }));
   assert.equal((await chat.json()).interactions, 1);
   assert.equal((await snapshot()).queue.length, liveState.queue.length);
@@ -811,4 +822,12 @@ test('live server switches modes and ingests signed dyhub webhooks end to end', 
   assert.ok(upstream.calls.some((call) => call.method === 'DELETE' && call.path === '/api/webhooks/wh_e2e_2'));
 
   assert.equal(output.includes(pushSecret), false);
+  await delay(850);
+  const failed = await (await api('/api/live/gifts')).json();
+  assert.equal(failed.error, true);
+  rmSync(writeBlock, { recursive: true });
+  const exited = once(child, 'exit');
+  child.kill('SIGTERM');
+  await exited;
+  assert.deepEqual(JSON.parse(readFileSync(resolve(dataDir, 'gift-library.json'), 'utf8')).items, failed.items);
 });

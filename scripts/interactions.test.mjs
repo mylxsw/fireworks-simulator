@@ -105,3 +105,45 @@ test('gift fallback only covers unmatched gifts, never thresholds, cooldowns or 
   assert.equal(send('其他', 1, [gift]), null);
   assert.equal(send('', 1), null);
 });
+
+test('gift tiers respect units, quantities, unknown values and exact precedence', () => {
+  const run = createSession();
+  const other = { ...like, type: 'gift', match: 'fallback' };
+  const price = { ...other, id: 'tier', match: 'price', unit: 'diamond', min: 10, max: 99, copies: 3 };
+  const exact = { ...other, id: 'star', match: 'equals', words: ['星星'] };
+  const valid = rules => validateRules({ visible: true, rules }, catalog, () => false);
+  assert.ok(valid([other, price, exact]));
+  assert.ok(!valid([price, { ...price, id: 'overlap', min: 99, max: null }]));
+  assert.ok(!valid([{ ...price, min: 0 }]));
+  const send = (value, extra = {}) => {
+    const log = [];
+    run.process([other, price, exact], { type: 'gift', price: value, unit: 'diamond', count: 1, name: '雪', ...extra },
+      r => { log.push(r.id); });
+    return log;
+  };
+  for (const value of [undefined, 0, 9, 100]) assert.deepEqual(send(value), ['a']);
+  assert.deepEqual(send(10, { unit: 'fen' }), ['a']);
+  assert.deepEqual(send(10, { name: '星星' }), ['star']);
+  assert.deepEqual(send(99, { count: 2 }), Array(6).fill('tier'));
+  assert.deepEqual(send(10, { group: 'g' }), Array(3).fill('tier'));
+  assert.deepEqual(send(10, { group: 'g' }), []);
+});
+
+test('follow reward once per session, unfollow updates eligibility, unknown is never negative', () => {
+  const run = createSession();
+  const rules = [{ ...like, type: 'follow' }, { ...like, id: 'ten', type: 'follow', every: 10 },
+    { ...like, id: 'fans', audience: 'fans' }, { ...like, id: 'others', audience: 'others' }];
+  const fire = (type, user, following) => {
+    const log = [];
+    run.process(rules, { type, user, count: 1, following }, r => { log.push(r.id); });
+    return log;
+  };
+  assert.deepEqual(fire('like', 'viewer'), []);
+  assert.deepEqual(fire('follow', 'viewer', true), ['a']);
+  assert.deepEqual(fire('like', 'viewer'), ['fans']);
+  assert.deepEqual(fire('follow', 'viewer', false), []);
+  assert.deepEqual(fire('like', 'viewer'), ['others']);
+  assert.deepEqual(fire('follow', 'viewer', true), []);
+  for (let i = 2; i < 10; i++) fire('follow', String(i), true);
+  assert.deepEqual(fire('follow', '10', true), ['a', 'ten']);
+});
