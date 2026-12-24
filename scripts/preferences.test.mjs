@@ -49,9 +49,19 @@ test('operator preferences survive restarts without replaying actions', { timeou
   write('interactions', { visible: true, rules: [
     { id: 'other', type: 'gift', match: 'fallback', words: [], every: 1, enabled: true,
       cooldown: 0, action: 'ambient', pool: ['peony'], mode: 'single' },
+    ...['fen', 'diamond'].map(unit => ({
+      id: unit, type: 'gift', match: 'price', unit, min: 123, max: 456, copies: 1,
+      words: [], every: 1, enabled: true, cooldown: 0, action: 'tribute', pool: ['double'], mode: 'single',
+    })),
   ] });
   const initial = await restart();
   assert.equal(initial.interactions.rules[0].action, 'tribute');
+  const checkHints = snapshot => {
+    assert.doesNotMatch(snapshot.hints.join(' '), /单价|钻石|分|123|456/);
+    assert.match(snapshot.hints.join(' '), /赠言/);
+    assert.equal(snapshot.interactions.rules.filter(rule => rule.min === 123).length, 2);
+  };
+  checkHints(initial);
   await control('pause');
   const sendGift = nickname => request('trigger', { type: 'gift', name: '纸飞机', count: 1, nickname });
   const batch = await Promise.all(Array.from({ length: 30 }, (_, i) => sendGift('观众' + i)));
@@ -98,6 +108,7 @@ test('operator preferences survive restarts without replaying actions', { timeou
   assert.ok((await request('manual', { text: '不应重播' })).ok);
   assert.ok((await request('show', { show: 'tree' })).ok);
   const restored = await restart();
+  checkHints(restored);
   assert.deepEqual((await request('gifts')).items, items);
   assert.deepEqual(restored.settings, settings);
   for (const [key, value] of Object.entries({ ...display, framing: 'window', city: 'bund', showNickname: false, soundEnabled: false })) assert.deepEqual(restored[key], value);

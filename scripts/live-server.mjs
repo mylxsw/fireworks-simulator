@@ -568,7 +568,7 @@ const eventTypes = () => ['like', 'gift', 'follow'].filter(type =>
     (r.type === type || (type === 'follow' && r.audience && r.audience !== 'all'))));
 function hints() {
   const messages = interactions.visible ? interactions.rules.filter(r => r.enabled && !unavailable.has(r.type) &&
-    r.match !== 'fallback' && (r.match !== 'price' || r.unit === (danmakuMode === 'dyhub' ? 'diamond' : 'fen')) &&
+    r.match !== 'fallback' && r.match !== 'price' &&
     !(r.type === 'gift' && r.words[0]?.length > 40 && !giftNames.has(r.words[0])))
     .map(r => describe(r.type === 'gift' && giftNames.has(r.words[0]) ? { ...r, words: [giftNames.get(r.words[0])] } : r,
       catalog, session.counts.get(r.id))) : [];
