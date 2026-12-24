@@ -49,7 +49,7 @@ export interface StagedShow {
   hint: string;
   parts: ShowPart[];
   halo: ColorId[];
-  rebreak?: { delay: number; color: ColorId };
+  rebreak?: { delay: number; color: ColorId; flare: number };
   /** Optional 2D preview for the inspiration card; defaults to the first part's strokes. */
   preview?: Stroke[];
   /** Seconds after the first shell bursts when the photo is taken. */
@@ -78,11 +78,11 @@ const uprightStar = buildShapePreset('star', 'gold', 'kiku').map(stroke => ({
 }));
 
 function grandShell(burst: NonNullable<ShowPart['burst']>, y: number, peakDelay: number,
-  rim: ColorId, core: ColorId, rebreak?: StagedShow['rebreak']): ShowDefinition {
+  rim: ColorId, core: ColorId, rebreak?: StagedShow['rebreak'], sideDelay = 3.15): ShowDefinition {
   return {
     parts: [
       { x: 0, y, delay: 0, burst },
-      ...pair(2.38, -1.85, 3.15, { scale: 0.38, burst: rng => buildAccentBurst(rng, rim, core) }),
+      ...pair(2.38, -1.85, sideDelay, { scale: 0.38, burst: rng => buildAccentBurst(rng, rim, core) }),
     ],
     halo: [], peakDelay, singlePeakDelay: peakDelay, rebreak,
     preview: shellPreview(burst(mulberry32(23)), peakDelay),
@@ -91,9 +91,9 @@ function grandShell(burst: NonNullable<ShowPart['burst']>, y: number, peakDelay:
 
 // Match the catalog shared by the desktop, operator and live server.
 const SHOW_DEFINITIONS: Record<string, ShowDefinition> = {
-  'ice-bloom': grandShell(buildThousandFlowers, 1.6, 3.12, 'blue', 'white', { delay: 1.52, color: 'blue' }),
-  'star-ring': grandShell(buildStarRing, 1.15, 2.78, 'violet', 'pink', { delay: 1.76, color: 'violet' }),
-  'gold-falls': grandShell(buildGoldFalls, 1.45, 2.95, 'gold', 'orange', { delay: 2.06, color: 'gold' }),
+  'ice-bloom': grandShell(buildThousandFlowers, 1.6, 3.12, 'blue', 'white', { delay: 1.52, color: 'blue', flare: 0.28 }),
+  'star-ring': grandShell(buildStarRing, 1.15, 2.78, 'violet', 'pink', { delay: 1.76, color: 'violet', flare: 0.83 }),
+  'gold-falls': grandShell(buildGoldFalls, 0.45, 2.48, 'gold', 'white', { delay: 1.62, color: 'gold', flare: 0.83 }, 0.48),
   tree: {
     parts: [
       { strokes: buildStageTree(), x: 0, y: 1.9, delay: 0 },
@@ -244,7 +244,7 @@ export function buildShow(
   return {
     stars,
     // One shared flash and report for the cluster, without another launch.
-    satellites: show.rebreak ? [{ ...show.rebreak, x: centers[0].x, y: centers[0].y, flare: 0.28, stars: [] }] : [],
+    satellites: show.rebreak ? [{ ...show.rebreak, x: centers[0].x, y: centers[0].y, stars: [] }] : [],
     seed,
     centers,
     burstTime: show.burstTime ?? BURST_TIME,

@@ -136,13 +136,13 @@ function splitCharge(stars: StarSpec[], rng: Rng, carrier: StarSpec, age: number
   const fall = -GRAVITY * (carrier.gravity ?? 1) / SPHERE_DRAG;
   const delay = carrier.delay + age;
   const cascade = style === 'falls';
-  const radius = (style === 'orbit' ? 1.13 : 1.55) * (0.77 + rng() * 0.47);
+  const radius = (cascade ? 1.42 : style === 'orbit' ? 1.38 : 1.55) * (0.77 + rng() * 0.47);
   const petals: StarSpec[] = [];
   addLayer(petals, rng, {
-    count: cascade ? 38 : 40, speed: [radius * 0.8, radius * 1.12],
+    count: cascade ? 58 : 40, speed: [radius * 0.8, radius * 1.12],
     colors: [color, color, color, 'white'], kind: 'kiku',
-    size: [0.045, 0.069], life: cascade ? [1.58, 2.28] : [1.95, 2.72],
-    intensity: cascade ? [4.4, 6.7] : [5.4, 8.6], trail: [0.46, 0.85],
+    size: [0.045, 0.069], life: cascade ? [0.94, 1.46] : [1.95, 2.72],
+    intensity: cascade ? [6.4, 9.1] : [5.4, 8.6], trail: [0.46, 0.85],
     gravity: cascade ? [0.12, 0.2] : [0.05, 0.095], streak: 32,
   }, true);
   for (const petal of petals) {
@@ -150,7 +150,7 @@ function splitCharge(stars: StarSpec[], rng: Rng, carrier: StarSpec, age: number
     petal.delay = delay;
     petal.vx += carrier.vx * drag;
     // A small upward kick lets the falling charges flower before they drop.
-    petal.vy += fall + (carrier.vy - fall) * drag + (cascade ? 1.28 : 0);
+    petal.vy += fall + (carrier.vy - fall) * drag + (cascade ? 0.26 : 0);
     petal.vz = (petal.vz ?? 0) + (carrier.vz ?? 0) * drag;
     petal.coolBlue = style === 'ice';
     stars.push(petal);
@@ -178,15 +178,14 @@ export function buildThousandFlowers(rng: Rng): ShowBurst {
 export function buildStarRing(rng: Rng): ShowBurst {
   const stars: StarSpec[] = [];
   addLayer(stars, rng, {
-    count: 245, speed: [2.3, 2.95], colors: ['violet', 'pink', 'blue'], kind: 'kiku',
-    size: [0.048, 0.075], life: [2, 3], intensity: [4, 6], trail: 0.31, gravity: 0.095,
+    count: 280, speed: [2.75, 3.8], colors: ['violet', 'pink', 'blue'], kind: 'kiku',
+    size: [0.057, 0.08], life: [1.23, 1.72], intensity: [5.5, 8], trail: 0.42, gravity: 0.095,
   }, true);
-  opening(stars, rng, ['violet', 'pink', 'blue', 'white']);
-  // A smaller second core lights up inside the open rings.
+  // Break a silver-violet chrysanthemum through the centre of the two rings.
   addLayer(stars, rng, {
-    count: 175, speed: [1.5, 2.1], colors: ['pink', 'violet', 'white'], kind: 'kiku',
-    size: [0.049, 0.07], life: [1.6, 2.28], intensity: [4, 6], trail: 0.44,
-    gravity: 0.09, delay: [1.72, 1.87],
+    count: 318, speed: [2.45, 3.68], colors: ['pink', 'violet', 'white'], kind: 'kiku',
+    size: [0.053, 0.079], life: [1.82, 2.58], intensity: [6.8, 9.2], trail: 0.58,
+    gravity: 0.09, delay: [1.76, 1.81],
   }, true);
   // Two fine annuli share a tilted orbital plane, in front of and behind the core.
   for (const [index, speed] of [4.53, 5.18].entries()) {
@@ -194,17 +193,16 @@ export function buildStarRing(rng: Rng): ShowBurst {
     addLayer(ring, rng, {
       count: 145, speed: [speed, speed + 0.12], colors: index === 0 ? ['gold'] : ['white', 'blue'],
       kind: 'botan', size: [0.044, 0.066], life: [2.25, 3.35], intensity: [4, 6],
-      trail: 0.11, gravity: 0.105, delay: [0.24, 0.29],
+      trail: 0.11, gravity: 0.066, delay: [0.1, 0.15],
     });
     for (const [i, star] of ring.entries()) {
       const { vx, vy } = star;
       star.vx = 0.87 * vx - 0.17 * vy;
-      star.vy = 0.49 * vx + 0.30 * vy + 0.31;
+      star.vy = 0.49 * vx + 0.30 * vy + 0.64;
       star.vz = 0.94 * vy;
-      // Opposing fronts chase each other around the two orbital planes.
+      // Two tight waves give the outer flowers space to open after the flash.
       if (i % 5 === 0) {
-        const phase = (i / ring.length * 2) % 1;
-        const age = index === 0 ? 1.02 + phase * 0.94 : 2.54 - phase * 0.94;
+        const age = 1.76 + index * 0.42 + rng() * 0.18 - star.delay;
         star.life = age + 0.38;
         splitCharge(stars, rng, star, age, 'orbit', index === 0 ? 'pink' : 'violet');
       }
@@ -216,29 +214,45 @@ export function buildStarRing(rng: Rng): ShowBurst {
 
 export function buildGoldFalls(rng: Rng): ShowBurst {
   const stars: StarSpec[] = [];
-  opening(stars, rng, ['gold', 'orange', 'white']);
-  // Closely spaced embers peel away from each branch at different speeds.
-  for (let i = 0; i < 46; i++) {
-    const angle = i * 2.39996323;
-    const radius = 4.84 * Math.sqrt((i + 1) / 46);
-    const lift = Math.sqrt(26 - radius * radius);
-    const branch: StarSpec[] = [];
-    addLayer(branch, rng, {
-      count: 16, speed: [0, 0.21], colors: ['gold', 'gold', 'yellow', 'orange'], kind: 'willow',
-      size: [0.042, 0.063], life: [2.7, 4.75], intensity: [3.5, 5.6],
-      trail: [0.35, 0.58], gravity: [0.24, 0.32], streak: 42,
-    }, true);
-    for (const [j, star] of branch.entries()) {
-      const speed = j === 0 ? 1 : 0.59 + rng() * 0.41;
-      star.vx += Math.cos(angle) * radius * speed;
-      star.vy += lift * speed;
-      star.vz = (star.vz ?? 0) + Math.sin(angle) * radius * speed;
-      if (j === 0 || (j === 1 && i % 2 === 0)) {
-        const age = j === 0 ? 0.88 + radius * 0.26 + rng() * 0.38 : 2.52 + rng() * 0.48;
-        star.life = age + 0.32;
-        splitCharge(stars, rng, star, age, 'falls', j === 0 ? 'gold' : 'red');
+  // A fan opens from one point. Leave the lower sky empty for the waterfall.
+  addLayer(stars, rng, {
+    count: 172, speed: [2.4, 4.9], colors: ['gold', 'yellow', 'white'],
+    kind: 'kiku', size: [0.047, 0.076], life: [0.78, 1.38], intensity: [5, 8],
+    trail: [0.28, 0.57], gravity: 0.12, streak: 44, angleRange: [0.04, Math.PI - 0.04],
+  });
+  // A shallow arch, spaced across the screen rather than in angle, keeps
+  // the tips distinct. Its centre breaks first, followed by both wings.
+  for (let i = -8; i <= 8; i++) {
+    const u = i / 8;
+    const age = 1.54 + Math.abs(u) * 0.34 + rng() * 0.05;
+    const tip: StarSpec = {
+      x: 0, y: 0, vx: u * 4.48, vy: 5.6 - 2.3 * u * u, vz: Math.sin(2.4 * i) * 0.86,
+      color: 'gold', rgb: COLOR_BY_ID.gold.rgb, kind: 'willow', seed: rng(),
+      life: age + 0.18, size: 0.09, intensity: 5.2, trail: 0.8, streak: 54,
+      delay: 0, hold: false, gravity: 0.095,
+    };
+    stars.push(tip);
+    for (let j = 0; j < 14; j++) {
+      const speed = 0.68 + rng() * 0.32;
+      stars.push({ ...tip, seed: rng(), size: 0.044, intensity: 2.3, life: age,
+        vx: tip.vx * speed + rng() * 0.1, vy: tip.vy * speed, trail: 0.37 });
+    }
+    splitCharge(stars, rng, tip, age, 'falls', 'gold');
+    const origin = shellPosition(tip, age);
+    // Each spray separates into narrow streams. Stagger release along each
+    // stream so the tops still glitter while the first embers reach the sea.
+    for (let j = -5; j <= 5; j++) {
+      const vx = j * 0.15 + u * 0.26;
+      const vy = 1.24 - j * j * 0.046;
+      const gravity = 0.4 + rng() * 0.14;
+      for (let k = 0; k < 8; k++) {
+        stars.push({ ...tip, ...origin, seed: rng(), gravity,
+          vx: vx + rng() * 0.07, vy: vy + rng() * 0.36, vz: rng() - 0.5,
+          size: k === 0 ? 0.057 : 0.032, intensity: k === 0 ? 3.6 : 1.72,
+          delay: age + k * 0.214 + rng() * 0.08, life: 3.24 + rng() * 0.42 - k * 0.19,
+          trail: k === 0 ? 1.04 : 0.36, streak: 68,
+        });
       }
-      stars.push(star);
     }
   }
   return { stars, colors: uniqueColors(stars) };
