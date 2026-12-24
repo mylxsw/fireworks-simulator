@@ -1,4 +1,4 @@
-import { rk4Step, TEXT_DRAG, TERMINAL_VY } from './physics';
+import { rk4Step, textDrag, TEXT_DRAG, TERMINAL_VY } from './physics';
 import {
   BURST_TIME,
   type ColorId,
@@ -35,7 +35,7 @@ export interface FireworkStar {
   active: boolean;
   shedTimer: number;
   smokeDistance?: number;
-  textFall?: number;
+  grain?: { fall: number; drag: number; travel: number; color: StarSpec['rgb'] };
   hold: boolean;
   gravity: number;
   streak?: number;
@@ -507,6 +507,8 @@ export class ShowSimulation {
 
   private spawnStar(star: StarSpec, origin?: { x: number; y: number }): void {
     const free = star.hold === false;
+    const k = textDrag(star.textFall ?? TERMINAL_VY);
+    const drag = Math.exp(-k * DT);
     this.stars.push({
       x: free || this.spec?.centers ? star.x : origin?.x ?? 0,
       y: free || this.spec?.centers ? star.y : origin?.y ?? this.spec?.burstY ?? 0,
@@ -529,7 +531,9 @@ export class ShowSimulation {
       settled: false,
       active: true,
       shedTimer: free ? star.seed * 0.04 : 0.05 + star.seed * 0.25,
-      textFall: star.textFall,
+      grain: star.textFall === undefined ? undefined : {
+        fall: star.textFall, drag, travel: (1 - drag) / k, color: star.rgb,
+      },
       hold: star.hold !== false,
       gravity: free ? (star.gravity ?? 1) : 1,
       streak: star.streak,
@@ -623,8 +627,8 @@ export class ShowSimulation {
 
   private updateStars(dt: number): void {
     const live = this.isLive;
-    const drag = Math.exp(-TEXT_DRAG * dt);
-    const travel = (1 - drag) / TEXT_DRAG;
+    const defaultDrag = Math.exp(-TEXT_DRAG * dt);
+    const defaultTravel = (1 - defaultDrag) / TEXT_DRAG;
     const sphereDrag = Math.exp(-SPHERE_DRAG * dt);
     const sphereTravel = (1 - sphereDrag) / SPHERE_DRAG;
     const crownDrag = Math.exp(-1.65 * dt);
@@ -675,9 +679,13 @@ export class ShowSimulation {
         star.vy = fall + (star.vy - fall) * sphereDrag;
         star.vz *= sphereDrag;
       } else if (live && star.hold) {
-        const drift = (this.spec?.blessing ? 0.42 : 1) * smoothstep(TARGET_TIME - 0.1, TARGET_TIME + 0.95, star.age);
+        const drag = star.grain?.drag ?? defaultDrag;
+        const travel = star.grain?.travel ?? defaultTravel;
+        const drift = star.grain
+          ? smoothstep(TARGET_TIME, TARGET_TIME + 0.85, star.age) * Math.min(1, 2.6 / star.life)
+          : (this.spec?.blessing ? 0.42 : 1) * smoothstep(TARGET_TIME - 0.1, TARGET_TIME + 0.95, star.age);
         const wind = drift * (0.22 + 0.56 * (star.seed - 0.5));
-        const fall = (star.textFall ?? TERMINAL_VY) - drift * (0.08 + 0.95 * ((star.seed * 13.7) % 1));
+        const fall = (star.grain?.fall ?? TERMINAL_VY) - drift * (0.08 + 0.95 * ((star.seed * 13.7) % 1));
         star.x += wind * dt + (star.vx - wind) * travel;
         star.y += fall * dt + (star.vy - fall) * travel;
         star.vx = wind + (star.vx - wind) * drag;
@@ -700,7 +708,15 @@ export class ShowSimulation {
         star.vz *= 1 - dt * 0.32;
       }
       star.intensity = star.baseIntensity * this.starFade(star);
-      if (star.coolBlue) {
+      if (star.grain) {
+        // The hot primer burns off before the coloured composition catches.
+        const heat = 1 - smoothstep(0.26, 0.68, star.age);
+        const [r, g, b] = star.grain.color;
+        star.rgb[0] = r + heat * (1 - r);
+        star.rgb[1] = g + heat * (0.62 - g);
+        star.rgb[2] = b + heat * (0.24 - b);
+        if (!this.reducedMotion && star.seed < 0.006 && star.age < 0.68) this.shedSmoke(star);
+      } else if (star.coolBlue) {
         const blue = smoothstep(0.2, 0.86, star.age);
         star.rgb[0] = 1 - 0.86 * blue;
         star.rgb[1] = 0.9 - 0.41 * blue;
@@ -738,15 +754,16 @@ export class ShowSimulation {
         }
       } else if (live && star.hold) {
         // Let the longer trails shed embers even when the lettering is scaled down.
-        const sheds = star.textFall !== undefined ? star.trail > 0.14 : star.size > 0.055;
+        const sheds = star.grain ? star.trail > 0.14 : star.size > 0.055;
         star.shedTimer -= dt;
         if (!this.reducedMotion && sheds && star.intensity > 0.42 &&
             star.shedTimer <= 0 && this.sparks.length < 1680) {
           star.shedTimer = 0.075 + this.rng() * 0.16;
           this.addSpark(star.x, star.y, star.z,
             star.vx * 0.16 + (this.rng() - 0.5) * 0.19, star.vy * 0.14, 0,
-            0.14 + this.rng() * 0.18, 0.013 + this.rng() * 0.01, star.rgb,
-            star.intensity * 0.66, 0.028, 0.12);
+            0.14 + this.rng() * 0.18, 0.013 + this.rng() * 0.01,
+            star.grain ? [1, 0.52, 0.16] : star.rgb,
+            star.intensity * (star.grain ? 1.5 : 0.66), 0.028, 0.12);
         }
       } else if (star.seed < 0.08 && this.sparks.length < 780) {
         star.shedTimer -= dt;
@@ -833,7 +850,14 @@ export class ShowSimulation {
       return ignition * cooling * (1 - smoothstep(0.56 + 0.2 * star.seed, 1, t));
     }
     let fade = 1;
-    if (star.phoenix) {
+    if (star.grain) {
+      // A few tracers light at the break. The rest ignite in flight.
+      const tracer = star.trail > 0.195;
+      const onset = (tracer ? 0.02 : 0.38 + 0.38 * ((star.seed * 37) % 1)) * Math.min(1, star.life / 2);
+      fade = smoothstep(onset, onset + (tracer ? 0.08 : 0.17), star.age);
+      const pulse = Math.sin(star.age * 12 + 153 * star.seed);
+      fade *= (tracer ? 1.06 : 0.61) * (0.85 + 0.35 * pulse);
+    } else if (star.phoenix) {
       const twinkle = Math.sin(star.seed * 170 + star.age * (11 + star.seed * 14));
       fade = (0.68 + 0.32 * twinkle ** 3) * smoothstep(0, 0.13, star.age);
     } else if (this.spec?.burstY !== undefined && star.hold && star.life > 0.5) {

@@ -111,8 +111,14 @@ export function solveInitialVelocity(tx: number, ty: number): Vec2 {
 // to terminal descent, without ever snapping velocity to zero at TARGET_TIME.
 export const TEXT_DRAG = 2.55;
 export const TERMINAL_VY = -0.74;
+// At terminal velocity, drag balances the same gravity for every grain.
+export function textDrag(fall: number): number {
+  return TEXT_DRAG * TERMINAL_VY / fall;
+}
+
 export function textVelocity(x: number, y: number, fall = TERMINAL_VY): Vec2 {
-  const distancePerSpeed = -Math.expm1(-TEXT_DRAG * TARGET_TIME) / TEXT_DRAG;
+  const drag = textDrag(fall);
+  const distancePerSpeed = -Math.expm1(-drag * TARGET_TIME) / drag;
   return {
     x: x / distancePerSpeed,
     y: (y - fall * TARGET_TIME) / distancePerSpeed + fall,

@@ -439,22 +439,35 @@ function bloom(x: number, y: number, delay: number, radius: number, gold: boolea
   const random = mulberry32(seed);
   const colors: ColorId[] = ['pink', 'blue', 'violet', 'green', 'red', 'yellow'];
   const stars: StarSpec[] = [];
-  for (let layer = 0; layer < (gold ? 1 : 2); layer++) {
-    const count = gold ? 120 : 96;
+  const count = gold ? 120 : 96;
+  // Short incandescent fragments fill the depth of the initial break.
+  if (!gold) {
     for (let i = 0; i < count; i++) {
-      const angle = i / count * Math.PI * 2 + layer * Math.PI / 12;
-      const lobe = 0.84 + 0.16 * Math.cos(12 * angle + layer * Math.PI);
-      const speed = radius * (gold ? 6.7 + random() * 3.4 : (6.2 + layer * 2.7) * lobe);
-      const color = gold ? 'gold' : colors[(Math.round(i * 12 / count) + layer * 2) % colors.length];
+      const depth = random() * 2 - 1;
+      const speed = radius * (4 + random() * 5);
+      const planar = speed * Math.sqrt(1 - depth * depth);
+      const angle = random() * 2 * Math.PI;
       stars.push({
-        x, y, vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed + (gold ? 2 : 0.5),
-        kind: gold ? 'willow' : 'kiku', color, rgb: COLOR_BY_ID[color].rgb,
-        size: gold ? 0.048 : 0.036, life: (gold ? 2.42 : 1.18) + random() * 0.54,
-        intensity: gold ? 3.8 : 4.2, trail: gold ? 0.47 : 0.16,
-        delay: delay + layer * 0.26 + random() * 0.065, seed: random(), hold: false,
-        gravity: gold ? 0.39 : 0.1, streak: gold ? 40 : 10, flat: !gold,
+        x, y, vx: Math.cos(angle) * planar, vy: Math.sin(angle) * planar + 0.8, vz: speed * depth,
+        kind: 'kiku', color: 'gold', rgb: [1, 0.67, 0.29], size: 0.03 + random() * 0.017,
+        life: 0.53 + random() * 0.48, intensity: 5.4, trail: 0.14 + random() * 0.2,
+        delay: delay + random() * 0.04, seed: random(), hold: false, gravity: 0.29, streak: 22,
       });
     }
+  }
+  for (let i = 0; i < count; i++) {
+    const angle = (i + (gold ? 0 : (random() - 0.5) * 0.85)) / count * Math.PI * 2;
+    const lobe = 0.84 + 0.16 * Math.cos(12 * angle);
+    const speed = radius * (gold ? 6.7 + random() * 3.4 : 8.9 * lobe * (0.83 + random() * 0.34));
+    const color = gold ? 'gold' : colors[(Math.round(i * 12 / count) + 2) % colors.length];
+    stars.push({
+      x, y, vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed + (gold ? 2 : 0.5),
+      kind: gold ? 'willow' : 'kiku', color, rgb: COLOR_BY_ID[color].rgb,
+      size: gold ? 0.048 : 0.026 + random() * 0.018, life: (gold ? 2.42 : 1.18) + random() * 0.54,
+      intensity: gold ? 3.8 : 3.6, trail: gold ? 0.47 : 0.09 + random() * 0.21,
+      delay: delay + (gold ? 0 : 0.26) + random() * 0.065, seed: random(), hold: false,
+      gravity: gold ? 0.39 : 0.12 + random() * 0.12, streak: gold ? 40 : 10, flat: !gold,
+    });
   }
   return stars;
 }
