@@ -263,7 +263,8 @@ function seeded(seed: number): () => number {
 // are authored wide on paper to land at their intended proportions once they are in the air.
 // They stay inside x ∈ [-1, 1] and y ∈ [-1.4, 0.8] so nothing leaves the visible sky.
 
-function buildTree(): Stroke[] {
+export function buildTree() {
+  const bulbs: { x: number; y: number; tier: number; color: ColorId }[] = [];
   const strokes: Stroke[] = [];
   const rng = seeded(20251225);
   const snow: StrokePoint[] = [];
@@ -308,12 +309,15 @@ function buildTree(): Stroke[] {
     const lightAt = 0.35 + tier * 0.092;
     if (tier % 2) ribbon.reverse();
     strokes.push(lineStroke(ribbon, 'gold', 'kiku', 0.014, { delay: lightAt, sweep: 0.2, boost: 1.8 }));
-    const bulbs = 3 + tier * 2;
-    for (let i = 0; i < bulbs; i++) {
-      const t = (i + 0.5) / bulbs;
+    const count = 3 + tier * 2;
+    for (let i = 0; i < count; i++) {
+      const t = (i + 0.5) / count;
       const [x, h] = quadAt(a, b, c, tier % 2 ? 1 - t : t);
-      const bulb = circlePoints(x, h - 0.045, 0.07, 0, Math.PI * 2, 7, 0.018);
-      strokes.push(dotStroke(bulb, lights[(i + tier) % lights.length], 'botan',
+      const color = lights[(i + tier) % lights.length];
+      const bulbY = h - 0.045;
+      bulbs.push({ x: x * WORLD_SCALE_X, y: bulbY * WORLD_SCALE_Y, tier, color });
+      const bulb = circlePoints(x, bulbY, 0.07, 0, Math.PI * 2, 7, 0.018);
+      strokes.push(dotStroke(bulb, color, 'botan',
         { delay: lightAt + t * 0.2, boost: 2, dotScale: 2.2 }));
     }
   }
@@ -323,14 +327,15 @@ function buildTree(): Stroke[] {
     strokes.push(lineStroke(quadPoints([side * 0.055, -0.78], [side * 0.05, -0.94],
       [side * 0.12, -1], 14, 0.022), 'gold', 'willow', 0.022, { boost: 1.5 }));
   }
+  const tipY = 0.714;
   const star = Array.from({ length: 11 }, (_, i) => {
     const angle = Math.PI * (0.5 + i / 5);
     const radius = i % 2 ? 0.32 : 0.72;
-    return point(Math.cos(angle) * radius / WORLD_SCALE_X, 0.714 + Math.sin(angle) * radius / WORLD_SCALE_Y, 0.02);
+    return point(Math.cos(angle) * radius / WORLD_SCALE_X, tipY + Math.sin(angle) * radius / WORLD_SCALE_Y, 0.02);
   });
   strokes.push(lineStroke(star, 'yellow', 'kiku', 0.02, { boost: 2, delay: 0.83 }));
-  strokes.push(dotStroke([point(0, 0.714, 0.02)], 'white', 'botan', { delay: 0.93, dotScale: 1.8 }));
-  return strokes;
+  strokes.push(dotStroke([point(0, tipY, 0.02)], 'white', 'botan', { delay: 0.93, dotScale: 1.8 }));
+  return { strokes, bulbs, tipY: tipY * WORLD_SCALE_Y };
 }
 
 function buildHeartDeluxe(): Stroke[] {
@@ -690,7 +695,7 @@ export function buildShapePreset(id: ShapeId, color: ColorId, kind: StarKind): S
     case 'sparkle':
       return buildSparkle(color, kind);
     case 'tree':
-      return buildTree();
+      return buildTree().strokes;
     case 'heart-deluxe':
       return buildHeartDeluxe();
     case 'phoenix':

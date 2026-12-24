@@ -1,5 +1,7 @@
-import { COLOR_BY_ID, GRAVITY, SPHERE_DRAG, type ColorId, type StarKind, type StarSpec, type Stroke } from './types';
+import { COLOR_BY_ID, GRAVITY, SPHERE_DRAG, TARGET_TIME, type ColorId, type StarKind, type StarSpec, type Stroke } from './types';
+import { TERMINAL_VY } from './physics';
 import type { ShowBurst } from './types';
+import type { buildTree } from '../presets';
 
 const TAU = Math.PI * 2;
 type Rng = () => number;
@@ -173,6 +175,38 @@ export function buildThousandFlowers(rng: Rng): ShowBurst {
     splitCharge(stars, rng, carrier, carrier.life - 0.34, 'ice', 'white');
   }
   return { stars, colors: [...uniqueColors(stars), 'blue'] };
+}
+
+export const TREE_REBREAK = 1.93;
+
+export function buildTreeFlowers(rng: Rng, { bulbs, tipY }: ReturnType<typeof buildTree>): ShowBurst {
+  const stars: StarSpec[] = [];
+  // The traced tree is already descending when each light leaves its branch.
+  function launch(x: number, y: number, delay: number, vx: number, vy: number, vz: number,
+    age: number, color: ColorId) {
+    const charge: StarSpec = {
+      x, y: y + TERMINAL_VY * (delay - TARGET_TIME), vx, vy, vz,
+      kind: 'kiku', color, rgb: COLOR_BY_ID[color].rgb, delay, seed: rng(),
+      size: 0.092, life: age + 0.2, intensity: 5, trail: 0.48, gravity: 0.06,
+      streak: 32, hold: false,
+    };
+    stars.push(charge);
+    splitCharge(stars, rng, charge, age, color === 'blue' ? 'ice' : 'orbit', color);
+  }
+
+  for (const { x, y, tier, color } of bulbs) {
+    const delay = TREE_REBREAK - 0.32 + (4 - tier) * 0.16 + rng() * 0.11;
+    launch(x, y, delay, x * 0.82, 0.35 + rng(), (rng() - 0.5) * 3,
+      0.32 + rng() * 0.12, color);
+  }
+  // The topper fans out above the branches, then splits at the ends of its rays.
+  for (let i = 0; i < 16; i++) {
+    const angle = TAU * i / 16;
+    launch(0, tipY, 2.38 + rng() * 0.08, Math.cos(angle) * 5.65,
+      Math.sin(angle) * 2.85 - 0.65, Math.sin(angle * 3) * 2.5,
+      0.54 + rng() * 0.16, i % 2 ? 'gold' : 'blue');
+  }
+  return { stars, colors: uniqueColors(stars) };
 }
 
 export function buildStarRing(rng: Rng): ShowBurst {
