@@ -7,7 +7,6 @@ import {
   TARGET_TIME,
   type AmbientShellSpec,
   type FireworkSpec,
-  type PhoenixPart,
   type SatelliteSpec,
   type StarKind,
   type StarSpec,
@@ -41,7 +40,6 @@ export interface FireworkStar {
   streak?: number;
   spherical?: boolean;
   coolBlue?: boolean;
-  phoenix?: { part: PhoenixPart; x: number; y: number; vx: number; vy: number };
 }
 
 interface FlyingShell extends FireworkStar {
@@ -537,7 +535,6 @@ export class ShowSimulation {
       hold: star.hold !== false,
       gravity: free ? (star.gravity ?? 1) : 1,
       streak: star.streak,
-      phoenix: star.phoenix && { part: star.phoenix, x: star.x, y: star.y, vx: star.vx, vy: star.vy },
     });
   }
 
@@ -637,7 +634,6 @@ export class ShowSimulation {
       : this.spec?.liveFx
         ? 0.018
         : live ? 0.44 : 0.16;
-    const phoenixTime = this.time - (this.spec?.burstTime ?? 0);
     let alive = 0;
     for (let i = 0; i < this.stars.length; i += 1) {
       const star = this.stars[i];
@@ -667,9 +663,7 @@ export class ShowSimulation {
         continue;
       }
       if (this.ambient || this.spec?.blessing) this.stars[alive++] = star;
-      if (star.phoenix && this.spec?.centers) {
-        this.movePhoenixEmber(star, star.phoenix, this.spec.centers[0], phoenixTime, dt);
-      } else if (star.spherical) {
+      if (star.spherical) {
         // Solve linear drag on all three axes, with gravity only on Y.
         const fall = -GRAVITY * star.gravity / SPHERE_DRAG;
         star.x += star.vx * sphereTravel;
@@ -723,7 +717,7 @@ export class ShowSimulation {
         star.rgb[2] = 0.65 + 0.35 * blue;
       }
 
-      if (!this.reducedMotion && !star.hold && !star.phoenix && star.age < 0.82 && star.seed < smokeShare) {
+      if (!this.reducedMotion && !star.hold && star.age < 0.82 && star.seed < smokeShare) {
         this.shedSmoke(star);
       }
       if (star.spherical) {
@@ -740,7 +734,7 @@ export class ShowSimulation {
         // Record real positions along each arc. Shed sparks lose momentum
         // quickly, so the tail follows the turn and keeps falling on its own.
         star.shedTimer -= dt;
-        if (star.shedTimer <= 0 && star.age < star.life * 0.82 && (!star.phoenix || star.seed < 0.055)) {
+        if (star.shedTimer <= 0 && star.age < star.life * 0.82) {
           const shellScale = this.spec?.liveFx ? 1.6 : 1;
           star.shedTimer = (0.009 + this.rng() * 0.017 + star.age * 0.017) * (this.ambient ? 1.7 : shellScale);
           const emberRgb: [number, number, number] = this.ambient || this.spec?.liveFx
@@ -815,33 +809,6 @@ export class ShowSimulation {
     this.starIndex += dt;
   }
 
-  private movePhoenixEmber(
-    star: FireworkStar, ember: NonNullable<FireworkStar['phoenix']>,
-    center: { x: number; y: number }, time: number, dt: number,
-  ): void {
-    if (this.reducedMotion) return;
-    let x = ember.x - center.x;
-    let y = ember.y - center.y;
-    if (ember.part === 'left-wing' || ember.part === 'right-wing') {
-      const lag = ember.part === 'left-wing' ? 0.11 : 0;
-      const open = smoothstep(0.6 + lag, 1.68 + lag, time);
-      y -= Math.abs(x) * (1 - open) * 1.08;
-      x *= 0.49 + 0.51 * open;
-    } else if (ember.part === 'tail') {
-      const uncurl = smoothstep(0.07, 1.64, time);
-      x = x * (0.42 + 0.58 * uncurl) + Math.sin(time * 2.5 + y * 0.82) * Math.min(0.19, -y * 0.049);
-      y *= 0.46 + 0.54 * uncurl;
-    }
-    const rise = 0.38 * smoothstep(0.06, 1.8, time);
-    const cooling = smoothstep(2.15, 4.6, time);
-    x += center.x + (star.seed - 0.45) * cooling * 0.52;
-    y += center.y + rise - (0.1 + star.seed * 0.58) * cooling;
-    star.vx = ember.vx + (star.age > dt ? (x - star.x) / dt : 0);
-    star.vy = ember.vy + (star.age > dt ? (y - star.y) / dt : 0);
-    star.x = x;
-    star.y = y;
-  }
-
   private starFade(star: FireworkStar): number {
     const t = star.age / star.life;
     if (star.spherical) {
@@ -857,9 +824,6 @@ export class ShowSimulation {
       fade = smoothstep(onset, onset + (tracer ? 0.08 : 0.17), star.age);
       const pulse = Math.sin(star.age * 12 + 153 * star.seed);
       fade *= (tracer ? 1.06 : 0.61) * (0.85 + 0.35 * pulse);
-    } else if (star.phoenix) {
-      const twinkle = Math.sin(star.seed * 170 + star.age * (11 + star.seed * 14));
-      fade = (0.68 + 0.32 * twinkle ** 3) * smoothstep(0, 0.13, star.age);
     } else if (this.spec?.burstY !== undefined && star.hold && star.life > 0.5) {
       const onset = this.spec.centers ? 0.08 + 0.32 * star.seed : 0.18 + 0.48 * star.seed;
       fade = smoothstep(onset, onset + 0.32, star.age);

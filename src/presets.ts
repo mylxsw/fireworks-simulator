@@ -5,7 +5,6 @@ import {
   WORLD_SCALE_X,
   WORLD_SCALE_Y,
   type ColorId,
-  type PhoenixPart,
   type StarKind,
   type Stroke,
   type StrokePoint,
@@ -553,6 +552,8 @@ function buildHeartDeluxe(): Stroke[] {
 
   return strokes;
 }
+
+type PhoenixPart = 'body' | 'left-wing' | 'right-wing' | 'tail';
 
 interface PhoenixPath {
   part: PhoenixPart;

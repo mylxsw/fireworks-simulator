@@ -258,7 +258,7 @@ export function buildGoldFalls(rng: Rng): ShowBurst {
   return { stars, colors: uniqueColors(stars) };
 }
 
-function shellPosition(star: StarSpec, t: number) {
+export function shellPosition(star: StarSpec, t: number) {
   const travel = -Math.expm1(-SPHERE_DRAG * t) / SPHERE_DRAG;
   const fall = -GRAVITY * (star.gravity ?? 1) / SPHERE_DRAG;
   return {
