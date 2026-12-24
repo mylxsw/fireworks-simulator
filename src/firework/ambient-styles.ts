@@ -464,6 +464,67 @@ function buildCrossette(ctx: AmbientStyleContext): StarSpec[] {
   return stars;
 }
 
+// Draw in velocity space so all three silhouettes expand from one burst.
+function buildTree(ctx: AmbientStyleContext, style: 'classic' | 'ribbon' | 'frost'): StarSpec[] {
+  const stars: StarSpec[] = [];
+  const frost = style === 'frost';
+  const light = frost ? 'white' : 'yellow';
+  function spark(x: number, y: number, color: ColorId, delay = 0, size = 1) {
+    const star = ray(ctx, Math.atan2(y, x), Math.hypot(x, y) * 0.82, color, delay, 1.52, 0.085);
+    star.size *= size * 1.16;
+    star.trail = 0.035;
+    stars.push(star);
+  }
+
+  if (style === 'ribbon') {
+    const spin = ctx.rng() < 0.5 ? 1 : -1;
+    for (let i = 0; i < 60; i++) {
+      const t = (i / 59) ** 0.72;
+      const angle = t * TAU * 3 + Math.PI / 2;
+      const bulb = i % 5 === 0;
+      spark(spin * 4.4 * t * Math.cos(angle), 4.7 - 9.4 * t + 0.58 * t * Math.sin(angle),
+        bulb ? 'pink' : 'gold', (1 - t) * 0.24, bulb ? 1.65 : 1);
+    }
+  } else if (frost) {
+    for (let i = 0; i < 13; i++) spark(0, 4.6 - i * 0.7, 'white');
+    for (let row = 0; row < 4; row++) {
+      for (const side of [-1, 1]) {
+        const y = 4.4 - row * 2;
+        const width = 1.65 + row * 0.9;
+        for (let j = 1; j <= 6; j++) {
+          const t = j / 6;
+          spark(side * width * t, y - 2.6 * t, j === 6 ? 'white' : 'blue', row * 0.04, j === 6 ? 1.55 : 1);
+        }
+        spark(side * width * 0.72, y - 0.9, 'white', row * 0.04);
+      }
+    }
+  } else {
+    for (let row = 0; row < 3; row++) {
+      const y = 4.95 - row * 2.7;
+      const width = 2.15 + row * 1.13;
+      for (const side of [-1, 1]) {
+        const start = row ? width - 2.35 : 0;
+        for (let j = 0; j < 7; j++) {
+          const t = j / 7;
+          spark(side * (start + (width - start) * t), y - 3.45 * t, 'green');
+        }
+        for (let j = 0; j <= row + 2; j++) {
+          const t = j / (row + 3);
+          spark(side * width * (1 - t), y - 3.45 - 0.36 * t,
+            j % 2 ? 'red' : 'gold', 0.06 + row * 0.045, 1.32);
+        }
+      }
+    }
+  }
+  for (let i = 0; i < 3; i++) spark(0, -4.5 - i * 0.65, light);
+  for (let i = 0; i < 5; i++) {
+    const angle = Math.PI / 2 + i * TAU / 5;
+    spark(Math.cos(angle) * 0.8, 6.2 + Math.sin(angle) * 0.8, light, 0.17, 1.3);
+  }
+  spark(0, 6.2, 'white', 0.17, 2.6);
+  return stars;
+}
+
 const BUILDERS: Record<string, AmbientStyleBuilder> = {
   crown: buildClassic,
   peony: buildPeony,
@@ -477,6 +538,9 @@ const BUILDERS: Record<string, AmbientStyleBuilder> = {
   orbit: buildOrbit,
   butterfly: buildButterfly,
   snow: buildSnow,
+  'tree-classic': ctx => buildTree(ctx, 'classic'),
+  'tree-ribbon': ctx => buildTree(ctx, 'ribbon'),
+  'tree-frost': ctx => buildTree(ctx, 'frost'),
   crossette: buildCrossette,
 };
 

@@ -63,10 +63,11 @@ export class AmbientFireworks {
     const [primary, accent] = TINTS[this.tintBag.take()];
     // Blue marks the primary layer. Builders use violet, pink or gold for accents.
     const stars = buildAmbientStyle(styleId, { x, y, color: 'blue', rng: Math.random, scale });
+    const fixedPalette = styleId.startsWith('tree-');
     const gilded = styleId === 'willow' || styleId === 'palm';
     for (const star of stars) {
       if (styleId === 'ring') star.flat = true;
-      if (star.color === 'white' || (gilded && star.color !== 'blue')) continue;
+      if (fixedPalette || star.color === 'white' || (gilded && star.color !== 'blue')) continue;
       star.rgb = star.color === 'blue' ? primary : accent;
     }
     sim.launchAmbient({ x, y, flightTime, scale, stars }, delay);

@@ -92,6 +92,11 @@ test('operator preferences survive restarts without replaying actions', { timeou
   assert.equal((await control('framing', { value: 'invalid' })).ok, false);
   assert.ok((await control('framing', { value: 'window' })).ok);
   assert.equal(initial.textDensity, 110);
+  const trees = ['tree-classic', 'tree-ribbon', 'tree-frost'];
+  for (const id of trees) {
+    assert.ok(initial.ambientStyleCatalog.some(style => style.id === id));
+    assert.ok(initial.ambientStyles.includes(id));
+  }
   assert.equal(initial.mainBrightness, 100);
   assert.equal(initial.warmup.enabled, false);
   assert.equal(initial.warmup.effects[0].text, '平安');
@@ -99,7 +104,7 @@ test('operator preferences survive restarts without replaying actions', { timeou
     size: 3, batches: 4, target: 16, gap: 2.5, jevSize: 4, jevWindow: 250 };
   assert.equal((await control('textDensity', { value: 410 })).ok, false);
   const display = { textDensity: 400, mainBrightness: 150, ambientBrightness: 80, ambientCount: 4,
-    ambientInterval: 1.5, ambientStyles: ['willow'], sfx: 'boom', textFont: initial.fontCatalog[1].id };
+    ambientInterval: 1.5, ambientStyles: ['willow', ...trees], sfx: 'boom', textFont: initial.fontCatalog[1].id };
   for (const result of await Promise.all(Object.entries(settings).map(([k, v]) => control('settings', { settings: { [k]: v } })))) assert.ok(result.ok);
   for (const [key, value] of Object.entries({ ...display, nickname: false, sound: false, warmup: true, warmupAmbient: true, warmupIdle: 30 })) {
     assert.ok((await control(key, { value })).ok, key);

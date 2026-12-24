@@ -16,6 +16,9 @@
     { "id": "orbit", "name": "土星光环", "hint": "球心先亮 · 斜环展开" },
     { "id": "butterfly", "name": "蝶舞", "hint": "双色四翼 · 对称舒展" },
     { "id": "snow", "name": "六角冰晶", "hint": "六芒绽放 · 银枝分叉" },
+    { "id": "tree-classic", "name": "彩灯圣诞树", "hint": "翠绿松枝 · 红金彩灯" },
+    { "id": "tree-ribbon", "name": "流金圣诞树", "hint": "螺旋金带 · 玫红星光" },
+    { "id": "tree-frost", "name": "冰雪圣诞树", "hint": "冰蓝枝杈 · 银白雪尖" },
     { "id": "crossette", "name": "十字分星", "hint": "八星飞散 · 二次裂变" }
   ],
   "shows": [
