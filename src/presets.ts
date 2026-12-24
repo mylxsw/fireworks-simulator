@@ -575,13 +575,13 @@ export function buildPhoenixPaths(): PhoenixPath[] {
   curve('body', 'gold', [-0.57, 1.75], [-0.51, 1.9], [-0.66, 1.92], [-0.69, 2.01], 12);
   for (let i = 0; i < 11; i++) {
     const t = i / 10;
-    curve('body', i % 3 === 0 ? 'gold' : 'white',
+    curve('body', i < 2 ? 'gold' : i < 5 ? 'yellow' : i < 8 ? 'orange' : 'red',
       [-0.48 + 0.21 * t, 1.74 - 0.09 * t], [-0.21 + 0.25 * t, 1.52],
       [-0.96 + 0.85 * t, 0.72], [-0.58 + 0.94 * t, 0.08 - 0.2 * t], 24);
   }
   for (let i = 0; i < 15; i++) {
     const t = i / 14;
-    curve('body', i % 4 === 0 ? 'orange' : i % 3 === 0 ? 'white' : 'gold',
+    curve('body', i < 4 ? 'gold' : i < 8 ? 'orange' : i < 12 ? 'red' : 'pink',
       [-0.6 + t * 0.89, 0.32 + 0.22 * Math.sin(Math.PI * t)], [-0.88 + 1.53 * t, -0.12],
       [0.07 + 0.51 * t, -0.59 + t * 0.08], [0.58 + t * 0.29, -0.66 + t * 0.21], 23);
   }
