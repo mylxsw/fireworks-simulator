@@ -11,6 +11,12 @@ export const countdownPresets = {
     ending: '愿你岁岁有欢喜', closing: '年年都自在', year: false },
   holiday: { name: '节日', opening: '今夜，烟花为你而开', invitation: '一起庆祝吧', title: '节日快乐',
     ending: '愿你与牵挂的人', closing: '常相聚，常欢喜', year: false },
+  christmas: { name: '圣诞节', opening: '今晚，星光为你亮起', invitation: '一起点亮圣诞夜', title: '圣诞快乐',
+    ending: '愿你心里有暖意', closing: '身边有想见的人', year: false },
+  springFestival: { name: '春节', opening: '新春到，灯火暖', invitation: '一起迎新春', title: '春节快乐',
+    ending: '愿家人平安', closing: '愿日子红火', year: false },
+  midAutumn: { name: '中秋节', opening: '月亮圆了，想念近了', invitation: '一起看月亮，看烟花', title: '中秋快乐',
+    ending: '愿所念的人都平安', closing: '愿下一次相聚如约而至', year: false },
   newYear: { name: '跨年', opening: '这一年，辛苦了。', invitation: '一起迎接新的一年', title: '新年快乐',
     ending: '愿我们所有人的愿望', closing: '都能在新的一年实现', year: true },
 };

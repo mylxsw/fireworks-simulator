@@ -74,14 +74,22 @@ test('no eligible participants, cutoff, shortened show and disabled crowd', () =
 test('countdown presets support arbitrary times, names, rehearsal and custom copy', () => {
   const { title, year, closing, ...timing } = config;
   timing.target = Date.parse('2027-06-03T18:32:14+08:00');
-  for (const preset of ['custom', 'birthday', 'holiday', 'newYear']) {
+  const titles = {
+    custom: '美好如约而至', birthday: '生日快乐', holiday: '节日快乐',
+    christmas: '圣诞快乐', springFestival: '春节快乐', midAutumn: '中秋快乐', newYear: '新年快乐',
+  };
+  for (const [preset, expectedTitle] of Object.entries(titles)) {
     const options = { ...timing, preset, subtitle: '小满', samples: 10 };
     const event = program(options, 0);
     assert.equal(event.zero, timing.target - 4000);
     assert.equal(event.year, preset === 'newYear');
     assert.equal(event.subtitle, '小满');
+    assert.equal(event.title, expectedTitle);
     const sample = program(options, 0, true);
     assert.equal(sample.title, event.title);
+    for (const field of ['opening', 'invitation', 'ending', 'closing']) {
+      assert.equal(sample[field], event[field]);
+    }
     if (preset !== 'newYear') assert.doesNotMatch(JSON.stringify(sample), /新年|跨年|新的一年/);
   }
   const custom = { ...timing, preset: 'holiday', opening: '今夜月圆', title: '中秋快乐', closing: '千里共婵娟' };
