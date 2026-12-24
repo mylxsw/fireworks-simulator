@@ -189,7 +189,8 @@ async function postJSON(path: string, body: unknown): Promise<Response | null> {
   }
 }
 
-function showNotice(message: string, sticky = false): void {
+function showPreviewNotice(message: string, sticky = false): void {
+  if (!preview) return;
   liveNotice.hidden = false;
   liveNotice.textContent = message;
   window.clearTimeout(noticeTimer);
@@ -204,7 +205,7 @@ function hideNotice(): void {
 }
 
 function updateSoundHint(): void {
-  liveAudioHint.classList.toggle('is-hidden', state.paused || !state.soundEnabled || audioUnlocked);
+  liveAudioHint.hidden = !preview || state.paused || !state.soundEnabled || audioUnlocked;
 }
 
 async function unlockAudio(): Promise<void> {
@@ -393,14 +394,15 @@ function updateChrome(): void {
   if (!livePlaying) app.dataset.framing = state.framing ?? 'phone';
   app.toggleAttribute('data-special', Boolean(livePlaying?.show));
   app.toggleAttribute('data-gift', !!livePlaying?.gift);
-  liveNext.textContent = state.paused ? '播放已暂停' : '';
+  liveNext.textContent = state.paused ? '烟花稍后继续' : '';
 
   if (livePlaying) {
     if (livePlaying.show) {
       const showId = livePlaying.show;
       const show = STAGED_SHOWS.find((item) => item.id === showId);
       currentColor = show?.halo[0] ?? 'gold';
-      liveNowUser.textContent = livePlaying.user || '操作台';
+      const user = livePlaying.user;
+      liveNowUser.textContent = state.showNickname && user && user !== '操作台' ? user : '烟花表演';
       liveNowText.textContent = (livePlaying.mode === 'single' ? show?.shapeName : show?.name) ?? '';
     } else if (warmupPlaying) {
       liveNowUser.textContent = '发一句祝福，燃放你的烟花';
@@ -491,7 +493,7 @@ function syncFestival(): void {
       if (festivalScene !== scene) return;
       console.error(error);
       delete app.dataset.festival;
-      showNotice('倒计时画面加载失败，请刷新重试', true);
+      showPreviewNotice('倒计时画面加载失败，请刷新重试', true);
     });
     festivalTick();
     return;
@@ -509,7 +511,7 @@ function syncFestival(): void {
     syncAmbient();
     syncWarmup();
     hideNotice();
-    if (rehearsal) showNotice('彩排结束 · 刷新可重播', true);
+    if (rehearsal) showPreviewNotice('彩排结束 · 刷新可重播', true);
     else if (!state.paused) scheduleNext(0);
   }
   if (event && !state.paused && serverTime() < event.start) {
@@ -676,7 +678,8 @@ function failShow(request: LiveRequest, message: string): void {
     scheduleWarmup(WARMUP_GAP_MS);
     return;
   }
-  showNotice(message);
+  console.warn(message);
+  showPreviewNotice(message);
   if (livePlaying?.id === request.id) livePlaying = null;
   if (state.nowPlaying?.id === request.id) state.nowPlaying = null;
   currentSpec = null;
@@ -730,8 +733,6 @@ async function startShow(request: LiveRequest, warmup: WarmupEffect | null = nul
   }
 
   updateChrome();
-  if (!warmup) showNotice('正在准备这一发…');
-
   const instance = await ensureRenderer();
   if (livePlaying !== request) return;
   if (!instance) {
@@ -917,7 +918,6 @@ async function maybeStartNext(): Promise<void> {
   } catch (error) {
     if (revision !== playbackRevision || state.paused) return;
     console.error(error);
-    showNotice('直播服务未响应，稍后重试', true);
     scheduleNext(3000);
   } finally {
     nextPending = false;
@@ -934,7 +934,6 @@ async function refreshState(): Promise<void> {
     applyState(data);
   } catch (error) {
     console.error(error);
-    showNotice('请先启动直播服务：npm run live', true);
   }
 }
 
@@ -968,7 +967,6 @@ function connectEvents(): void {
   source.onerror = () => {
     sourceHadError = true;
     connected = false;
-    showNotice('直播服务连接中断，正在重连…', true);
   };
 
   source.onmessage = (event) => {
@@ -1012,7 +1010,7 @@ async function bootstrap(): Promise<void> {
       if (!showNickname) for (const person of festival.people) person.user = '';
       clock = (options.short ? festival.zero - 5000 : festival.start) - performance.now();
       applyState({ ...state, city, framing, soundEnabled, showNickname, sfx, festival, textDensity, textFont, mainBrightness, ambientBrightness });
-    } catch { showNotice('彩排加载失败，请检查配置', true); }
+    } catch { showPreviewNotice('彩排加载失败，请检查配置', true); }
     return;
   }
   if (preview) {
@@ -1036,12 +1034,11 @@ async function bootstrap(): Promise<void> {
       }
       await startShow(request);
     } catch {
-      showNotice('预览加载失败，请刷新重试', true);
+      showPreviewNotice('预览加载失败，请刷新重试', true);
     }
     return;
   }
   updateChrome();
-  showNotice('正在连接直播服务…');
   await refreshState();
   const syncClock = () => { if (state.festival) void calibrate().then(syncFestival); };
   window.setInterval(syncClock, 15000);

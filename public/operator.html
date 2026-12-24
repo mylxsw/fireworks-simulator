@@ -1427,7 +1427,7 @@
                     <div class="send-fields">
                       <label class="field">
                         <span>观众昵称</span>
-                        <input class="input" id="userInput" maxlength="24" value="测试观众" autocomplete="off" />
+                        <input class="input" id="userInput" maxlength="24" placeholder="匿名观众" autocomplete="off" />
                       </label>
                       <label class="field">
                         <span>弹幕内容</span>
@@ -1475,7 +1475,7 @@
                   </div>
                   <div id="giftAction" hidden>
                     <div class="rule-grid">
-                      <input class="input" id="giftUser" aria-label="送礼昵称" placeholder="送礼昵称" maxlength="24" value="测试观众">
+                      <input class="input" id="giftUser" aria-label="送礼昵称" placeholder="送礼昵称（选填）" maxlength="24">
                       <input class="input" id="giftNote" aria-label="赠言" placeholder="赠言（选填，需审核）" maxlength="100">
                     </div>
                     <div class="rule-grid">
@@ -1978,7 +1978,9 @@
           const value = readLocal(key);
           if (key === roomKey && (!value || /^\d{6,25}$/.test(value))) roomIdInput.value = value || '';
           if (key === showKey && ['single', 'full'].includes(value)) showModeSelect.value = value;
-          if (key === userKey && value !== null && value.length <= 24) userInput.value = value;
+          if (key === userKey && value !== null && value.length <= 24) {
+            userInput.value = value === '测试观众' ? '' : value;
+          }
         }
         [roomKey, showKey, userKey].forEach(restoreLocal);
         showModeSelect.onchange = () => writeLocal(showKey, showModeSelect.value);
@@ -3242,7 +3244,8 @@
             serverOffset = now - Date.now();
             const mismatch = screen?.width && state.framing === 'phone' && Math.abs(screen.width / screen.height - 9 / 16) > 0.01;
             $('frameSize').textContent = screen?.width
-              ? '最近连接的窗口 ' + screen.width + ' × ' + screen.height + (mismatch ? ' · 非 9:16，请核对采集尺寸' : '')
+              ? '最近连接的窗口 ' + screen.width + ' × ' + screen.height + (mismatch ? ' · 非 9:16，请核对采集尺寸' : '') +
+                (state.soundEnabled && !screen.audio ? ' · 点击直播画面开启声音' : '')
               : '未检测到直播窗口';
             $('frameSize').style.color = mismatch ? 'var(--gold-soft)' : '';
             screenInfo = !screen ? ' · 未检测到直播画面' :
@@ -3455,7 +3458,7 @@
         sendForm.addEventListener('submit', async (event) => {
           event.preventDefault();
           if (sendBtn.disabled) return;
-          const user = userInput.value.trim() || '测试观众';
+          const user = userInput.value.trim();
           const content = contentInput.value.trim();
           const simulate = simulateAudience.checked;
           const submission = ++latestSubmission;

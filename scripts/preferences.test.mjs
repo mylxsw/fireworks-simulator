@@ -49,6 +49,10 @@ test('operator preferences survive restarts without replaying actions', { timeou
   write('interactions', { visible: true, rules: [
     { id: 'other', type: 'gift', match: 'fallback', words: [], every: 1, enabled: true,
       cooldown: 0, action: 'ambient', pool: ['peony'], mode: 'single' },
+    ...['89999', '玫瑰'].map((name, index) => ({
+      id: 'gift-' + index, type: 'gift', match: 'equals', words: [name], every: 1, enabled: true,
+      cooldown: 0, action: 'tribute', pool: ['single'], mode: 'single',
+    })),
     ...['fen', 'diamond'].map(unit => ({
       id: unit, type: 'gift', match: 'price', unit, min: 123, max: 456, copies: 1,
       words: [], every: 1, enabled: true, cooldown: 0, action: 'tribute', pool: ['double'], mode: 'single',
@@ -57,12 +61,17 @@ test('operator preferences survive restarts without replaying actions', { timeou
   const initial = await restart();
   assert.equal(initial.interactions.rules[0].action, 'tribute');
   const checkHints = snapshot => {
-    assert.doesNotMatch(snapshot.hints.join(' '), /单价|钻石|分|123|456/);
-    assert.match(snapshot.hints.join(' '), /赠言/);
+    assert.doesNotMatch(snapshot.hints.join(' '), /审核|单价|钻石|分|123|456|89999/);
+    assert.ok(snapshot.hints.includes('先发「赠言 生日快乐」，再在 60 秒内送出礼物'));
+    assert.match(snapshot.hints.join(' '), /送出 玫瑰/);
     assert.equal(snapshot.interactions.rules.filter(rule => rule.min === 123).length, 2);
   };
   checkHints(initial);
   await control('pause');
+  assert.equal((await request('trigger', { type: 'gift', name: '89999', count: 1 })).fired, 1);
+  const [giftWithUnresolvedId] = (await state()).shows;
+  assert.equal(giftWithUnresolvedId.gift.name, '礼物');
+  await control('remove', { id: giftWithUnresolvedId.id });
   const sendGift = nickname => request('trigger', { type: 'gift', name: '纸飞机', count: 1, nickname });
   const batch = await Promise.all(Array.from({ length: 30 }, (_, i) => sendGift('观众' + i)));
   assert.ok(batch.every(result => result.fired === 1));

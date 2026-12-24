@@ -471,6 +471,7 @@ const tribute = [
 ];
 const catalog = { ambient: AMBIENT_STYLE_CATALOG, show: SHOWS, tribute };
 const blocked = text => BLOCKLIST.some(word => text.includes(word));
+const isNumericGiftId = value => /^\d+$/.test(value);
 // Official regular gifts only. DyHub has its own IDs and supplies giftName.
 const giftNames = new Map(Object.entries(JSON.parse(readFileSync(resolve(ROOT, 'shared', 'douyin-gifts.json'), 'utf8'))));
 const priceRules = [
@@ -569,11 +570,11 @@ const eventTypes = () => ['like', 'gift', 'follow'].filter(type =>
 function hints() {
   const messages = interactions.visible ? interactions.rules.filter(r => r.enabled && !unavailable.has(r.type) &&
     r.match !== 'fallback' && r.match !== 'price' &&
-    !(r.type === 'gift' && r.words[0]?.length > 40 && !giftNames.has(r.words[0])))
+    !(r.type === 'gift' && (r.words[0].length > 40 || isNumericGiftId(r.words[0])) && !giftNames.has(r.words[0])))
     .map(r => describe(r.type === 'gift' && giftNames.has(r.words[0]) ? { ...r, words: [giftNames.get(r.words[0])] } : r,
       catalog, session.counts.get(r.id))) : [];
   if (interactions.visible && !unavailable.has('gift') && interactions.rules.some(r => r.type === 'gift' && r.enabled && (!r.audience || r.audience === 'all'))) {
-    messages.push('先发「赠言 生日快乐」，60 秒内送礼 · 赠言需审核');
+    messages.push('先发「赠言 生日快乐」，再在 60 秒内送出礼物');
   }
   return messages;
 }
@@ -664,7 +665,8 @@ function queueGift(event, rule, id, amount) {
   const key = owner && JSON.stringify([owner, event.giftId || event.name, event.group || '']);
   const existing = key && state.shows.find(item => giftOwners.get(item) === key);
   if (!existing && state.shows.filter(item => item.gift).length >= 30) return '礼物队列已满';
-  const name = sanitizeUser(event.name || '礼物');
+  const label = event.name === event.giftId && isNumericGiftId(event.giftId) ? '' : event.name;
+  const name = sanitizeUser(label || '礼物');
   const user = sanitizeUser(event.nickname);
   const style = rule.action === 'show' ? 'special' : id;
   const request = existing || {
@@ -1344,8 +1346,8 @@ async function handleApi(req, res, url) {
         user: type === 'follow' ? 'sim:' + actor.trim() : undefined, following: type === 'follow' ? true : following };
       let noteWarning = '';
       if (type === 'gift') {
-        event.nickname = nickname || '测试观众';
-        event.user = JSON.stringify([demoRun, sanitizeUser(event.nickname), price, unit]);
+        event.nickname = sanitizeUser(nickname);
+        event.user = JSON.stringify([demoRun, event.nickname, price, unit]);
         if (typeof note === 'string' && note.trim()) {
           const review = await reviewDanmaku(note, false, true);
           if (review.ok) event.note = parseDanmaku(note, { loose: true }).content;

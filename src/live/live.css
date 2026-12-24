@@ -307,18 +307,11 @@ button {
   letter-spacing: 0.1em;
   cursor: pointer;
   backdrop-filter: blur(10px);
-  transition: opacity 0.35s ease, visibility 0.35s;
 }
 
 .live-audio-hint:hover {
   color: var(--gold-soft);
   border-color: rgba(255, 196, 107, 0.34);
-}
-
-.live-audio-hint.is-hidden {
-  opacity: 0;
-  visibility: hidden;
-  pointer-events: none;
 }
 
 @media (max-width: 900px) {

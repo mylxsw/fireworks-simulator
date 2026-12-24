@@ -763,7 +763,9 @@ test('live server switches modes and ingests signed dyhub webhooks end to end', 
   assert.equal((await trigger(likeTest(-1))).ok, false);
   assert.equal((await trigger({ type: 'gift', name: '玫瑰', count: 3 })).fired, 1);
   assert.equal((await trigger(likeTest(100))).fired, 1);
-  assert.equal((await snapshot()).shows.length, 2);
+  const triggeredShows = (await snapshot()).shows;
+  assert.equal(triggeredShows.length, 2);
+  assert.equal(triggeredShows.find(item => item.gift).user, '匿名观众');
   for (const show of (await snapshot()).shows) {
     await api('/api/live/control', { method: 'POST', body: JSON.stringify({ action: 'remove', id: show.id }) });
   }
