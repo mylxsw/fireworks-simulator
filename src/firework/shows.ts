@@ -86,9 +86,9 @@ function grandShell(burst: NonNullable<ShowPart['burst']>, y: number, peakDelay:
 
 // Match the catalog shared by the desktop, operator and live server.
 const SHOW_DEFINITIONS: Record<string, ShowDefinition> = {
-  'ice-bloom': grandShell(buildThousandFlowers, 1.6, 2.59, 'blue', 'white', { delay: 1.52, color: 'blue' }),
-  'star-ring': grandShell(buildStarRing, 1.15, 1.52, 'violet', 'pink'),
-  'gold-falls': grandShell(buildGoldFalls, 1.45, 2.35, 'gold', 'orange'),
+  'ice-bloom': grandShell(buildThousandFlowers, 1.6, 3.12, 'blue', 'white', { delay: 1.52, color: 'blue' }),
+  'star-ring': grandShell(buildStarRing, 1.15, 2.78, 'violet', 'pink', { delay: 1.76, color: 'violet' }),
+  'gold-falls': grandShell(buildGoldFalls, 1.45, 2.95, 'gold', 'orange', { delay: 2.06, color: 'gold' }),
   tree: {
     parts: [
       { strokes: buildStageTree(), x: 0, y: 1.9, delay: 0 },

@@ -112,40 +112,65 @@ function addLayer(stars: StarSpec[], rng: Rng, layer: ShellLayer, spherical = fa
   }
 }
 
-// A shell carries smaller charges outwards. Compute their break points with
-// the same drag and gravity as the moving stars, including depth.
-export function buildThousandFlowers(rng: Rng): ShowBurst {
-  const stars: StarSpec[] = [];
-  const carriers: StarSpec[] = [];
-  addLayer(carriers, rng, {
-    count: 56, speed: [4.25, 4.9], colors: ['gold', 'white'], kind: 'kiku',
-    size: [0.045, 0.066], life: [1.25, 2.1], intensity: [4, 6], trail: 0.36,
-    gravity: 0.064, streak: 42,
+// The first break needs its own spokes: the slow-burning carriers alone
+// leave a dark gap between the launch flash and the first daughter shells.
+function opening(stars: StarSpec[], rng: Rng, colors: ColorId[]): void {
+  addLayer(stars, rng, {
+    count: 260, speed: [3.6, 5.3], colors, kind: 'kiku',
+    size: [0.059, 0.088], life: [1.18, 1.96], intensity: [6.8, 9.4],
+    trail: [0.38, 0.66], gravity: 0.085, streak: 44,
   }, true);
   addLayer(stars, rng, {
-    count: 116, speed: [1.7, 3.8], colors: ['pink', 'green', 'gold', 'white'],
-    kind: 'botan', size: [0.055, 0.084], life: [0.9, 1.65], intensity: [4, 6],
-    trail: 0.13, gravity: 0.1, delay: [0.22, 0.45],
+    count: 105, speed: [1.35, 3.25], colors, kind: 'botan',
+    size: [0.075, 0.115], life: [1.16, 1.8], intensity: [7, 11],
+    trail: 0.16, gravity: 0.08, delay: [0.25, 0.63],
+  }, true);
+}
+
+// A charge inherits the carrier's position and residual velocity at ignition.
+// Group the petals into one moving flower, with a short bright pistil.
+function splitCharge(stars: StarSpec[], rng: Rng, carrier: StarSpec, age: number,
+  style: 'ice' | 'orbit' | 'falls', color: ColorId): void {
+  const origin = shellPosition(carrier, age);
+  const drag = Math.exp(-SPHERE_DRAG * age);
+  const fall = -GRAVITY * (carrier.gravity ?? 1) / SPHERE_DRAG;
+  const delay = carrier.delay + age;
+  const cascade = style === 'falls';
+  const radius = (style === 'orbit' ? 1.13 : 1.55) * (0.77 + rng() * 0.47);
+  const petals: StarSpec[] = [];
+  addLayer(petals, rng, {
+    count: cascade ? 38 : 40, speed: [radius * 0.8, radius * 1.12],
+    colors: [color, color, color, 'white'], kind: 'kiku',
+    size: [0.045, 0.069], life: cascade ? [1.58, 2.28] : [1.95, 2.72],
+    intensity: cascade ? [4.4, 6.7] : [5.4, 8.6], trail: [0.46, 0.85],
+    gravity: cascade ? [0.12, 0.2] : [0.05, 0.095], streak: 32,
+  }, true);
+  for (const petal of petals) {
+    Object.assign(petal, origin);
+    petal.delay = delay;
+    petal.vx += carrier.vx * drag;
+    // A small upward kick lets the falling charges flower before they drop.
+    petal.vy += fall + (carrier.vy - fall) * drag + (cascade ? 1.28 : 0);
+    petal.vz = (petal.vz ?? 0) + (carrier.vz ?? 0) * drag;
+    petal.coolBlue = style === 'ice';
+    stars.push(petal);
+  }
+  stars.push({ ...petals[0], vx: 0, vy: 0, vz: 0, size: 0.155, life: 0.45,
+    intensity: 10, trail: 0, coolBlue: false, color: 'white', rgb: COLOR_BY_ID.white.rgb });
+}
+
+export function buildThousandFlowers(rng: Rng): ShowBurst {
+  const stars: StarSpec[] = [];
+  opening(stars, rng, ['gold', 'pink', 'white', 'green', 'red']);
+  const carriers: StarSpec[] = [];
+  addLayer(carriers, rng, {
+    count: 84, speed: [3.65, 4.88], colors: ['gold', 'white'], kind: 'kiku',
+    size: [0.05, 0.067], life: [1.4, 3.05], intensity: [4, 6], trail: 0.36,
+    gravity: 0.045, streak: 42,
   }, true);
   for (const carrier of carriers) {
-    const delay = carrier.life - 0.16;
-    const origin = shellPosition(carrier, delay);
     stars.push(carrier);
-    const petals: StarSpec[] = [];
-    addLayer(petals, rng, {
-      count: 30, speed: [1.25, 1.91], colors: ['white', 'gold'], kind: 'kiku',
-      size: [0.049, 0.072], life: [1.85, 2.7], intensity: [5.6, 8.5],
-      trail: [0.43, 0.71], gravity: [0.035, 0.078], streak: 28,
-    }, true);
-    for (const petal of petals) {
-      Object.assign(petal, origin);
-      petal.delay = delay;
-      petal.vx += carrier.vx * 0.08;
-      petal.vy += carrier.vy * 0.08 - 0.2;
-      // Amber breaks burn down to a cold blue mantle at the outer tips.
-      petal.coolBlue = true;
-      stars.push(petal);
-    }
+    splitCharge(stars, rng, carrier, carrier.life - 0.34, 'ice', 'white');
   }
   return { stars, colors: [...uniqueColors(stars), 'blue'] };
 }
@@ -156,19 +181,33 @@ export function buildStarRing(rng: Rng): ShowBurst {
     count: 245, speed: [2.3, 2.95], colors: ['violet', 'pink', 'blue'], kind: 'kiku',
     size: [0.048, 0.075], life: [2, 3], intensity: [4, 6], trail: 0.31, gravity: 0.095,
   }, true);
+  opening(stars, rng, ['violet', 'pink', 'blue', 'white']);
+  // A smaller second core lights up inside the open rings.
+  addLayer(stars, rng, {
+    count: 175, speed: [1.5, 2.1], colors: ['pink', 'violet', 'white'], kind: 'kiku',
+    size: [0.049, 0.07], life: [1.6, 2.28], intensity: [4, 6], trail: 0.44,
+    gravity: 0.09, delay: [1.72, 1.87],
+  }, true);
   // Two fine annuli share a tilted orbital plane, in front of and behind the core.
-  for (const speed of [5.1, 5.8]) {
+  for (const [index, speed] of [4.53, 5.18].entries()) {
     const ring: StarSpec[] = [];
     addLayer(ring, rng, {
-      count: 145, speed: [speed, speed + 0.12], colors: speed === 5.1 ? ['gold'] : ['white', 'blue'],
+      count: 145, speed: [speed, speed + 0.12], colors: index === 0 ? ['gold'] : ['white', 'blue'],
       kind: 'botan', size: [0.044, 0.066], life: [2.25, 3.35], intensity: [4, 6],
       trail: 0.11, gravity: 0.105, delay: [0.24, 0.29],
     });
-    for (const star of ring) {
+    for (const [i, star] of ring.entries()) {
       const { vx, vy } = star;
       star.vx = 0.87 * vx - 0.17 * vy;
       star.vy = 0.49 * vx + 0.30 * vy + 0.31;
       star.vz = 0.94 * vy;
+      // Opposing fronts chase each other around the two orbital planes.
+      if (i % 5 === 0) {
+        const phase = (i / ring.length * 2) % 1;
+        const age = index === 0 ? 1.02 + phase * 0.94 : 2.54 - phase * 0.94;
+        star.life = age + 0.38;
+        splitCharge(stars, rng, star, age, 'orbit', index === 0 ? 'pink' : 'violet');
+      }
       stars.push(star);
     }
   }
@@ -177,22 +216,28 @@ export function buildStarRing(rng: Rng): ShowBurst {
 
 export function buildGoldFalls(rng: Rng): ShowBurst {
   const stars: StarSpec[] = [];
+  opening(stars, rng, ['gold', 'orange', 'white']);
   // Closely spaced embers peel away from each branch at different speeds.
   for (let i = 0; i < 46; i++) {
     const angle = i * 2.39996323;
-    const radius = 5.45 * Math.sqrt((i + 1) / 46);
-    const lift = Math.sqrt(32 - radius * radius);
+    const radius = 4.84 * Math.sqrt((i + 1) / 46);
+    const lift = Math.sqrt(26 - radius * radius);
     const branch: StarSpec[] = [];
     addLayer(branch, rng, {
       count: 16, speed: [0, 0.21], colors: ['gold', 'gold', 'yellow', 'orange'], kind: 'willow',
       size: [0.042, 0.063], life: [2.7, 4.75], intensity: [3.5, 5.6],
       trail: [0.35, 0.58], gravity: [0.24, 0.32], streak: 42,
     }, true);
-    for (const star of branch) {
-      const speed = 0.59 + rng() * 0.41;
+    for (const [j, star] of branch.entries()) {
+      const speed = j === 0 ? 1 : 0.59 + rng() * 0.41;
       star.vx += Math.cos(angle) * radius * speed;
       star.vy += lift * speed;
       star.vz = (star.vz ?? 0) + Math.sin(angle) * radius * speed;
+      if (j === 0 || (j === 1 && i % 2 === 0)) {
+        const age = j === 0 ? 0.88 + radius * 0.26 + rng() * 0.38 : 2.52 + rng() * 0.48;
+        star.life = age + 0.32;
+        splitCharge(stars, rng, star, age, 'falls', j === 0 ? 'gold' : 'red');
+      }
       stars.push(star);
     }
   }
