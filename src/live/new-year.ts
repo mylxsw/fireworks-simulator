@@ -2,7 +2,7 @@ import { buildAmbientStyle } from '../firework/ambient-styles';
 import { combineLiveShows, compileFirework, mulberry32, type BurstPlacement } from '../firework/compiler';
 import { buildGoldChrysanthemumBurst } from '../firework/shells';
 import type { ShowSimulation } from '../firework/simulation';
-import type { ColorId } from '../firework/types';
+import { MAX_LIVE_DOTS, type ColorId } from '../firework/types';
 import { buildTextPreset, type TextFont } from '../presets';
 
 export interface Festival {
@@ -50,9 +50,9 @@ export class CountdownScene {
   }
 
   private text(at: number, message: string, placement: BurstPlacement, budget: number,
-    offsets = [0], finale = false) {
+    offsets = [0], finale = false, density = this.density) {
     this.cues.push({ at, fire: () => {
-      const count = Math.round(budget * Math.min(this.density, 1.6));
+      const count = Math.min(MAX_LIVE_DOTS, Math.round(budget * density));
       const key = count + '/' + message;
       let strokes = this.patterns.get(key);
       if (!strokes) {
@@ -140,7 +140,7 @@ export class CountdownScene {
         y: n === 1 ? 1.5 : (near ? 3.4 : 5.55) - Math.floor(slot / columns) * 4.4,
         width: this.span * .84 / columns, height: near ? 1.85 : .96,
         life: Math.min(near ? 2.65 : 1.55, Math.max(1.08, spacing * lanes)), radius: near ? .44 : .24, color,
-      }, near ? 440 : 260);
+      }, near ? 440 : 260, [0], false, Math.min(this.density, 1.6));
     }
     if (n < 18) for (let i = 0; i < event.duration * 2; i++) {
       this.shell(9 + i * .5, this.span * (i % 2 ? -.34 : .34), rng() * 5, palette[i % palette.length]);

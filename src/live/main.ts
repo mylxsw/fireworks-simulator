@@ -4,7 +4,7 @@ import './live.css';
 import { AmbientFireworks } from './ambient-fireworks';
 import { BACKDROPS, DEFAULT_BACKDROP, type BackdropSpec } from '../backdrops';
 import { ShowAudio } from '../audio/audio';
-import { type BlessingTiming, combineLiveShows, compileFirework } from '../firework/compiler';
+import { type BlessingTiming, combineLiveShows, compileFirework, liveTextBudget } from '../firework/compiler';
 import {
   AMBIENT_STYLE_CATALOG,
   AMBIENT_STYLE_IDS,
@@ -715,8 +715,7 @@ async function startShow(request: LiveRequest, warmup: WarmupEffect | null = nul
       spec = buildShow(show, undefined, { single: request.mode === 'single', aspect: stageAspect() });
     } else {
       const parts = group.map((item, i) => {
-        const baseLimit = Math.min(720, 240 + Array.from(item.text).length * 100);
-        const dotLimit = Math.round(baseLimit * density);
+        const dotLimit = liveTextBudget(item.text, density);
         const color = warmup ? currentColor : colorFor(request.index + i);
         const strokes = buildTextPreset(item.text, font, 'row', color, LIVE_KIND, dotLimit, true);
         const visible = strokes.length ? strokes : buildTextPreset('烟花', font, 'row', color, LIVE_KIND, dotLimit, true);

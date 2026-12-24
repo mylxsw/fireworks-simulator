@@ -88,7 +88,8 @@ test('operator preferences survive restarts without replaying actions', { timeou
   assert.equal(initial.warmup.effects[0].text, '平安');
   const settings = { repeats: 2, scale: 1, smart: false, petals: false, finale: false, together: false,
     size: 3, batches: 4, target: 16, gap: 2.5, jevSize: 4, jevWindow: 250 };
-  const display = { textDensity: 120, mainBrightness: 150, ambientBrightness: 80, ambientCount: 4,
+  assert.equal((await control('textDensity', { value: 410 })).ok, false);
+  const display = { textDensity: 400, mainBrightness: 150, ambientBrightness: 80, ambientCount: 4,
     ambientInterval: 1.5, ambientStyles: ['willow'], sfx: 'boom', textFont: initial.fontCatalog[1].id };
   for (const result of await Promise.all(Object.entries(settings).map(([k, v]) => control('settings', { settings: { [k]: v } })))) assert.ok(result.ok);
   for (const [key, value] of Object.entries({ ...display, nickname: false, sound: false, warmup: true, warmupAmbient: true, warmupIdle: 30 })) {

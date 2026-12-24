@@ -1,6 +1,7 @@
 import fireworkCatalog from '../shared/firework-catalog.json';
 import {
   COLOR_BY_ID,
+  denseTextFactor,
   WORLD_SCALE_X,
   WORLD_SCALE_Y,
   type ColorId,
@@ -903,6 +904,7 @@ function drawText(
   text: string,
   font: TextFont,
   layout: TextLayout | 'lines',
+  densityBoost = 0,
 ): void {
   ctx.fillStyle = '#ffffff';
   ctx.strokeStyle = '#ffffff';
@@ -924,7 +926,9 @@ function drawText(
     const heightLimit = 820 / Math.max(1, lines.length * ROW_LINE_HEIGHT);
     const size = Math.max(40, Math.min(250, (560 / maxWidth) * 100, heightLimit));
     textFont(ctx, size, font);
-    ctx.lineWidth = Math.max(3, size * 0.045);
+    // Dense sparks add their own glow. Keep counters open and separate adjacent glyphs.
+    ctx.lineWidth = Math.max(3, size * 0.045) * (1 - 0.6 * densityBoost);
+    if (densityBoost > 0) ctx.letterSpacing = `${size * 0.09 * densityBoost}px`;
     const step = size * ROW_LINE_HEIGHT;
     lines.forEach((line, index) => {
       const y = TEXT_H / 2 + (index - (lines.length - 1) / 2) * step;
@@ -1025,7 +1029,8 @@ function sampleDots(text: string, font: TextFont, layout: TextLayout | 'lines', 
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   if (!ctx) return [];
   ctx.clearRect(0, 0, TEXT_W, TEXT_H);
-  drawText(ctx, text, font, layout);
+  const densityBoost = fillDotBudget && layout === 'row' ? denseTextFactor(limit) : 0;
+  drawText(ctx, text, font, layout, densityBoost);
   const data = ctx.getImageData(0, 0, TEXT_W, TEXT_H).data;
 
   const sampleGrid = (step: number): StrokePoint[] => {

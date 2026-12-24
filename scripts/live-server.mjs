@@ -106,7 +106,7 @@ function readConfig(file, label) {
 }
 
 const DISPLAY_SETTINGS = {
-  textDensity: { min: 60, max: 200, step: 10, defaultValue: 140, label: '主烟花文字密度' },
+  textDensity: { min: 60, max: 400, step: 10, defaultValue: 140, label: '主烟花文字密度' },
   mainBrightness: { min: 25, max: 500, step: 5, defaultValue: 100, label: '主烟花亮度' },
   ambientBrightness: { min: 25, max: 500, step: 5, defaultValue: 100, label: '小烟花亮度' },
   ambientCount: { min: 1, max: 10, step: 1, defaultValue: 3, label: '小烟花数量' },

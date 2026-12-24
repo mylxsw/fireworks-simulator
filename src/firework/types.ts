@@ -162,6 +162,12 @@ export const KIND_BY_ID: Record<StarKind, KindSpec> = Object.fromEntries(
 ) as Record<StarKind, KindSpec>;
 
 export const PAPER = { x: 2, y: 3 };
+export const MAX_LIVE_DOTS = 3840;
+// Ease in spacing and stroke adjustments above the old 200% point budget.
+export function denseTextFactor(points: number): number {
+  return Math.min(1, Math.max(0, (points - 1440) / 1200));
+}
+
 export const MAX_STARS = 2400;
 /** Star ceiling for preset shapes that ask for extra density. */
 export const MAX_STARS_BOOSTED = 3400;

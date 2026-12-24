@@ -2,7 +2,9 @@ import { solveInitialVelocity, TERMINAL_VY, textVelocity } from './physics';
 import {
   BURST_TIME,
   COLOR_BY_ID,
+  denseTextFactor,
   KIND_BY_ID,
+  MAX_LIVE_DOTS,
   MAX_STARS,
   MAX_STARS_BOOSTED,
   SHOW_DURATION,
@@ -229,6 +231,7 @@ export function buildShapeStars(
   const boosts = usable.map((stroke) => Math.min(2, Math.max(1, stroke.boost ?? 1)));
   const totalWeight = weights.reduce((sum, weight) => sum + weight, 0);
   let counts = usable.map((stroke, index) => {
+    if (live && stroke.mode === 'dots') return stroke.points.length;
     const minimum = stroke.mode === 'dots' ? 14 : 4;
     const target = stroke.mode === 'dots' ? DOTS_TARGET : TARGET_STARS;
     return Math.max(
@@ -238,7 +241,7 @@ export function buildShapeStars(
   });
 
   let total = counts.reduce((sum, count) => sum + count, 0);
-  const cap = boosts.some((boost) => boost > 1) ? MAX_STARS_BOOSTED : MAX_STARS;
+  const cap = live ? MAX_LIVE_DOTS : boosts.some((boost) => boost > 1) ? MAX_STARS_BOOSTED : MAX_STARS;
   if (total > cap) {
     const scale = cap / total;
     counts = counts.map((count, index) => {
@@ -291,7 +294,7 @@ export function buildShapeStars(
         while (budget >= 1) {
           budget -= 1;
           // Break up the raster grid while preserving the narrow strokes.
-          const jitter = live ? 0.0085 : 0.0026 + point.w * 0.18;
+          const jitter = live ? 0.0085 * Math.min(1, Math.sqrt(1440 / sampleCount)) : 0.0026 + point.w * 0.18;
           const tx = (point.x + (rng() - 0.5) * jitter * 2) * WORLD_SCALE_X;
           const ty =
             (point.y + (rng() - 0.5) * jitter * 2) * WORLD_SCALE_Y + TARGET_Y_OFFSET;
@@ -380,6 +383,12 @@ export function buildShapeStars(
   }
 
   return { stars, colors: rankedColors.map(([color]) => color), sourceCount: usable.length };
+}
+
+export function liveTextBudget(text: string, density: number): number {
+  const length = Array.from(text).length;
+  const base = Math.min(240 + length * 100, 720 + Math.max(0, length - 6) * 40);
+  return Math.min(MAX_LIVE_DOTS, Math.round(base * density));
 }
 
 export function compileFirework(
@@ -508,9 +517,10 @@ export function combineLiveShows(parts: FireworkSpec[], aspect: number, timing?:
     const cy = (Math.min(...ys) + Math.max(...ys)) / 2;
     const halfWidth = Math.max(0.1, Math.max(...xs) - cx);
     const halfHeight = Math.max(0.1, Math.max(...ys) - cy);
+    const dense = denseTextFactor(dots.length);
     const fit = placement ? Math.min(placement.width / (2 * halfWidth), placement.height / (2 * halfHeight))
       : Math.min(solo ? 1.1 : 0.88, (solo ? 3.45 : 2.72) * sweep / halfWidth,
-        (solo ? 2 : 1.4) / halfHeight);
+        (solo ? 2 + 0.42 * dense : 1.4) / halfHeight);
     // Small inscriptions and long captions need less spread to stay legible.
     const spread = Math.min(1, fit, 2.5 / (placement?.life ?? 2.5));
     const inks: ColorId[] = ['blue', 'violet', 'pink', 'red', 'orange'];
@@ -526,7 +536,8 @@ export function combineLiveShows(parts: FireworkSpec[], aspect: number, timing?:
         const ink = inks[Math.min(4, Math.floor((dot.x - cx) / halfWidth * 2.49 + 2.5))];
         const textFall = TERMINAL_VY + ((dot.textFall ?? TERMINAL_VY) - TERMINAL_VY) * spread;
         const v = textVelocity((dot.x - cx) * fit, (dot.y - cy) * fit, textFall);
-        stars.push({ ...dot, x, y, textFall, trail: dot.trail * Math.max(0.55, spread), vx: v.x, vy: v.y, delay: delay + dot.delay * 0.45,
+        stars.push({ ...dot, x, y, textFall, trail: dot.trail * Math.max(0.55, spread) * (1 - 0.24 * dense),
+          vx: v.x, vy: v.y, delay: delay + dot.delay * 0.45,
           rgb: placement?.color ? COLOR_BY_ID[placement.color].rgb : silver ? [0.68, 0.82, 1] : gold ? [1, 0.81, 0.46] : COLOR_BY_ID[ink].rgb,
           size: dot.size * Math.max(0.62, Math.min(1.25, fit)) * (silver ? 0.84 : 1),
           life: placement?.life ? placement.life * (.89 + dot.seed * .11) : (last ? 1.99 : 1.74) + dot.seed * 0.95 });

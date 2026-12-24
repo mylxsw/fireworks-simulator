@@ -20,11 +20,12 @@ import {
   starVert,
   upFrag,
 } from './shaders';
-import { CAMERA_FOV, GRAVITY } from '../firework/types';
+import { CAMERA_FOV, GRAVITY, MAX_LIVE_DOTS } from '../firework/types';
 import { DEFAULT_BACKDROP, type BackdropSpec } from '../backdrops';
 import { MAX_SMOKE, SPHERE_DRAG, type ShowSimulation } from '../firework/simulation';
 
-const MAX_STARS = 6800;
+// Three overlapping inscriptions plus crowns, shells and up to 1800 sparks.
+const MAX_STARS = 3 * MAX_LIVE_DOTS + 3000;
 const STAR_FLOATS = 16;
 const SMOKE_FLOATS = 13;
 const BLOOM_LEVELS = 5;
