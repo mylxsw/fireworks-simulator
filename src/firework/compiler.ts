@@ -4,6 +4,7 @@ import {
   COLOR_BY_ID,
   denseTextFactor,
   KIND_BY_ID,
+  LIVE_PLAYBACK_TAIL,
   MAX_LIVE_DOTS,
   MAX_STARS,
   MAX_STARS_BOOSTED,
@@ -553,5 +554,5 @@ export function combineLiveShows(parts: FireworkSpec[], aspect: number, timing?:
     });
   });
   return { ...parts[0], centers, stars, satellites, burstTime, blessing: true, liveFx: true, coastTime: 0.12,
-    duration: timing.seconds + 0.55, sourceCount: parts.length, colorCount: parts.length };
+    duration: timing.seconds + LIVE_PLAYBACK_TAIL, sourceCount: parts.length, colorCount: parts.length };
 }

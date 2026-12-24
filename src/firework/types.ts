@@ -180,6 +180,7 @@ export const DRAG = 0.038;
 export const TARGET_TIME = 1.2;
 export const BURST_TIME = 1.05;
 export const SHOW_DURATION = 7.4;
+export const LIVE_PLAYBACK_TAIL = 0.55;
 export const CAMERA_Z = 18;
 export const CAMERA_Y = -1.5;
 export const CAMERA_FOV = 45;

@@ -16,6 +16,8 @@ import { buildTextPreset, resolveTextFont } from '../presets';
 import { ShowRenderer } from '../render/renderer';
 import {
   COLOR_BY_ID,
+  LIVE_PLAYBACK_TAIL,
+  SHOW_DURATION,
   type ColorId,
   type FireworkSpec,
   type StarKind,
@@ -656,7 +658,7 @@ function tick(now: number): void {
   if (currentSpec) syncFeatured(currentSpec);
   renderer?.render(sim, ambientSim.hasEffects ? ambientSim : undefined);
 
-  if (currentSpec && sim.time >= currentSpec.duration - 0.55) {
+  if (currentSpec && sim.time >= currentSpec.duration - LIVE_PLAYBACK_TAIL) {
     finishShow();
     return;
   }
@@ -696,9 +698,13 @@ function failShow(request: LiveRequest, message: string): void {
 
 async function startShow(request: LiveRequest, warmup: WarmupEffect | null = null): Promise<void> {
   if (state.paused || livePlaying) return;
-  if (request.gift?.style === 'gala' && request.show === 'phoenix' && (request.elapsed ?? 0) >= 6.85) {
-    request.show = 'heart-deluxe';
-    request.elapsed = (request.elapsed ?? 0) - 6.85;
+  if (request.gift?.style === 'gala' && request.show === 'phoenix') {
+    const elapsed = request.elapsed ?? 0;
+    const phoenixSeconds = STAGED_SHOWS.find(show => show.id === 'phoenix')?.liveSeconds ?? SHOW_DURATION - LIVE_PLAYBACK_TAIL;
+    if (elapsed >= phoenixSeconds) {
+      request.show = 'heart-deluxe';
+      request.elapsed = elapsed - phoenixSeconds;
+    }
   }
   livePlaying = request;
   ambientLoad = null;
@@ -763,7 +769,7 @@ async function startShow(request: LiveRequest, warmup: WarmupEffect | null = nul
   if ((spec.blessing || request.gift) && request.elapsed) {
     sim.update(request.elapsed);
     syncFeatured(spec);
-    if (sim.time >= spec.duration - 0.55) {
+    if (sim.time >= spec.duration - LIVE_PLAYBACK_TAIL) {
       finishShow();
       return;
     }

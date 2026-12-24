@@ -15,6 +15,7 @@ import {
 import { buildPhoenix, buildShapePreset, buildStageTree } from '../presets';
 import {
   BURST_TIME,
+  LIVE_PLAYBACK_TAIL,
   SHOW_DURATION,
   TARGET_Y_OFFSET,
   type ColorId,
@@ -57,6 +58,8 @@ export interface StagedShow {
   singlePeakDelay?: number;
   /** Optional total show length; defaults to the single-shell duration. */
   duration?: number;
+  /** Visible playback time shared with the live queue. */
+  liveSeconds?: number;
   /** Time for the main shell to reach the formation. */
   burstTime?: number;
 }
@@ -117,16 +120,16 @@ const SHOW_DEFINITIONS: Record<string, ShowDefinition> = {
     parts: [
       { burst: buildPhoenixBurst, x: 0, y: 0.82, delay: 0 },
       { x: -2.68, y: -0.66, delay: 1.81, flightTime: 0.72, scale: 0.38, burst: rng => buildAccentBurst(rng, 'pink', 'gold') },
-      { x: 2.65, y: 0.12, delay: 2.04, flightTime: 0.75, scale: 0.34, burst: rng => buildAccentBurst(rng, 'blue', 'violet') },
-      { x: -2.27, y: 3.76, delay: 2.24, flightTime: 0.82, scale: 0.43, burst: rng => buildAccentBurst(rng, 'gold', 'white') },
-      { x: 1.89, y: 3.55, delay: 2.41, flightTime: 0.85, scale: 0.33, burst: rng => buildAccentBurst(rng, 'gold', 'orange') },
-      { x: 2.68, y: -1.17, delay: 2.59, flightTime: 0.76, scale: 0.39, burst: rng => buildAccentBurst(rng, 'gold', 'pink') },
+      { x: 2.65, y: 0.12, delay: 2.14, flightTime: 0.75, scale: 0.34, burst: rng => buildAccentBurst(rng, 'blue', 'violet') },
+      { x: -2.27, y: 3.76, delay: 2.62, flightTime: 0.82, scale: 0.43, burst: rng => buildAccentBurst(rng, 'gold', 'white') },
+      { x: 1.89, y: 3.55, delay: 2.90, flightTime: 0.85, scale: 0.33, burst: rng => buildAccentBurst(rng, 'gold', 'orange') },
+      { x: 2.68, y: -1.17, delay: 3.28, flightTime: 0.76, scale: 0.39, burst: rng => buildAccentBurst(rng, 'gold', 'pink') },
     ],
     halo: [],
     preview: buildPhoenix(),
     burstTime: 2.4,
-    peakDelay: 2.30,
-    singlePeakDelay: 1.76,
+    peakDelay: 3.52,
+    singlePeakDelay: 2.76,
   },
   'sphere-bloom': {
     parts: [
@@ -152,6 +155,7 @@ export const STAGED_SHOWS: StagedShow[] = catalog.shows
     name: entry.showName,
     shapeName: entry.shapeName,
     hint: entry.hint,
+    liveSeconds: entry.liveSeconds,
     ...SHOW_DEFINITIONS[entry.id],
   }));
 
@@ -171,6 +175,9 @@ export function buildShow(
   options: ShowOptions = {},
 ): FireworkSpec {
   const rng = mulberry32(seed);
+  const duration = show.liveSeconds === undefined
+    ? (options.single ? SHOW_DURATION : (show.duration ?? SHOW_DURATION))
+    : show.liveSeconds + LIVE_PLAYBACK_TAIL;
   const parts = options.single ? show.parts.slice(0, 1) : show.parts;
   const stars: StarSpec[] = [];
   const colors = new Set<ColorId>();
@@ -248,7 +255,7 @@ export function buildShow(
     seed,
     centers,
     burstTime: show.burstTime ?? BURST_TIME,
-    duration: options.single ? SHOW_DURATION : (show.duration ?? SHOW_DURATION),
+    duration,
     peakDelay: options.single ? (show.singlePeakDelay ?? SHOW_PEAK_DELAY) : (show.peakDelay ?? SHOW_PEAK_DELAY),
     sourceCount,
     colorCount: colors.size,

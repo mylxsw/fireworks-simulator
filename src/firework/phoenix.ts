@@ -53,6 +53,7 @@ function shed(stars: StarSpec[], carrier: StarSpec, burn: number, count: number,
     const fall = -GRAVITY * (carrier.gravity ?? 1) / SPHERE_DRAG;
     const drift = 0.05 + rng() * 0.1;
     const bright = rng() < 0.18;
+    const shortBurn = bright && i % 2 === 0;
     const color = carrier.color === 'white' && !bright ? 'gold' : carrier.color;
     stars.push({
       x: point.x + (rng() - 0.5) * 0.10,
@@ -63,10 +64,13 @@ function shed(stars: StarSpec[], carrier: StarSpec, burn: number, count: number,
       vz: (rng() - 0.5) * 0.34,
       color, rgb: PHOENIX_RGB[color] ?? COLOR_BY_ID[color].rgb,
       kind: 'botan', size: bright ? 0.042 + rng() * 0.024 : 0.017 + rng() * 0.024,
-      delay: carrier.delay + age, life: 1.38 + rng() * 1.12,
+      delay: carrier.delay + age,
+      // Let the whole silhouette burn together once the last tail comets arrive.
+      life: shortBurn ? 1.38 + rng() * 1.12 : 6.10 + rng() * 1.08 - (carrier.delay + age),
       intensity: bright ? 8 + rng() * 6 : 4 + rng() * 5,
       trail: 0.17 + rng() * 0.22, streak: 20,
-      gravity: 0.075 + rng() * 0.085, seed: rng(), hold: false,
+      gravity: shortBurn ? 0.075 + rng() * 0.085 : 0.022 + rng() * 0.031,
+      seed: rng(), hold: false,
     });
   }
 }
@@ -140,9 +144,9 @@ export function buildPhoenixBurst(rng: Random): ShowBurst {
         vx: 0.09 * p.x + spread, vy: 0.39 + rng() * 0.42, vz: (rng() - 0.5) * 0.31,
         color, rgb: PHOENIX_RGB[color] ?? COLOR_BY_ID[color].rgb,
         kind: 'botan', size: 0.023 + rng() * 0.023,
-        delay: 0.06 + 0.15 * (p.y + 0.9) + rng() * 0.11, life: 2.24 + rng() * 1.18,
+        delay: 0.06 + 0.15 * (p.y + 0.9) + rng() * 0.11, life: 5.75 + rng() * 0.97,
         intensity: 7 + rng() * 6, trail: 0.17 + rng() * 0.24, streak: 23,
-        gravity: 0.07 + rng() * 0.04, seed: rng(), hold: false,
+        gravity: 0.022 + rng() * 0.019, seed: rng(), hold: false,
       });
     }
   }

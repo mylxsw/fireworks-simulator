@@ -702,8 +702,15 @@ function queueGift(event, rule, id, amount) {
   broadcastState();
 }
 
+function stagedShowSeconds(id) {
+  return FIREWORK_CATALOG.shows.find(show => show.id === id)?.liveSeconds ?? 6.85;
+}
+
 function showTiming(request) {
-  if (request.show) return { bursts: [3.35], seconds: request.gift?.style === 'gala' ? 13.7 : 6.85 };
+  if (request.show) {
+    const seconds = stagedShowSeconds(request.show) + (request.gift?.style === 'gala' ? stagedShowSeconds('heart-deluxe') : 0);
+    return { bursts: [3.35], seconds };
+  }
   const repeats = { single: 1, double: 2, triple: 3 }[request.gift.style];
   return planBlessings({ ...settings, scale: 3, smart: false, repeats, petals: repeats >= 2, finale: repeats === 3 }, 1);
 }
@@ -858,7 +865,9 @@ function enqueueShow(body) {
     index: 0,
   };
   if (body.when === 'now') {
-    if (festival.reserved(9)) return { ok: false, reason: '倒计时演出已留场，请加入特效队列' };
+    if (festival.reserved(Math.max(9, stagedShowSeconds(show) + 2))) {
+      return { ok: false, reason: '倒计时演出已留场，请加入特效队列' };
+    }
     // Playing now also lifts a pause, otherwise no display could claim the show.
     state.paused = false;
     skipShow();
