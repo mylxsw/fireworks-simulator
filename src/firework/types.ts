@@ -1,3 +1,5 @@
+import catalog from '../../shared/firework-catalog.json';
+
 export type StarKind = 'botan' | 'kiku' | 'crackle' | 'willow';
 
 export type ColorId = 'red' | 'orange' | 'yellow' | 'green' | 'blue' | 'violet' | 'white' | 'gold' | 'pink';
@@ -178,7 +180,8 @@ export const SPHERE_DRAG = 1.52;
 export const GRAVITY = 9.80665;
 export const DRAG = 0.038;
 export const TARGET_TIME = 1.2;
-export const BURST_TIME = 1.05;
+export const BURST_TIME = catalog.timing.defaultAscent;
+export const LIVE_BLESSING_ASCENT = catalog.timing.singleBlessingAscent;
 export const SHOW_DURATION = 7.4;
 export const LIVE_PLAYBACK_TAIL = 0.55;
 export const CAMERA_Z = 18;

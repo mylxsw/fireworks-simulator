@@ -127,7 +127,6 @@ const SHOW_DEFINITIONS: Record<string, ShowDefinition> = {
     ],
     halo: [],
     preview: buildPhoenix(),
-    burstTime: 2.4,
     peakDelay: 3.52,
     singlePeakDelay: 2.76,
   },
@@ -155,7 +154,8 @@ export const STAGED_SHOWS: StagedShow[] = catalog.shows
     name: entry.showName,
     shapeName: entry.shapeName,
     hint: entry.hint,
-    liveSeconds: entry.liveSeconds,
+    burstTime: entry.burstTime,
+    liveSeconds: entry.displaySeconds === undefined ? undefined : (entry.burstTime ?? BURST_TIME) + entry.displaySeconds,
     ...SHOW_DEFINITIONS[entry.id],
   }));
 

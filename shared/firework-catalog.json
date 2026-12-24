@@ -1,4 +1,8 @@
 {
+  "timing": {
+    "defaultAscent": 1.05,
+    "singleBlessingAscent": 1.2
+  },
   "ambient": [
     { "id": "crown", "name": "经典星冠", "hint": "随机星型 · 金粉点缀" },
     { "id": "peony", "name": "重瓣牡丹", "hint": "饱满花心 · 双层圆球" },
@@ -32,7 +36,8 @@
       "shapeName": "凤凰",
       "showName": "凤凰专场",
       "hint": "金羽展翼 · 彩星 · 流火长尾",
-      "liveSeconds": 10
+      "burstTime": 1.4,
+      "displaySeconds": 7.6
     },
     {
       "id": "sphere-bloom",

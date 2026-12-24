@@ -4,6 +4,7 @@ import {
   COLOR_BY_ID,
   denseTextFactor,
   KIND_BY_ID,
+  LIVE_BLESSING_ASCENT,
   LIVE_PLAYBACK_TAIL,
   MAX_LIVE_DOTS,
   MAX_STARS,
@@ -405,8 +406,8 @@ export function compileFirework(
     // A single shell sheds a sparse gold crown. All embers leave the same point.
     stars.push(...buildLiveCrown(primaryColor, 0, TARGET_Y_OFFSET + 0.45, rng));
     return {
-      burstY: TARGET_Y_OFFSET + 0.45, stars, satellites: [], seed, burstTime: 3.35, coastTime: 0.4,
-      duration: SHOW_DURATION, sourceCount, colorCount: colors.length,
+      burstY: TARGET_Y_OFFSET + 0.45, stars, satellites: [], seed, burstTime: LIVE_BLESSING_ASCENT, coastTime: 0.12,
+      duration: LIVE_BLESSING_ASCENT + 3.5 + LIVE_PLAYBACK_TAIL, sourceCount, colorCount: colors.length,
     };
   }
 

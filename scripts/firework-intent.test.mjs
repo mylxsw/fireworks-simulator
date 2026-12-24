@@ -438,6 +438,7 @@ test('unconfigured AI rejects all audience commands while manual playback remain
   assert.equal(new Set(encore.members.map(item => item.id)).size, 3);
   assert.equal((await post('manual', manual)).ok, true);
   assert.equal(encore.timing.offsets.length, 2);
+  assert.deepEqual(encore.timing.bursts.slice(0, 2), [1.05, 4.9]);
   await post('done', { id: encore.id, startedAt: encore.startedAt });
   const snapshot = async () => (await fetch(base + '/api/live/state')).json();
   assert.equal((await settings({ repeats: 4 })).ok, false);
@@ -446,7 +447,8 @@ test('unconfigured AI rejects all audience commands while manual playback remain
   for (let i = 0; i < 5; i++) assert.ok((await post('manual', manual)).ok);
   const before = await snapshot();
   const sample = await (await fetch(base + '/api/live/preview')).json();
-  assert.equal(sample.timing.seconds, 9);
+  assert.deepEqual(sample.timing.bursts, [1.2]);
+  assert.equal(sample.timing.seconds, 8.2);
   assert.deepEqual(await snapshot(), before);
   const long = await post('next');
   assert.equal(long.members.length, 6);
