@@ -32,6 +32,8 @@ export interface Stroke {
 }
 
 export interface StarSpec {
+  z?: number;
+  coolBlue?: boolean;
   x: number;
   y: number;
   vx: number;
@@ -164,6 +166,7 @@ export const TARGET_STARS = 1200;
 export const WORLD_SCALE_X = 3.2;
 export const WORLD_SCALE_Y = 4.8;
 export const TARGET_Y_OFFSET = 1.55;
+export const SPHERE_DRAG = 1.52;
 export const GRAVITY = 9.80665;
 export const DRAG = 0.038;
 export const TARGET_TIME = 1.2;

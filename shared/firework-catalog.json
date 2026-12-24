@@ -38,6 +38,24 @@
       "shapeName": "球形礼花",
       "showName": "球形礼花专场",
       "hint": "金菊 · 银星双绽 · 红幕垂金"
+    },
+    {
+      "id": "ice-bloom",
+      "shapeName": "冰蓝千轮",
+      "showName": "冰蓝千轮专场",
+      "hint": "彩芯初绽 · 千轮接力 · 冰蓝花海"
+    },
+    {
+      "id": "star-ring",
+      "shapeName": "紫曜星环",
+      "showName": "紫曜星环专场",
+      "hint": "紫色星核 · 金银双环"
+    },
+    {
+      "id": "gold-falls",
+      "shapeName": "长空金瀑",
+      "showName": "长空金瀑专场",
+      "hint": "金枝舒展 · 流苏垂落"
     }
   ],
   "sfx": [

@@ -3,6 +3,10 @@ import { buildShapeStars, mulberry32 } from './compiler';
 import { textVelocity } from './physics';
 import {
   SPHERE_SHOW_PREVIEW,
+  buildThousandFlowers,
+  buildStarRing,
+  buildGoldFalls,
+  shellPreview,
   buildAccentBurst,
   buildCrimsonWillowBurst,
   buildGoldChrysanthemumBurst,
@@ -42,10 +46,12 @@ export interface StagedShow {
   hint: string;
   parts: ShowPart[];
   halo: ColorId[];
+  rebreak?: { delay: number; color: ColorId };
   /** Optional 2D preview for the inspiration card; defaults to the first part's strokes. */
   preview?: Stroke[];
   /** Seconds after the first shell bursts when the photo is taken. */
   peakDelay?: number;
+  singlePeakDelay?: number;
   /** Optional total show length; defaults to the single-shell duration. */
   duration?: number;
 }
@@ -66,8 +72,23 @@ const uprightStar = buildShapePreset('star', 'gold', 'kiku').map(stroke => ({
   ...stroke, points: stroke.points.map(p => ({ ...p, y: (0.12 - p.y) * 2 / 3 })),
 }));
 
+function grandShell(burst: NonNullable<ShowPart['burst']>, y: number, peakDelay: number,
+  rim: ColorId, core: ColorId, rebreak?: StagedShow['rebreak']): ShowDefinition {
+  return {
+    parts: [
+      { x: 0, y, delay: 0, burst },
+      ...pair(2.38, -1.85, 3.15, { scale: 0.38, burst: rng => buildAccentBurst(rng, rim, core) }),
+    ],
+    halo: [], peakDelay, singlePeakDelay: peakDelay, rebreak,
+    preview: shellPreview(burst(mulberry32(23)), peakDelay),
+  };
+}
+
 // Match the catalog shared by the desktop, operator and live server.
 const SHOW_DEFINITIONS: Record<string, ShowDefinition> = {
+  'ice-bloom': grandShell(buildThousandFlowers, 1.6, 2.59, 'blue', 'white', { delay: 1.52, color: 'blue' }),
+  'star-ring': grandShell(buildStarRing, 1.15, 1.52, 'violet', 'pink'),
+  'gold-falls': grandShell(buildGoldFalls, 1.45, 2.35, 'gold', 'orange'),
   tree: {
     parts: [
       { strokes: buildStageTree(), x: 0, y: 1.9, delay: 0 },
@@ -165,6 +186,7 @@ export function buildShow(
         stars.push({
           ...star,
           x: center.x + star.x * scale,
+          z: (star.z ?? 0) * scale,
           y: center.y + star.y * scale,
           vx: star.vx * scale,
           vy: star.vy * scale,
@@ -209,12 +231,13 @@ export function buildShow(
   }
   return {
     stars,
-    satellites: [],
+    // One shared flash and report for the cluster, without another launch.
+    satellites: show.rebreak ? [{ ...show.rebreak, x: centers[0].x, y: centers[0].y, flare: 0.28, stars: [] }] : [],
     seed,
     centers,
     burstTime: BURST_TIME,
     duration: options.single ? SHOW_DURATION : (show.duration ?? SHOW_DURATION),
-    peakDelay: options.single ? SHOW_PEAK_DELAY : (show.peakDelay ?? SHOW_PEAK_DELAY),
+    peakDelay: options.single ? (show.singlePeakDelay ?? SHOW_PEAK_DELAY) : (show.peakDelay ?? SHOW_PEAK_DELAY),
     sourceCount,
     colorCount: colors.size,
     title: options.single ? show.shapeName : show.name,

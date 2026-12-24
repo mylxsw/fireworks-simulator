@@ -2,7 +2,7 @@ import { rk4Step, TEXT_DRAG, TERMINAL_VY } from './physics';
 import {
   BURST_TIME,
   type ColorId,
-  GRAVITY,
+  GRAVITY, SPHERE_DRAG,
   SHOW_DURATION,
   TARGET_TIME,
   type AmbientShellSpec,
@@ -38,6 +38,7 @@ export interface FireworkStar {
   gravity: number;
   streak?: number;
   spherical?: boolean;
+  coolBlue?: boolean;
 }
 
 interface FlyingShell extends FireworkStar {
@@ -88,7 +89,7 @@ export interface SmokePuff {
 
 export const MAX_SMOKE = 1024;
 const GROUND_Y = -3.35;
-export const SPHERE_DRAG = 1.52;
+export { SPHERE_DRAG };
 const DT = 1 / 120;
 const IDLE_CAMERA_Z = 20.6;
 const BURST_CAMERA_Z = IDLE_CAMERA_Z - 2.6;
@@ -503,7 +504,8 @@ export class ShowSimulation {
     this.stars.push({
       x: free || this.spec?.centers ? star.x : origin?.x ?? 0,
       y: free || this.spec?.centers ? star.y : origin?.y ?? this.spec?.burstY ?? 0,
-      z: 0,
+      z: star.z ?? 0,
+      coolBlue: star.coolBlue,
       spherical: star.vz !== undefined,
       ...(free && !star.flat && star.vz === undefined
         ? spreadVelocity(star.vx, star.vy, star.seed)
@@ -687,6 +689,12 @@ export class ShowSimulation {
         star.vz *= 1 - dt * 0.32;
       }
       star.intensity = star.baseIntensity * this.starFade(star);
+      if (star.coolBlue) {
+        const blue = smoothstep(0.2, 0.86, star.age);
+        star.rgb[0] = 1 - 0.86 * blue;
+        star.rgb[1] = 0.9 - 0.41 * blue;
+        star.rgb[2] = 0.65 + 0.35 * blue;
+      }
 
       if (!this.reducedMotion && !star.hold && star.age < 0.82 && star.seed < smokeShare) {
         this.shedSmoke(star);
@@ -694,12 +702,12 @@ export class ShowSimulation {
       if (star.spherical) {
         // Spend the ember budget on the long-burning trails, not the red heads.
         star.shedTimer -= dt;
-        if (!this.reducedMotion && star.kind !== 'botan' && star.shedTimer <= 0 && star.age < star.life * 0.87) {
+        if (!this.reducedMotion && this.sparks.length < 1800 && star.kind !== 'botan' && star.shedTimer <= 0 && star.age < star.life * 0.87) {
           const willow = star.kind === 'willow';
-          star.shedTimer = (willow ? 0.032 : 0.066) + this.rng() * 0.036;
+          star.shedTimer = star.coolBlue ? 0.23 : (willow ? 0.032 : 0.066) + this.rng() * 0.036;
           this.addSpark(star.x, star.y, star.z, star.vx * 0.08, star.vy * 0.12, star.vz * 0.08,
             (willow ? 0.55 : 0.29) + this.rng() * 0.22, 0.019 + this.rng() * 0.014,
-            [1, 0.43 + this.rng() * 0.2, 0.09], star.intensity * (0.38 + this.rng() * 0.55), 0.033, 0.12);
+            star.coolBlue ? [...star.rgb] : [1, 0.43 + this.rng() * 0.2, 0.09], star.intensity * (0.38 + this.rng() * 0.55), 0.033, 0.12);
         }
       } else if (live && !star.hold && !this.reducedMotion) {
         // Record real positions along each arc. Shed sparks lose momentum
