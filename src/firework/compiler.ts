@@ -287,6 +287,7 @@ export function buildShapeStars(
     if (stroke.mode === 'dots') {
       // Live text is sampled at its final spacing. Never stack stars on one glyph point.
       const ratio = sampleCount / stroke.points.length;
+      const dotScale = Math.min(2.5, Math.max(0.5, Number(stroke.dotScale) || 1));
       const perDot = live ? Math.min(1, ratio) : ratio;
       const lastDot = Math.max(1, stroke.points.length - 1);
       let budget = rng() * 0.999;
@@ -313,7 +314,7 @@ export function buildShapeStars(
             kind: stroke.kind,
             color: stroke.color,
             rgb: color.rgb,
-            size: kind.size * kindSizeFactor(stroke.kind) * sizeScale * style.size,
+            size: kind.size * kindSizeFactor(stroke.kind) * sizeScale * style.size * dotScale,
             life: kind.life * (live ? 0.72 + rng() * 0.43 : 0.86 + rng() * 0.2),
             intensity: kind.intensity * (hero ? 1.7 : 0.9 + rng() * 0.36) * style.intensity,
             textFall,

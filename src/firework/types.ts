@@ -27,6 +27,8 @@ export interface Stroke {
   mode?: 'line' | 'dots';
   /** Preset-only density multiplier for detailed shapes, clamped to [1, 2]. */
   boost?: number;
+  /** Radius multiplier for individual lights in a dotted preset. */
+  dotScale?: number;
   /** Preset-only extra launch delay in seconds, spread from the first to the last star. */
   sweep?: number;
   /** Preset-only launch delay in seconds before this stroke starts to appear. */

@@ -126,11 +126,7 @@ function point(x: number, y: number, w: number): StrokePoint {
   return { x, y, w };
 }
 
-interface StrokeTiming {
-  boost?: number;
-  delay?: number;
-  sweep?: number;
-}
+type StrokeTiming = Pick<Stroke, 'boost' | 'delay' | 'sweep'>;
 
 function lineStroke(
   points: StrokePoint[],
@@ -152,7 +148,7 @@ function dotStroke(
   points: StrokePoint[],
   color: ColorId,
   kind: StarKind,
-  timing: StrokeTiming = {},
+  timing: StrokeTiming & Pick<Stroke, 'dotScale'> = {},
 ): Stroke {
   return {
     points,
@@ -162,23 +158,6 @@ function dotStroke(
     mode: 'dots',
     ...timing,
   };
-}
-
-/** Deal dots round-robin into one stroke per color so each color keeps its own rank. */
-function dotStrokes(
-  points: StrokePoint[],
-  colors: ColorId[],
-  kind: StarKind,
-  timing: StrokeTiming = {},
-): Stroke[] {
-  const groups = new Map<ColorId, StrokePoint[]>();
-  points.forEach((p, index) => {
-    const color = colors[index % colors.length];
-    const group = groups.get(color);
-    if (group) group.push(p);
-    else groups.set(color, [p]);
-  });
-  return [...groups].map(([color, list]) => dotStroke(list, color, kind, timing));
 }
 
 function circlePoints(
@@ -286,142 +265,71 @@ function seeded(seed: number): () => number {
 
 function buildTree(): Stroke[] {
   const strokes: Stroke[] = [];
-  const tiers = 6;
-  const ornamentPoints: StrokePoint[] = [];
-
-  for (let i = 0; i < tiers; i += 1) {
-    const yTop = 0.56 - i * 0.235;
-    const half = 0.17 + i * 0.145;
-    const droop = 0.15 + i * 0.012;
-    const tipY = yTop - droop;
-    const delay = i * 0.06;
-
-    for (const side of [-1, 1]) {
-      const start: Pt = [0, yTop];
-      const control: Pt = [side * half * 0.55, yTop + 0.03];
-      const tip: Pt = [side * half, tipY];
-      strokes.push(
-        lineStroke(quadPoints(start, control, tip, 26, 0.022), 'green', 'kiku', 0.022, {
-          boost: 1.6,
-          delay,
-          sweep: 0.14,
-        }),
-      );
-      strokes.push(
-        lineStroke(
-          quadPoints(
-            [0, yTop - 0.06],
-            [side * half * 0.4, yTop - 0.05],
-            [side * half * 0.62, tipY - 0.02],
-            16,
-            0.016,
-          ),
-          'green',
-          'kiku',
-          0.016,
-          { boost: 1.5, delay: delay + 0.04 },
-        ),
-      );
-      for (const t of [0.4, 0.6, 0.8, 1]) {
-        const [x, y] = quadAt(start, control, tip, t);
-        ornamentPoints.push(point(x, y - 0.035, 0.02));
-      }
-    }
-
-    if (i > 0) {
-      strokes.push(
-        lineStroke(
-          quadPoints([-half * 0.94, tipY], [0, tipY - 0.17], [half * 0.94, tipY], 30, 0.02),
-          'gold',
-          'botan',
-          0.02,
-          { boost: 1.4, delay: 0.3 + i * 0.05, sweep: 0.2 },
-        ),
-      );
-    }
-  }
-
-  strokes.push(
-    ...dotStrokes(ornamentPoints, ['red', 'yellow', 'blue', 'white'], 'botan', {
-      boost: 2,
-      delay: 0.5,
-      sweep: 0.5,
-    }),
-  );
-
   const rng = seeded(20251225);
   const snow: StrokePoint[] = [];
-  for (let i = 0; i < 18; i += 1) {
-    const y = 0.5 - rng() * 1.25;
-    const half = Math.min(0.88, 0.17 + ((0.56 - y) / 0.235) * 0.145) * 0.85;
-    snow.push(point((rng() * 2 - 1) * half, y, 0.014));
-  }
-  strokes.push(dotStroke(snow, 'white', 'crackle', { boost: 1.5, delay: 0.75 }));
+  const lights: ColorId[] = ['red', 'yellow', 'blue', 'red', 'white'];
 
-  const starY = 0.69;
-  strokes.push(
-    lineStroke([point(0, starY - 0.16, 0.05), point(0, starY + 0.12, 0.05)], 'white', 'botan', 0.05, {
-      delay: 0.95,
-    }),
-    lineStroke([point(-0.12, starY, 0.05), point(0.12, starY, 0.05)], 'white', 'botan', 0.05, {
-      delay: 0.95,
-    }),
-    lineStroke(
-      [point(-0.07, starY - 0.07, 0.03), point(0.07, starY + 0.07, 0.03)],
-      'yellow',
-      'botan',
-      0.03,
-      { delay: 1.0 },
-    ),
-    lineStroke(
-      [point(-0.07, starY + 0.07, 0.03), point(0.07, starY - 0.07, 0.03)],
-      'yellow',
-      'botan',
-      0.03,
-      { delay: 1.0 },
-    ),
-    dotStroke([point(0, starY, 0.03)], 'white', 'botan', { boost: 2, delay: 1.0 }),
-  );
-
-  strokes.push(
-    lineStroke([point(0, -0.8, 0.07), point(0, -1.24, 0.07)], 'orange', 'botan', 0.07, {
-      boost: 1.4,
-      delay: 0.36,
-    }),
-    lineStroke([point(-0.17, -1.27, 0.045), point(0.17, -1.27, 0.045)], 'orange', 'botan', 0.045, {
-      boost: 1.4,
-      delay: 0.4,
-    }),
-  );
-
-  return strokes;
-}
-
-/** Garlands sweep across the tree after the green branches open. */
-export function buildStageTree(): Stroke[] {
-  const strokes = buildTree().filter(s => s.color === 'green' || s.mode === 'dots');
+  // Each bough overlaps the tier below, with a short return under its tip.
   for (let tier = 0; tier < 5; tier++) {
-    const half = 0.21 + tier * 0.15;
-    const y = 0.39 - tier * 0.24;
-    const side = tier % 2 ? -1 : 1;
-    const ribbon = quadPoints([-half * side, y], [0, y - 0.25], [half * side, y - 0.09], 36, 0.023);
-    const delay = 0.32 + tier * 0.085;
-    strokes.push(lineStroke(ribbon, tier % 2 ? 'red' : 'gold', 'botan', 0.023, { boost: 1.65, delay, sweep: 0.25 }));
-    strokes.push(dotStroke(ribbon.filter((_, i) => i % 6 === 2), 'yellow', 'crackle', { boost: 2, delay: delay + 0.22 }));
+    const half = 0.215 + tier * 0.17;
+    const y = 0.31 - tier * 0.27;
+    const delay = (4 - tier) * 0.065;
+    const needles: StrokePoint[] = [];
+    for (const side of [-1, 1]) {
+      const start: Pt = [side * (tier ? half - 0.31 : 0), y + 0.29];
+      const bend: Pt = [side * (half - 0.2), y + 0.115];
+      const tip: Pt = [side * half, y];
+      const edge = quadPoints(start, bend, tip, 22, 0.017);
+      edge.push(...quadPoints(tip, [side * half * 0.82, y - 0.065],
+        [side * half * 0.55, y - 0.04], 12, 0.015).slice(1));
+      strokes.push(lineStroke(edge, 'green', 'kiku', 0.017, { delay, sweep: 0.16, boost: 1.8 }));
+
+      // Scatter short sprays along the branches, leaving gaps between fans.
+      const fans = 4 + tier * 2;
+      for (let i = 0; i < fans; i++) {
+        const u = (i + 0.5) / fans;
+        const x = side * half * u;
+        const height = 0.29 * (1 - u ** 3);
+        for (let j = 0; j < 9; j++) {
+          const t = rng();
+          needles.push(point(x * (1 - t * 0.32) + (rng() - 0.5) * 0.05,
+            y - 0.044 + t * height + rng() * 0.044, 0.012));
+        }
+        if (i % 2) snow.push(point(x, y + height * rng(), 0.014));
+      }
+    }
+    strokes.push(dotStroke(needles, 'green', 'botan', { delay, sweep: 0.12, boost: 1.5, dotScale: 0.78 }));
+
+    const span = half * 0.85;
+    const a: Pt = [-span, y + 0.105];
+    const b: Pt = [0, y - 0.15];
+    const c: Pt = [span, y + 0.035];
+    const ribbon = quadPoints(a, b, c, 40, 0.014);
+    const lightAt = 0.35 + tier * 0.092;
+    if (tier % 2) ribbon.reverse();
+    strokes.push(lineStroke(ribbon, 'gold', 'kiku', 0.014, { delay: lightAt, sweep: 0.2, boost: 1.8 }));
+    const bulbs = 3 + tier * 2;
+    for (let i = 0; i < bulbs; i++) {
+      const t = (i + 0.5) / bulbs;
+      const [x, h] = quadAt(a, b, c, tier % 2 ? 1 - t : t);
+      const bulb = circlePoints(x, h - 0.045, 0.07, 0, Math.PI * 2, 7, 0.018);
+      strokes.push(dotStroke(bulb, lights[(i + tier) % lights.length], 'botan',
+        { delay: lightAt + t * 0.2, boost: 2, dotScale: 2.2 }));
+    }
   }
-  const tip = Array.from({ length: 11 }, (_, i) => {
-    const angle = Math.PI * (0.5 + i / 5);
-    const radius = i % 2 ? 0.29 : 0.66;
-    return point(Math.cos(angle) * radius / WORLD_SCALE_X, 0.71 + Math.sin(angle) * radius / WORLD_SCALE_Y, 0.032);
-  });
-  strokes.push(lineStroke(tip, 'yellow', 'kiku', 0.032, { boost: 2, delay: 0.74 }));
-  const base = circlePoints(0, 0, 0.42, 0, Math.PI * 2, 48, 0.02)
-    .map(p => ({ ...p, y: -1.05 + p.y * 0.16 }));
-  strokes.push(lineStroke(base, 'gold', 'kiku', 0.02, { delay: 0.48, sweep: 0.28 }));
+
+  strokes.push(dotStroke(snow, 'white', 'crackle', { delay: 0.62, sweep: 0.52 }));
   for (const side of [-1, 1]) {
-    strokes.push(lineStroke(quadPoints([side * 0.05, -0.77], [side * 0.04, -0.97], [side * 0.12, -1.05], 14, 0.024),
-      'gold', 'willow', 0.024, { delay: 0.42, boost: 1.6 }));
+    strokes.push(lineStroke(quadPoints([side * 0.055, -0.78], [side * 0.05, -0.94],
+      [side * 0.12, -1], 14, 0.022), 'gold', 'willow', 0.022, { boost: 1.5 }));
   }
+  const star = Array.from({ length: 11 }, (_, i) => {
+    const angle = Math.PI * (0.5 + i / 5);
+    const radius = i % 2 ? 0.32 : 0.72;
+    return point(Math.cos(angle) * radius / WORLD_SCALE_X, 0.714 + Math.sin(angle) * radius / WORLD_SCALE_Y, 0.02);
+  });
+  strokes.push(lineStroke(star, 'yellow', 'kiku', 0.02, { boost: 2, delay: 0.83 }));
+  strokes.push(dotStroke([point(0, 0.714, 0.02)], 'white', 'botan', { delay: 0.93, dotScale: 1.8 }));
   return strokes;
 }
 

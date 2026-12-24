@@ -12,7 +12,7 @@ import {
   buildCrimsonWillowBurst,
   buildGoldChrysanthemumBurst,
 } from './shells';
-import { buildPhoenix, buildShapePreset, buildStageTree } from '../presets';
+import { buildPhoenix, buildShapePreset } from '../presets';
 import {
   BURST_TIME,
   LIVE_PLAYBACK_TAIL,
@@ -99,9 +99,9 @@ const SHOW_DEFINITIONS: Record<string, ShowDefinition> = {
   'gold-falls': grandShell(buildGoldFalls, 0.45, 2.48, 'gold', 'white', { delay: 1.62, color: 'gold', flare: 0.83 }, 0.48),
   tree: {
     parts: [
-      { strokes: buildStageTree(), x: 0, y: 1.9, delay: 0 },
-      ...pair(2.38, 3.64, 0.72, { strokes: uprightStar, scale: 0.33, maxStars: 155 }),
-      ...pair(2.44, -0.75, 1.68, { burst: rng => buildAccentBurst(rng, 'green', 'red'), scale: 0.4 }),
+      { strokes: buildShapePreset('tree', 'green', 'kiku'), x: 0, y: 1.9, delay: 0 },
+      ...pair(2.38, 3.64, 0.72, { strokes: uprightStar, scale: 0.19, maxStars: 90 }),
+      ...pair(3.28, -0.55, 1.68, { burst: rng => buildAccentBurst(rng, 'green', 'red'), scale: 0.35 }),
       { x: 0, y: 3.45, delay: 2.52, scale: 0.84, burst: buildGoldChrysanthemumBurst },
     ],
     halo: ['gold', 'white', 'green'],
