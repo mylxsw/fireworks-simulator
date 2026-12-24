@@ -788,7 +788,7 @@ async function startShow(request: LiveRequest, warmup: WarmupEffect | null = nul
         spec.burstTime,
         spec.satellites.map((satellite) => satellite.delay),
         spec.coastTime,
-        spec.centers?.slice(1).map(center => center.delay),
+        spec.centers?.slice(1),
         false,
         spec.blessing || request.gift ? sim.time : request.show ? 0 : undefined,
         !!request.gift && !(request.gift.style === 'gala' && request.show === 'heart-deluxe'),

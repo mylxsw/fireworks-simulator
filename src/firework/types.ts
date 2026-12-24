@@ -1,4 +1,5 @@
 export type StarKind = 'botan' | 'kiku' | 'crackle' | 'willow';
+export type PhoenixPart = 'body' | 'left-wing' | 'right-wing' | 'tail';
 
 export type ColorId = 'red' | 'orange' | 'yellow' | 'green' | 'blue' | 'violet' | 'white' | 'gold' | 'pink';
 
@@ -56,6 +57,8 @@ export interface StarSpec {
   /** Maximum streak length as a multiple of star width; radiant shells exceed the default. */
   streak?: number;
   flat?: boolean;
+  /** Embers that follow the phoenix's unfolding silhouette. */
+  phoenix?: PhoenixPart;
 }
 
 export interface SatelliteStarSpec {
@@ -96,7 +99,7 @@ export interface ShowBurst {
 export interface FireworkSpec {
   /** Shared centre of the rising shell, flash, smoke and expanding text. */
   burstY?: number;
-  centers?: { x: number; y: number; delay: number; color?: ColorId }[];
+  centers?: { x: number; y: number; delay: number; color?: ColorId; flightTime?: number }[];
   stars: StarSpec[];
   satellites: SatelliteSpec[];
   seed: number;

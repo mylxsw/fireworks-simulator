@@ -1,6 +1,7 @@
 import catalog from '../../shared/firework-catalog.json';
 import { buildShapeStars, mulberry32 } from './compiler';
 import { textVelocity } from './physics';
+import { buildPhoenixBurst } from './phoenix';
 import {
   SPHERE_SHOW_PREVIEW,
   buildThousandFlowers,
@@ -33,6 +34,8 @@ export interface ShowPart {
   y: number;
   /** Seconds after the first shell bursts. */
   delay: number;
+  /** Optional shorter ascent for companion shells. */
+  flightTime?: number;
   scale?: number;
   /** Thin the part evenly so a side shell stays cheap. */
   maxStars?: number;
@@ -54,6 +57,8 @@ export interface StagedShow {
   singlePeakDelay?: number;
   /** Optional total show length; defaults to the single-shell duration. */
   duration?: number;
+  /** Time for the main shell to reach the formation. */
+  burstTime?: number;
 }
 
 /** Default photo moment for a single shape. */
@@ -110,12 +115,18 @@ const SHOW_DEFINITIONS: Record<string, ShowDefinition> = {
   },
   phoenix: {
     parts: [
-      { strokes: buildPhoenix(true), x: 0, y: 2.07, delay: 0 },
-      ...pair(2.38, 3.85, 1.32, { burst: rng => buildAccentBurst(rng, 'orange', 'red'), scale: 0.43 }),
-      { x: 0, y: 1.35, delay: 2.28, scale: 1.04, burst: buildCrimsonWillowBurst },
+      { burst: buildPhoenixBurst, x: 0, y: 0.82, delay: 0 },
+      { x: -2.68, y: -0.66, delay: 1.87, flightTime: 0.72, scale: 0.40, burst: rng => buildAccentBurst(rng, 'pink', 'gold') },
+      { x: 2.65, y: 0.12, delay: 2.14, flightTime: 0.75, scale: 0.35, burst: rng => buildAccentBurst(rng, 'blue', 'violet') },
+      { x: -2.27, y: 3.76, delay: 2.47, flightTime: 0.82, scale: 0.45, burst: rng => buildAccentBurst(rng, 'gold', 'white') },
+      { x: 1.89, y: 3.55, delay: 2.71, flightTime: 0.85, scale: 0.34, burst: rng => buildAccentBurst(rng, 'gold', 'orange') },
+      { x: 2.68, y: -1.17, delay: 2.98, flightTime: 0.76, scale: 0.43, burst: rng => buildAccentBurst(rng, 'gold', 'pink') },
     ],
-    halo: ['gold', 'orange', 'white'],
-    peakDelay: 1.86,
+    halo: [],
+    preview: buildPhoenix(),
+    burstTime: 2.4,
+    peakDelay: 3.13,
+    singlePeakDelay: 1.94,
   },
   'sphere-bloom': {
     parts: [
@@ -171,6 +182,7 @@ export function buildShow(
     x: part.x * fit * (1 + 1.85 * wide),
     y: part.y,
     delay: part.delay,
+    flightTime: part.flightTime,
   }));
 
   for (const [index, part] of parts.entries()) {
@@ -235,7 +247,7 @@ export function buildShow(
     satellites: show.rebreak ? [{ ...show.rebreak, x: centers[0].x, y: centers[0].y, flare: 0.28, stars: [] }] : [],
     seed,
     centers,
-    burstTime: BURST_TIME,
+    burstTime: show.burstTime ?? BURST_TIME,
     duration: options.single ? SHOW_DURATION : (show.duration ?? SHOW_DURATION),
     peakDelay: options.single ? (show.singlePeakDelay ?? SHOW_PEAK_DELAY) : (show.peakDelay ?? SHOW_PEAK_DELAY),
     sourceCount,

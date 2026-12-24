@@ -173,7 +173,10 @@ export class ShowAudio {
     if (value in SFX_LIFT_STYLE) this.sfx = value as SfxPreset;
   }
 
-  playShow(burstTime = BURST_TIME, satelliteDelays: number[] = [], coastTime = 0, followUps: number[] = [], withMusic = true, elapsed?: number, gift = false): void {
+  playShow(
+    burstTime = BURST_TIME, satelliteDelays: number[] = [], coastTime = 0,
+    followUps: { delay: number; flightTime?: number }[] = [], withMusic = true, elapsed?: number, gift = false,
+  ): void {
     const synchronized = elapsed !== undefined;
     if (!this.enabled) return;
     const ctx = this.ensure();
@@ -200,9 +203,10 @@ export class ShowAudio {
       const music = this.scheduleMusic(showGain, start);
       this.scheduleChimes(music, start, burst);
     }
-    for (const delay of [0, ...followUps]) {
-      if (delay >= (elapsed ?? 0)) {
-        this.scheduleLaunch(ctx, showGain, start + delay, burst + delay - coastTime);
+    for (const { delay, flightTime = burstTime } of [{ delay: 0 }, ...followUps]) {
+      const launch = delay + (burstTime - flightTime);
+      if (launch >= (elapsed ?? 0)) {
+        this.scheduleLaunch(ctx, showGain, start + launch, burst + delay - coastTime);
       }
       if (burstTime + delay >= (elapsed ?? 0)) {
         this.scheduleBurst(ctx, showGain, burst + delay, delay ? 0.85 : 1, synchronized);

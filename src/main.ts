@@ -696,7 +696,7 @@ function playAudio(spec: FireworkSpec): void {
     spec.burstTime,
     spec.satellites.map((satellite) => satellite.delay),
     spec.coastTime,
-    spec.centers?.slice(1).map((center) => center.delay),
+    spec.centers?.slice(1),
     true,
     spec.title ? 0 : undefined,
   );

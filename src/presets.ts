@@ -4,6 +4,7 @@ import {
   WORLD_SCALE_X,
   WORLD_SCALE_Y,
   type ColorId,
+  type PhoenixPart,
   type StarKind,
   type Stroke,
   type StrokePoint,
@@ -552,124 +553,103 @@ function buildHeartDeluxe(): Stroke[] {
   return strokes;
 }
 
-/** A feather aimed in world space so the fan stays round once the sky stretches the paper. */
-function worldFeather(
-  origin: Pt,
-  side: number,
-  angle: number,
-  length: number,
-  bow: number,
-  steps: number,
-  width: number,
-): StrokePoint[] {
-  const rad = (angle * Math.PI) / 180;
-  const tip: Pt = [
-    origin[0] + (side * Math.cos(rad) * length) / WORLD_SCALE_X,
-    origin[1] + (Math.sin(rad) * length) / WORLD_SCALE_Y,
-  ];
-  const control: Pt = [
-    (origin[0] + tip[0]) / 2 - (side * Math.sin(rad) * bow) / WORLD_SCALE_X,
-    (origin[1] + tip[1]) / 2 + (Math.cos(rad) * bow) / WORLD_SCALE_Y,
-  ];
-  return quadPoints(origin, control, tip, steps, width);
+interface PhoenixPath {
+  part: PhoenixPart;
+  color: ColorId;
+  points: StrokePoint[];
 }
 
-export function buildPhoenix(staged = false): Stroke[] {
-  const strokes: Stroke[] = [];
-  const featherColors: ColorId[] = staged ? ['red', 'orange', 'gold'] : ['gold', 'orange', 'yellow'];
-  const wingTips: StrokePoint[] = [];
+export function buildPhoenixPaths(): PhoenixPath[] {
+  const paths: PhoenixPath[] = [];
+  const curve = (part: PhoenixPart, color: ColorId, a: Pt, b: Pt, c: Pt, d: Pt, steps: number) => {
+    paths.push({ part, color, points: cubicPoints(a, b, c, d, steps, 0.012) });
+  };
 
+  // Left-facing profile, forked crest, curved neck and breast.
+  curve('body', 'yellow', [-0.66, 1.64], [-0.57, 1.84], [-0.32, 1.83], [-0.25, 1.64], 11);
+  curve('body', 'white', [-0.66, 1.64], [-0.56, 1.71], [-0.5, 1.76], [-0.39, 1.74], 8);
+  curve('body', 'red', [-0.55, 1.76], [-0.49, 1.87], [-0.21, 1.83], [-0.05, 2.05], 14);
+  curve('body', 'orange', [-0.44, 1.8], [-0.34, 1.91], [-0.27, 1.83], [-0.16, 2.14], 12);
+  curve('body', 'gold', [-0.57, 1.75], [-0.51, 1.9], [-0.66, 1.92], [-0.69, 2.01], 12);
+  for (let i = 0; i < 11; i++) {
+    const t = i / 10;
+    curve('body', i % 3 === 0 ? 'gold' : 'white',
+      [-0.48 + 0.21 * t, 1.74 - 0.09 * t], [-0.21 + 0.25 * t, 1.52],
+      [-0.96 + 0.85 * t, 0.72], [-0.58 + 0.94 * t, 0.08 - 0.2 * t], 24);
+  }
+  for (let i = 0; i < 15; i++) {
+    const t = i / 14;
+    curve('body', i % 4 === 0 ? 'orange' : i % 3 === 0 ? 'white' : 'gold',
+      [-0.6 + t * 0.89, 0.32 + 0.22 * Math.sin(Math.PI * t)], [-0.88 + 1.53 * t, -0.12],
+      [0.07 + 0.51 * t, -0.59 + t * 0.08], [0.58 + t * 0.29, -0.66 + t * 0.21], 23);
+  }
+  curve('body', 'gold', [0.04, -0.48], [-0.04, -0.63], [-0.33, -0.65], [-0.18, -0.86], 12);
+  curve('body', 'yellow', [0.19, -0.57], [0.07, -0.67], [-0.16, -0.72], [-0.04, -0.91], 12);
+
+  const fringe: ColorId[] = ['orange', 'red', 'pink', 'violet', 'blue', 'gold', 'white'];
   for (const side of [-1, 1]) {
-    const shoulder: Pt = [side * 0.1, 0.28];
-    for (let j = 0; j < 8; j += 1) {
-      const feather = staged
-        ? worldFeather(shoulder, side, 60 - j * 9, 2.18 + j * 0.105, 0.8, 26, 0.022)
-        : worldFeather(shoulder, side, 84 - j * 7.7, 1.8 + j * 0.164, 0.24, 26, 0.022);
-      strokes.push(
-        lineStroke(feather, featherColors[j % 3], 'kiku', 0.022, {
-          boost: 2,
-          delay: j * 0.02,
-          sweep: 0.4,
-        }),
-      );
-      wingTips.push(feather[feather.length - 1]);
+    const part = side < 0 ? 'left-wing' : 'right-wing';
+    const wingPoint = (x: number, y: number): Pt => [side * x, y + (side > 0 ? 0.07 * x : -0.018 * x)];
+    const feather = (color: ColorId, a: Pt, b: Pt, c: Pt, d: Pt, steps: number) =>
+      curve(part, color, wingPoint(...a), wingPoint(...b), wingPoint(...c), wingPoint(...d), steps);
+
+    feather('gold', [0.28, 0.33], [1, 0.31], [0.85, 1.62], [1.76, 1.48], 26);
+    feather('white', [0.32, 0.24], [1.18, 0.35], [0.9, 1.52], [1.82, 1.43], 25);
+    for (let i = 0; i < 21; i++) {
+      const t = i / 20;
+      const x = 0.49 + 1.22 * (1 - t);
+      const y = 0.11 + 1.33 * (1 - t) ** 1.22;
+      const tipX = 0.8 + 2.81 * (1 - t ** 1.27);
+      const tipY = -0.54 + 2.66 * (1 - t) ** 1.72 + 0.065 * Math.sin(i * 2.5);
+      feather(i % 4 === 0 ? 'white' : i % 5 === 0 ? 'orange' : 'gold',
+        [x, y], [x + 0.41, y - 0.14], [tipX - 0.47, tipY - 0.4], [tipX, tipY], 28);
+      if (i % 2 === 0) {
+        feather(fringe[(i / 2 + (side > 0 ? 2 : 0)) % fringe.length],
+          [x + 0.19, y - 0.09], [x + 0.63, y - 0.35],
+          [tipX - 0.43, tipY - 0.42], [tipX + 0.11, tipY - 0.12], 18);
+      }
     }
-    for (let j = 0; j < 5; j += 1) {
-      strokes.push(
-        lineStroke(
-          worldFeather([side * 0.1, 0.24], side, (staged ? 46 : 72) - j * 8, 1.05 + j * 0.05, 0.16, 18, 0.016),
-          j % 2 ? 'white' : 'yellow',
-          'kiku',
-          0.016,
-          { boost: 1.8, delay: 0.08 + j * 0.03, sweep: 0.3 },
-        ),
-      );
+    for (let i = 0; i < 12; i++) {
+      const t = i / 11;
+      feather(i % 3 === 0 ? 'orange' : 'white',
+        [0.46 + 1.18 * t, 0.25 + 1.16 * t], [0.64 + 1.32 * t, 0.08 + 0.97 * t],
+        [0.77 + 1.39 * t, -0.14 + 1.17 * t], [0.73 + 1.74 * t, -0.29 + 1.29 * t], 14);
     }
-    strokes.push(
-      lineStroke(quadPoints([0, 0.44], [side * 0.2, 0.16], [0, -0.22], 28, 0.024), 'gold', 'botan', 0.024, {
-        boost: 1.6,
-        delay: 0.05,
-      }),
-    );
-  }
-  strokes.push(...dotStrokes(wingTips, ['red', 'green', 'blue'], 'crackle', { boost: 2, delay: 0.45, sweep: 0.3 }));
-
-  strokes.push(
-    lineStroke(quadPoints([0, 0.5], [0, 0.12], [0, -0.26], 20, 0.02), 'orange', 'botan', 0.02, {
-      boost: 1.4,
-      delay: 0.05,
-    }),
-    lineStroke(circlePoints(0, 0.52, 0.075, 0, Math.PI * 2, 30, 0.02), 'white', 'botan', 0.02, {
-      boost: 1.6,
-      delay: 0.02,
-    }),
-  );
-
-  const crest: [Pt, Pt, Pt][] = [
-    [[0, 0.59], [-0.07, 0.66], [-0.11, 0.76]],
-    [[0, 0.6], [0, 0.7], [0, 0.8]],
-    [[0, 0.59], [0.07, 0.66], [0.11, 0.76]],
-  ];
-  for (const [a, b, c] of crest) {
-    strokes.push(
-      lineStroke(quadPoints(a, b, c, 12, 0.016), 'yellow', 'kiku', 0.016, {
-        boost: 1.6,
-        delay: 0.3,
-        sweep: 0.15,
-      }),
-    );
   }
 
-  const eyeColors: ColorId[] = ['red', 'blue', 'violet', 'green', 'yellow', 'orange', 'white'];
-  for (let k = -3; k <= 3; k += 1) {
-    const start: Pt = [k * 0.05, -0.2];
-    const end: Pt = [k * 0.2, -1.25 + Math.abs(k) * 0.06];
-    const wave = staged ? 0.38 : k % 2 === 0 ? 0.15 : -0.15;
-    const c1: Pt = [k * 0.1 + wave, -0.5];
-    const c2: Pt = [k * 0.22 - wave, -0.92];
-    strokes.push(
-      lineStroke(
-        cubicPoints(start, c1, c2, end, 36, 0.02),
-        k % 2 === 0 ? 'gold' : staged ? 'red' : 'orange',
-        'willow',
-        0.02,
-        { boost: 2, delay: 0.3 + Math.abs(k) * 0.04, sweep: 0.6 },
-      ),
-      dotStroke(
-        [
-          point(end[0], end[1] - 0.03, 0.02),
-          point(end[0] - 0.035, end[1] + 0.03, 0.014),
-          point(end[0] + 0.035, end[1] + 0.03, 0.014),
-        ],
-        eyeColors[k + 3],
-        'crackle',
-        { boost: 2, delay: 0.95 + Math.abs(k) * 0.04 },
-      ),
-    );
+  // The ribbons follow the same sweep, then peel away from the long curling tail.
+  for (let i = 0; i < 19; i++) {
+    const t = i / 18;
+    const color: ColorId = i >= 5 && i <= 13
+      ? i % 3 === 0 ? 'white' : 'gold'
+      : fringe[i % fringe.length];
+    const end: Pt = [-1.84 + 3.73 * t, -2.08 - 2.35 * Math.sin(Math.PI * t)];
+    curve('tail', color, [0.54 + 0.3 * t, -0.58 + 0.17 * t],
+      [1.26 + 0.78 * t, -1.02], [1.17 + 1.01 * t, -2.43 - 0.54 * t], end, 42);
   }
-
-  return strokes;
+  for (let i = 0; i < 9; i++) {
+    const t = i / 8;
+    const color = i % 3 === 0 ? fringe[i % fringe.length] : i % 2 === 0 ? 'white' : 'gold';
+    const bend: Pt = [-1.03 - 0.59 * t, -3.83 - 0.26 * t];
+    curve('tail', color, [0.65 + 0.21 * t, -0.62], [1.65 + 0.27 * t, -1.34],
+      [1.09 - 0.21 * t, -3.22], bend, 40);
+    curve('tail', color, bend, [bend[0] - 1.04, bend[1] - 0.3],
+      [-1.55 - 0.57 * t, -4.85], [-0.35 + 1.26 * t, -4.86 - 0.43 * t], 23);
+  }
+  return paths;
 }
+
+export function buildPhoenix(): Stroke[] {
+  return buildPhoenixPaths().map(({ part, color, points }) => {
+    const tail = part === 'tail';
+    const wing = part.endsWith('wing');
+    return lineStroke(points.map(({ x, y, w }) =>
+      point(x * 0.83 / WORLD_SCALE_X, (y + 1.4) * 0.83 / WORLD_SCALE_Y, w)),
+    color, tail ? 'willow' : 'kiku', 0.012,
+    { delay: wing ? 0.28 : 0, sweep: tail ? 0.64 : 0.38, boost: 1.6 });
+  });
+}
+
 
 function buildHeart(color: ColorId, kind: StarKind): Stroke[] {
   const outer: StrokePoint[] = [];
