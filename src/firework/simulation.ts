@@ -35,6 +35,7 @@ export interface FireworkStar {
   active: boolean;
   shedTimer: number;
   smokeDistance?: number;
+  textFall?: number;
   hold: boolean;
   gravity: number;
   streak?: number;
@@ -528,6 +529,7 @@ export class ShowSimulation {
       settled: false,
       active: true,
       shedTimer: free ? star.seed * 0.04 : 0.05 + star.seed * 0.25,
+      textFall: star.textFall,
       hold: star.hold !== false,
       gravity: free ? (star.gravity ?? 1) : 1,
       streak: star.streak,
@@ -675,7 +677,7 @@ export class ShowSimulation {
       } else if (live && star.hold) {
         const drift = (this.spec?.blessing ? 0.42 : 1) * smoothstep(TARGET_TIME - 0.1, TARGET_TIME + 0.95, star.age);
         const wind = drift * (0.22 + 0.56 * (star.seed - 0.5));
-        const fall = TERMINAL_VY - drift * (0.08 + 0.95 * ((star.seed * 13.7) % 1));
+        const fall = (star.textFall ?? TERMINAL_VY) - drift * (0.08 + 0.95 * ((star.seed * 13.7) % 1));
         star.x += wind * dt + (star.vx - wind) * travel;
         star.y += fall * dt + (star.vy - fall) * travel;
         star.vx = wind + (star.vx - wind) * drag;
@@ -735,9 +737,10 @@ export class ShowSimulation {
             star.intensity * (0.22 + this.rng() * 0.35), 0.014, 0.075);
         }
       } else if (live && star.hold) {
-        // Leave a few cooling embers behind the brightest parts of each stroke.
+        // Let the longer trails shed embers even when the lettering is scaled down.
+        const sheds = star.textFall !== undefined ? star.trail > 0.14 : star.size > 0.055;
         star.shedTimer -= dt;
-        if (!this.reducedMotion && star.size > 0.055 && star.intensity > 0.42 &&
+        if (!this.reducedMotion && sheds && star.intensity > 0.42 &&
             star.shedTimer <= 0 && this.sparks.length < 1680) {
           star.shedTimer = 0.075 + this.rng() * 0.16;
           this.addSpark(star.x, star.y, star.z,

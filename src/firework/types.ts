@@ -50,6 +50,8 @@ export interface StarSpec {
   trail: number;
   delay: number;
   seed: number;
+  /** Signed terminal speed for individual live lettering stars. */
+  textFall?: number;
   /** Shape stars stop at their target; ambient and satellite stars keep flying. */
   hold?: boolean;
   /** Gravity multiplier for stars that never settle, so ambient shells linger. */

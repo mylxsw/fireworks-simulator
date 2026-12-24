@@ -1,4 +1,4 @@
-import { solveInitialVelocity, textVelocity } from './physics';
+import { solveInitialVelocity, TERMINAL_VY, textVelocity } from './physics';
 import {
   BURST_TIME,
   COLOR_BY_ID,
@@ -295,7 +295,9 @@ export function buildShapeStars(
           const tx = (point.x + (rng() - 0.5) * jitter * 2) * WORLD_SCALE_X;
           const ty =
             (point.y + (rng() - 0.5) * jitter * 2) * WORLD_SCALE_Y + TARGET_Y_OFFSET;
-          const velocity = live ? textVelocity(tx, ty - burstY) : solveInitialVelocity(tx, ty);
+          // Compensate each grain's descent so the strokes resolve together.
+          const textFall = live ? -0.54 - rng() ** 2 * 0.72 : undefined;
+          const velocity = live ? textVelocity(tx, ty - burstY, textFall) : solveInitialVelocity(tx, ty);
           const hero = rng() < 0.065;
           const sizeScale = live ? (hero ? 1.46 : 0.83 + rng() * 0.37) : hero ? 1.9 : 0.66 + rng() * 0.5;
           stars.push({
@@ -309,7 +311,8 @@ export function buildShapeStars(
             size: kind.size * kindSizeFactor(stroke.kind) * sizeScale * style.size,
             life: kind.life * (live ? 0.72 + rng() * 0.43 : 0.86 + rng() * 0.2),
             intensity: kind.intensity * (hero ? 1.7 : 0.9 + rng() * 0.36) * style.intensity,
-            trail: live ? 0.018 + rng() ** 2 * 0.035 : kind.trail * (0.8 + rng() * 0.35) * style.trail,
+            textFall,
+            trail: live ? 0.042 + rng() ** 2 * 0.19 : kind.trail * (0.8 + rng() * 0.35) * style.trail,
             delay: lead + sweep * (p / lastDot),
             seed: rng(),
             hold: true,
@@ -495,6 +498,8 @@ export function combineLiveShows(parts: FireworkSpec[], aspect: number, timing?:
     const fit = placement ? Math.min(placement.width / (2 * halfWidth), placement.height / (2 * halfHeight))
       : Math.min(solo ? 1.1 : 0.88, (solo ? 3.45 : 2.72) * sweep / halfWidth,
         (solo ? 2 : 1.4) / halfHeight);
+    // Small inscriptions and long captions need less spread to stay legible.
+    const spread = Math.min(1, fit, 2.5 / (placement?.life ?? 2.5));
     const inks: ColorId[] = ['blue', 'violet', 'pink', 'red', 'orange'];
     offsets.forEach((offset, stage) => {
       const delay = center.delay + offset;
@@ -506,11 +511,12 @@ export function combineLiveShows(parts: FireworkSpec[], aspect: number, timing?:
       else satellites.push({ x, y, delay, flare: 1.1, stars: [], color: tint });
       for (const dot of dots) {
         const ink = inks[Math.min(4, Math.floor((dot.x - cx) / halfWidth * 2.49 + 2.5))];
-        const v = textVelocity((dot.x - cx) * fit, (dot.y - cy) * fit);
-        stars.push({ ...dot, x, y, vx: v.x, vy: v.y, delay: delay + dot.delay * 0.45,
+        const textFall = TERMINAL_VY + ((dot.textFall ?? TERMINAL_VY) - TERMINAL_VY) * spread;
+        const v = textVelocity((dot.x - cx) * fit, (dot.y - cy) * fit, textFall);
+        stars.push({ ...dot, x, y, textFall, trail: dot.trail * Math.max(0.55, spread), vx: v.x, vy: v.y, delay: delay + dot.delay * 0.45,
           rgb: placement?.color ? COLOR_BY_ID[placement.color].rgb : silver ? [0.68, 0.82, 1] : gold ? [1, 0.81, 0.46] : COLOR_BY_ID[ink].rgb,
           size: dot.size * Math.max(0.62, Math.min(1.25, fit)) * (silver ? 0.84 : 1),
-          life: placement?.life ? placement.life * (.89 + dot.seed * .11) : (last ? 2.42 : 2.04) + dot.seed * 0.35 });
+          life: placement?.life ? placement.life * (.89 + dot.seed * .11) : (last ? 1.99 : 1.74) + dot.seed * 0.95 });
       }
       if (!silver && petals && (!last || offsets.length === 1 || !finale)) {
         stars.push(...bloom(x, y, delay, radius, false, part.seed));
