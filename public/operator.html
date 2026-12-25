@@ -1838,6 +1838,27 @@
               </div>
 
               <div class="tab-panel" id="panel-rules" role="tabpanel" aria-labelledby="tab-rules" hidden>
+                <details class="disclosure">
+                  <summary>进房欢迎 <small id="welcomeStatus"></small></summary>
+                  <form id="welcomeForm">
+                    <fieldset id="welcomeSettings" disabled>
+                      <label class="field"><span><input id="welcomeEnabled" type="checkbox"> 显示进房欢迎</span></label>
+                      <label class="field">
+                        <span>欢迎方式</span>
+                        <select id="welcomeMode">
+                          <option value="ambient">背景烟花</option>
+                          <option value="show">大烟花</option>
+                          <option value="notice">仅显示欢迎提示</option>
+                        </select>
+                      </label>
+                      <div class="style-chips" id="welcomePool" role="group" aria-label="随机播放的欢迎烟花"></div>
+                      <p class="hint" id="welcomeHelp"></p>
+                      <button type="submit" class="accent" id="saveWelcome" disabled>保存欢迎设置</button>
+                    </fieldset>
+                    <p class="hint">每 4 秒最多显示一条。自动欢迎需要 DyHub，首次开启后请重新开始接收弹幕。</p>
+                    <p class="feedback" id="welcomeFeedback" role="status"></p>
+                  </form>
+                </details>
                 <div class="rule-line">
                   <label><input id="guideToggle" type="checkbox"> 直播画面常驻玩法清单</label>
                   <button id="addStarters" hidden>补充预设（默认关闭）</button>
@@ -2520,7 +2541,7 @@
           const text = document.createElement('p');
           text.className = 'now-text';
           if (now.show || now.gift) {
-            user.textContent = '@' + (now.user || '操作台');
+            user.textContent = now.source === 'welcome' ? '进房欢迎' : '@' + (now.user || '操作台');
             text.textContent = showName(now);
           } else {
             const members = now.members || [now];
@@ -2858,6 +2879,101 @@
           if (!res.ok || !data.ok) throw new Error(data.reason || '操作失败');
           return data;
         }
+
+        const welcomeSettings = $('welcomeSettings');
+        const welcomeEnabled = $('welcomeEnabled');
+        const welcomeMode = $('welcomeMode');
+        const welcomePool = $('welcomePool');
+        const welcomeSave = $('saveWelcome');
+        const welcomeFeedback = $('welcomeFeedback');
+        let welcomeBase = '';
+        let welcomeDraft;
+        let welcomeSaving = false;
+
+        function updateWelcomeSave() {
+          const { enabled, mode } = welcomeDraft;
+          welcomeSave.disabled = JSON.stringify(welcomeDraft) === welcomeBase ||
+            (enabled && mode !== 'notice' && !welcomeDraft[mode].length);
+        }
+
+        function renderWelcomePool() {
+          const { mode } = welcomeDraft;
+          welcomePool.hidden = mode === 'notice';
+          welcomePool.replaceChildren();
+          $('welcomeHelp').textContent = {
+            ambient: '勾选一款或多款，每次随机放一款。背景烟花可以和主舞台同时播放。',
+            show: '勾选一款或多款，主舞台空闲时随机放一款。忙碌时只显示欢迎提示。',
+            notice: '观众进房时只在画面上显示欢迎提示。',
+          }[mode];
+          if (mode === 'notice') return;
+          for (const item of choices(mode)) {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'style-chip';
+            button.textContent = item.name;
+            button.title = item.hint;
+            button.setAttribute('aria-pressed', String(welcomeDraft[mode].includes(item.id)));
+            button.onclick = () => {
+              const selected = new Set(welcomeDraft[mode]);
+              if (selected.has(item.id)) selected.delete(item.id);
+              else selected.add(item.id);
+              welcomeDraft[mode] = choices(mode).filter(choice => selected.has(choice.id)).map(choice => choice.id);
+              button.setAttribute('aria-pressed', String(selected.has(item.id)));
+              updateWelcomeSave();
+            };
+            welcomePool.appendChild(button);
+          }
+        }
+
+        function renderWelcome() {
+          if (!state.welcome) return;
+          $('welcomeStatus').textContent = state.welcome.enabled ? '已开启' : '已关闭';
+          if (welcomeSaving || (welcomeDraft && JSON.stringify(welcomeDraft) !== welcomeBase)) return;
+          const latest = JSON.stringify(state.welcome);
+          if (latest === welcomeBase) return;
+          welcomeBase = latest;
+          welcomeDraft = structuredClone(state.welcome);
+          welcomeSettings.disabled = false;
+          welcomeEnabled.checked = welcomeDraft.enabled;
+          welcomeMode.value = welcomeDraft.mode;
+          renderWelcomePool();
+          updateWelcomeSave();
+        }
+
+        welcomeEnabled.onchange = () => {
+          welcomeDraft.enabled = welcomeEnabled.checked;
+          updateWelcomeSave();
+        };
+        welcomeMode.onchange = () => {
+          welcomeDraft.mode = welcomeMode.value;
+          renderWelcomePool();
+          updateWelcomeSave();
+        };
+        $('welcomeForm').onsubmit = async event => {
+          event.preventDefault();
+          if (welcomeSave.disabled || welcomeSaving) return;
+          welcomeSettings.disabled = welcomeSaving = true;
+          welcomeFeedback.textContent = '正在保存…';
+          welcomeFeedback.className = 'feedback pending';
+          let saved = false;
+          try {
+            await ruleRequest({ action: 'welcome', value: welcomeDraft, expected: welcomeBase }, '/api/live/control');
+            saved = true;
+            welcomeFeedback.textContent = '欢迎设置已保存';
+            welcomeFeedback.className = 'feedback ok';
+          } catch (error) {
+            welcomeFeedback.textContent = error.message;
+            welcomeFeedback.className = 'feedback error';
+          }
+          await loadState();
+          if (saved || JSON.stringify(state.welcome) !== welcomeBase) {
+            welcomeDraft = undefined;
+            welcomeBase = '';
+          }
+          welcomeSettings.disabled = welcomeSaving = false;
+          renderWelcome();
+        };
+
         async function saveRules(config, base) {
           try {
             await ruleRequest({ config, expected: JSON.stringify(base) });
@@ -3150,7 +3266,7 @@
             body.className = 'queue-body';
             const user = document.createElement('div');
             user.className = 'queue-user';
-            user.textContent = '@' + (item.user || '操作台');
+            user.textContent = item.source === 'welcome' ? '进房欢迎' : '@' + (item.user || '操作台');
             const text = document.createElement('div');
             text.className = 'queue-text';
             text.textContent = showName(item);
@@ -3590,6 +3706,7 @@
           renderQueue();
           renderShows();
           renderRules();
+          renderWelcome();
           renderWarmup();
         }
 

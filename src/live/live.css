@@ -88,6 +88,30 @@ button {
     radial-gradient(120% 90% at 50% 45%, transparent 48%, rgba(0, 0, 0, 0.42) 100%);
 }
 
+.live-welcome {
+  position: absolute;
+  top: max(5vh, env(safe-area-inset-top));
+  left: 50%;
+  z-index: 6;
+  width: max-content;
+  max-width: calc(100% - 32px);
+  padding: 9px clamp(14px, 2vw, 26px);
+  transform: translateX(-50%);
+  border: 1px solid rgba(255, 196, 107, 0.4);
+  border-radius: 22px;
+  background: rgba(12, 15, 25, 0.86);
+  color: var(--gold-soft);
+  font-size: clamp(15px, 2.8vmin, 34px);
+  line-height: 1.4;
+  text-align: center;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+
+#liveApp:is([data-paused], [data-festival]) .live-welcome {
+  display: none;
+}
+
 .live-idle {
   position: absolute;
   inset: 0;

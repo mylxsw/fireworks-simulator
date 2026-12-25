@@ -195,6 +195,12 @@ test('operator preferences survive restarts without replaying actions', { timeou
   assert.ok((await control('warmupEffects', { expected, effects })).ok);
   assert.ok((await control('warmupEffects', { expected, effects: [] })).conflict);
   assert.ok((await control('ambientStyles', { expected: '[]', value: ['ring'] })).conflict);
+  const welcome = { ...initial.welcome, enabled: true, mode: 'show', show: ['sphere-bloom'] };
+  const expectedWelcome = JSON.stringify(initial.welcome);
+  assert.equal((await control('welcome', { expected: expectedWelcome, value: { ...welcome, show: [] } })).ok, false);
+  assert.equal((await control('welcome', { expected: expectedWelcome, value: { ...welcome, ambient: ['unknown'] } })).ok, false);
+  assert.ok((await control('welcome', { expected: expectedWelcome, value: welcome })).ok);
+  assert.ok((await control('welcome', { expected: expectedWelcome, value: initial.welcome })).conflict);
   assert.ok((await control('city', { city: 'bund' })).ok);
   assert.ok((await request('danmaku/mode', { mode: 'dyhub' })).ok);
   assert.ok((await request('manual', { text: '不应重播' })).ok);
@@ -207,9 +213,10 @@ test('operator preferences survive restarts without replaying actions', { timeou
   assert.deepEqual(restored.settings, settings);
   for (const [key, value] of Object.entries({ ...display, framing: 'window', city: 'bund', showNickname: false, soundEnabled: false })) assert.deepEqual(restored[key], value);
   assert.deepEqual(restored.warmup, { enabled: true, ambient: true, idleSeconds: 30, effects });
+  assert.deepEqual(restored.welcome, welcome);
   assert.equal((await request('danmaku/status')).mode, 'dyhub');
   assert.deepEqual([restored.queue, restored.shows, restored.nowPlaying, restored.festival], [[], [], null, null]);
-  assert.deepEqual(Object.keys(JSON.parse(readFileSync(file('operator')))).sort(), ['city', 'framing', 'mode', 'settings', 'showNickname', 'soundEnabled']);
+  assert.deepEqual(Object.keys(JSON.parse(readFileSync(file('operator')))).sort(), ['city', 'framing', 'mode', 'settings', 'showNickname', 'soundEnabled', 'welcome']);
 
   for (const [name, action, value] of [
     ['warmup', 'warmup', false], ['operator', 'sound', true],

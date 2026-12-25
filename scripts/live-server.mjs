@@ -76,6 +76,7 @@ const SHOWS = FIREWORK_CATALOG.shows.map(({ id, shapeName, showName, hint }) => 
 }));
 const SHOW_MODES = new Set(['single', 'full']);
 const MAX_SHOWS = 6;
+const WELCOME_DURATION_MS = 4000;
 
 const DATA_DIR = resolve(process.env.LIVE_DATA_DIR || resolve(ROOT, 'data'));
 const WARMUP_FILE = resolve(DATA_DIR, 'warmup.json');
@@ -182,6 +183,7 @@ const state = {
   shows: [],
   playedCount: 0,
   warmup: defaultWarmup(),
+  welcome: { enabled: false, mode: 'ambient', ambient: ['peony', 'ring', 'willow'], show: ['heart-deluxe', 'sphere-bloom'] },
 };
 const hasQueueSpace = () => state.queue.length < capacity();
 const festivalFile = resolve(DATA_DIR, 'new-year.json');
@@ -209,7 +211,8 @@ const festival = createNewYear({
   save: ({ event, history }) => {
     const { queue, shows, paused, playedCount, showNickname, soundEnabled, city, nowPlaying } = state;
     const pending = nowPlaying?.restartPending ? nowPlaying : undefined;
-    const waiting = event ? { queue, shows, paused, playedCount, showNickname, soundEnabled, city, pending } : undefined;
+    const waiting = event ? { queue, shows: shows.filter(item => item.source !== 'welcome'),
+      paused, playedCount, showNickname, soundEnabled, city, pending } : undefined;
     saveConfig(festivalFile, { event, history, waiting });
   },
 });
@@ -448,11 +451,20 @@ function validSetting(key, value) {
   return Number.isFinite(value) && value >= min && value <= max && (key === 'gap' || Number.isInteger(value));
 }
 
+function validWelcome(config) {
+  const validPool = (pool, ids) => Array.isArray(pool) && pool.length <= ids.length &&
+    pool.every(id => ids.includes(id)) && new Set(pool).size === pool.length;
+  return config && typeof config.enabled === 'boolean' && ['notice', 'ambient', 'show'].includes(config.mode) &&
+    validPool(config.ambient, AMBIENT_STYLE_IDS) && validPool(config.show, SHOWS.map(item => item.id)) &&
+    (!config.enabled || config.mode === 'notice' || config[config.mode].length > 0);
+}
+
 const operatorChecks = {
   city: value => CITIES.some(city => city.id === value),
   showNickname: value => typeof value === 'boolean',
   soundEnabled: value => typeof value === 'boolean',
   framing: value => ['phone', 'window'].includes(value),
+  welcome: validWelcome,
 };
 
 function restoreOperator() {
@@ -476,8 +488,8 @@ function restoreOperator() {
 
 // Commit only explicitly selected preferences. Never serialize the playback state.
 function saveOperator(patch) {
-  const { city, showNickname, soundEnabled, framing } = state;
-  saveConfig(OPERATOR_FILE, { settings, city, showNickname, soundEnabled, framing, mode: savedMode, ...patch });
+  const { city, showNickname, soundEnabled, framing, welcome } = state;
+  saveConfig(OPERATOR_FILE, { settings, city, showNickname, soundEnabled, framing, welcome, mode: savedMode, ...patch });
 }
 
 // Loaded here rather than in the state literal: validation reuses parseDanmaku,
@@ -585,6 +597,7 @@ function clearPulses() {
   pulseGeneration++;
 }
 let pendingPulse;
+let nextWelcomeAt = 0;
 const eventTypes = () => ['like', 'gift', 'follow'].filter(type =>
   (type === 'gift' && interactions.collect) || (type === 'follow' && interactions.fanTrio) || interactions.rules.some(r => r.enabled &&
     (r.type === type || (type === 'follow' && r.audience && r.audience !== 'all'))));
@@ -627,7 +640,8 @@ function resetSession(failed = []) {
   notes.clear();
   session = createSession(recordGift);
   clearPulses();
-  state.shows = state.shows.filter(item => item.source !== 'interaction' && !item.gift);
+  nextWelcomeAt = 0;
+  state.shows = state.shows.filter(item => !['interaction', 'welcome'].includes(item.source) && !item.gift);
   broadcastState();
 }
 function flushPulse() {
@@ -751,6 +765,33 @@ function stagedShowTiming(id) {
   const show = FIREWORK_CATALOG.shows.find(item => item.id === id);
   const ascent = show?.burstTime ?? FIREWORK_CATALOG.timing.defaultAscent;
   return { ascent, seconds: show?.displaySeconds === undefined ? 6.85 : ascent + show.displaySeconds };
+}
+
+function welcomeViewer(nickname) {
+  const { enabled, mode, ambient, show } = state.welcome;
+  const now = Date.now();
+  if (!enabled || state.paused || festival.reserved() || now < nextWelcomeAt) return false;
+  nextWelcomeAt = now + WELCOME_DURATION_MS;
+
+  const name = typeof nickname === 'string' && nickname.trim() ? sanitizeUser(nickname) : '';
+  const user = state.showNickname && name && !blocked(name) ? name : null;
+  const style = mode === 'ambient' && !festival.reserved(9) ? ambient[Math.floor(Math.random() * ambient.length)] : undefined;
+  broadcast({ type: 'welcome', user, style, durationMs: WELCOME_DURATION_MS });
+
+  if (mode === 'show' && !state.nowPlaying && !state.queue.length && !state.shows.length) {
+    const selected = show[Math.floor(Math.random() * show.length)];
+    if (!festival.reserved(stagedShowTiming(selected).seconds + 2)) {
+      const { request } = enqueueShow({ show: selected, mode: 'single', source: 'welcome' });
+      // A welcome only makes sense while its banner is on screen.
+      setTimeout(() => {
+        const index = state.shows.findIndex(item => item.id === request.id);
+        if (index < 0) return;
+        state.shows.splice(index, 1);
+        broadcastState();
+      }, WELCOME_DURATION_MS).unref();
+    }
+  }
+  return true;
 }
 
 function showTiming(request) {
@@ -966,6 +1007,12 @@ function claimNext() {
     broadcastState();
   }
 
+  const welcomeIndex = state.shows.findIndex(item => item.source === 'welcome');
+  if (welcomeIndex >= 0 && (state.queue.length || state.shows.length > 1 ||
+      Date.now() - state.shows[welcomeIndex].createdAt >= WELCOME_DURATION_MS)) {
+    state.shows.splice(welcomeIndex, 1);
+    broadcastState();
+  }
   // Staged shows play alone and jump ahead of the danmaku queue.
   if (state.shows.length && !(state.queue.length && lastInteraction && (state.shows[0].gift || state.shows[0].source === 'interaction'))) {
     const timing = showTiming(state.shows[0]);
@@ -1066,7 +1113,9 @@ function applyControl(body) {
     case 'pause':
       clearPulses();
       state.paused = true;
-      if (state.nowPlaying) state.nowPlaying.restartPending = true;
+      state.shows = state.shows.filter(item => item.source !== 'welcome');
+      if (state.nowPlaying?.source === 'welcome') state.nowPlaying = null;
+      else if (state.nowPlaying) state.nowPlaying.restartPending = true;
       break;
     case 'resume':
       state.paused = false;
@@ -1170,6 +1219,18 @@ function applyControl(body) {
       warmup.effects = result.effects;
       break;
     }
+    case 'welcome': {
+      if (body.expected !== JSON.stringify(state.welcome)) {
+        return { ok: false, conflict: true, reason: '其他窗口已修改进房欢迎，请核对最新设置后重试' };
+      }
+      if (!validWelcome(body.value)) return { ok: false, reason: '请选择有效的欢迎方式，并至少勾选一款要播放的烟花' };
+      const { enabled, mode, ambient, show } = body.value;
+      const welcome = { enabled, mode, ambient, show };
+      saveOperator({ welcome });
+      state.welcome = welcome;
+      state.shows = state.shows.filter(item => item.source !== 'welcome');
+      break;
+    }
     default:
       return { ok: false, reason: '未知操作' };
   }
@@ -1197,7 +1258,9 @@ const douyin = createDouyinService({
 const dyhub = createDyhubService({
   env: process.env,
   onComment: admitAudience,
-  onInteraction: interact, eventTypes, onSession: resetSession,
+  onInteraction: event => event.type === 'member' ? welcomeViewer(event.nickname) : interact(event),
+  eventTypes: () => [...eventTypes(), ...(state.welcome.enabled ? ['member'] : [])],
+  onSession: resetSession,
   matchesCommand: matchesDanmaku,
 });
 

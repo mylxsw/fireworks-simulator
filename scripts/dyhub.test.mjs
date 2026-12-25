@@ -841,6 +841,80 @@ test('live server switches modes and ingests signed dyhub webhooks end to end', 
   assert.equal(stopped.task.status, 'idle');
   assert.ok(upstream.calls.some((call) => call.method === 'DELETE' && call.path === '/api/webhooks/wh_e2e_2'));
 
+  const post = async (path, body) => (await api('/api/live/' + path, {
+    method: 'POST', body: JSON.stringify(body),
+  })).json();
+  const control = (action, fields) => post('control', { action, ...fields });
+  const startReceiving = () => post('dyhub/task', { action: 'start', roomId: ROOM_ID });
+  const member = (id, fields) => event({ id, type: 'member', data: { memberCount: 420 }, ...fields });
+  const enter = async (id, fields) => (await sendEvent(member(id, fields))).json();
+  const welcome = (await snapshot()).welcome;
+  assert.equal(welcome.enabled, false);
+  assert.equal((await enter('stopped')).ignored, 1);
+  const ambientWelcome = { ...welcome, enabled: true, ambient: ['ring', 'peony'] };
+  assert.equal((await control('welcome', { value: ambientWelcome, expected: JSON.stringify(welcome) })).ok, true);
+  assert.equal((await startReceiving()).ok, true);
+  assert.deepEqual(upstream.calls.findLast(call => call.method === 'POST').body.types,
+    ['chat', 'roomStatus', 'like', 'gift', 'follow', 'member']);
+
+  // Read through the same event stream as the live display, including unrelated state frames.
+  const stream = await api('/api/live/events', { signal: AbortSignal.timeout(5000) });
+  const reader = stream.body.pipeThrough(new TextDecoderStream()).getReader();
+  t.after(() => reader.cancel().catch(() => {}));
+  let buffered = '';
+  async function welcomeEvent() {
+    for (;;) {
+      const end = buffered.indexOf('\n\n');
+      if (end < 0) {
+        const { value, done } = await reader.read();
+        assert.equal(done, false);
+        buffered += value;
+        continue;
+      }
+      const message = JSON.parse(buffered.slice(6, end));
+      buffered = buffered.slice(end + 2);
+      if (message.type === 'welcome') return message;
+    }
+  }
+  assert.equal((await sendEvent(member('bad-member'), 'wrong-secret')).status, 401);
+  assert.equal((await enter('wrong-room', { roomId: '7000000000000000001' })).staleRoom, true);
+  assert.equal((await enter('ambient-member')).interactions, 1);
+  const ambientNotice = await welcomeEvent();
+  assert.equal(ambientNotice.user, '小明');
+  assert.ok(ambientWelcome.ambient.includes(ambientNotice.style));
+  assert.equal((await enter('ambient-member')).duplicates, 1);
+  assert.equal((await enter('too-soon')).interactions, 0);
+  assert.deepEqual((await snapshot()).shows, []);
+
+  const largeWelcome = { ...ambientWelcome, mode: 'show', show: ['heart-deluxe'] };
+  assert.equal((await control('welcome', { value: largeWelcome, expected: JSON.stringify(ambientWelcome) })).ok, true);
+  assert.equal((await control('nickname', { value: false })).ok, true);
+  assert.equal((await startReceiving()).ok, true);
+  assert.equal((await enter('busy-member')).interactions, 1);
+  assert.equal((await welcomeEvent()).user, null);
+  assert.deepEqual((await snapshot()).shows, []);
+
+  await control('clear');
+  await control('skip');
+  assert.equal((await startReceiving()).ok, true);
+  assert.equal((await enter('racing-member')).interactions, 1);
+  await welcomeEvent();
+  assert.equal((await post('manual', { text: '祝福先放' })).ok, true);
+  const blessing = await next();
+  assert.equal(blessing.text, '祝福先放');
+  assert.deepEqual((await snapshot()).shows, []);
+  await post('done', blessing);
+
+  assert.equal((await startReceiving()).ok, true);
+  assert.equal((await enter('large-member')).interactions, 1);
+  assert.equal((await welcomeEvent()).style, undefined);
+  const welcomeShow = await next();
+  assert.deepEqual([welcomeShow.source, welcomeShow.show, welcomeShow.mode], ['welcome', 'heart-deluxe', 'single']);
+  await control('pause');
+  assert.equal((await snapshot()).nowPlaying, null);
+  assert.equal((await enter('paused-member')).interactions, 0);
+  await reader.cancel();
+
   assert.equal(output.includes(pushSecret), false);
   await delay(850);
   const failed = await (await api('/api/live/gifts')).json();

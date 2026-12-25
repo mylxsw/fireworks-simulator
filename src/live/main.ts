@@ -87,6 +87,7 @@ interface LiveState extends SkyLighting {
   queue: LiveRequest[];
   /** Staged shows waiting to play; they jump ahead of the danmaku queue. */
   shows: LiveRequest[];
+  welcome?: { enabled: boolean };
   warmup: {
     enabled: boolean;
     ambient?: boolean;
@@ -96,7 +97,8 @@ interface LiveState extends SkyLighting {
 }
 
 type StateEvent = LiveState & { type: 'state' };
-type LiveEvent = { type: 'pulse'; styles: string[] } | StateEvent | { type: 'play' } | { type: 'skip'; id: string } | { type: 'show' };
+type WelcomeEvent = { type: 'welcome'; user: string | null; style?: string; durationMs: number };
+type LiveEvent = { type: 'pulse'; styles: string[] } | StateEvent | WelcomeEvent | { type: 'play' } | { type: 'skip'; id: string } | { type: 'show' };
 
 function byId<T extends HTMLElement>(id: string): T {
   const node = document.getElementById(id);
@@ -112,6 +114,7 @@ const liveNow = byId<HTMLElement>('liveNow');
 const liveNowUser = byId<HTMLElement>('liveNowUser');
 const liveNowText = byId<HTMLElement>('liveNowText');
 const liveNotice = byId<HTMLElement>('liveNotice');
+const liveWelcome = byId<HTMLElement>('liveWelcome');
 const liveAudioHint = byId<HTMLButtonElement>('liveAudioHint');
 
 const params = new URLSearchParams(window.location.search);
@@ -170,6 +173,7 @@ let playbackRevision = 0;
 let nextTimer = 0;
 let nextAllowedAt = 0;
 let noticeTimer = 0;
+let welcomeTimer = 0;
 let connected = false;
 let sourceHadError = false;
 let audioUnlocked = false;
@@ -313,12 +317,33 @@ function updateGuide(): void {
   }));
 }
 
-function receivePulse(styles: string[]): void {
+function receivePulse(styles: string[], priority = false): void {
   if (!styles.length || preview || festivalScene || state.paused || reserving(9)) return;
   // Bound both backlog and launch rate. Totals are maintained before sampling on the server.
-  pendingStyles.push(...styles.slice(0, Math.max(0, LIKE_SHELL_LIMIT - pendingStyles.length)));
+  if (priority) {
+    pendingStyles.unshift(...styles);
+    pendingStyles.length = Math.min(pendingStyles.length, LIKE_SHELL_LIMIT);
+  } else {
+    pendingStyles.push(...styles.slice(0, LIKE_SHELL_LIMIT - pendingStyles.length));
+  }
   ambientUntil = performance.now() + 7500;
   syncAmbient();
+}
+
+function hideWelcome(): void {
+  window.clearTimeout(welcomeTimer);
+  liveWelcome.hidden = true;
+  liveWelcome.textContent = '';
+}
+
+function receiveWelcome({ user, style, durationMs }: WelcomeEvent): void {
+  if (preview || state.paused || festivalScene || reserving(0)) return;
+  const message = state.showNickname && user ? `欢迎 ${user} 进入直播间` : '欢迎来到直播间';
+  liveWelcome.hidden = false;
+  liveWelcome.textContent = message;
+  window.clearTimeout(welcomeTimer);
+  welcomeTimer = window.setTimeout(hideWelcome, durationMs);
+  if (style) receivePulse([style], true);
 }
 
 function syncAmbient(): void {
@@ -586,6 +611,7 @@ function applyState(next: LiveState): void {
   if (!calibrated && next.serverNow) clock = next.serverNow - performance.now();
   if (next.pulseGeneration !== undefined && next.pulseGeneration !== state.pulseGeneration) {
     pendingStyles.length = 0;
+    hideWelcome();
   }
   const wasPaused = state.paused;
   state = {
@@ -603,6 +629,8 @@ function applyState(next: LiveState): void {
     ? state.ambientStyles
     : [...AMBIENT_STYLE_IDS];
   app.toggleAttribute('data-paused', state.paused);
+  if (!state.welcome?.enabled) hideWelcome();
+  else if (!state.showNickname && !liveWelcome.hidden) liveWelcome.textContent = '欢迎来到直播间';
   audio.setEnabled(state.soundEnabled && !state.paused, state.paused ? 0 : undefined);
   audio.setSfx(state.sfx);
   const playing = state.nowPlaying;
@@ -667,6 +695,7 @@ function stopPlayback(): void {
   syncRenderLoop();
   audio.stopShow(0);
   hideNotice();
+  hideWelcome();
 }
 
 function syncFeatured(spec: FireworkSpec): void {
@@ -1040,6 +1069,8 @@ function connectEvents(): void {
       const data = JSON.parse(event.data) as LiveEvent;
       if (data.type === 'pulse') {
         receivePulse(data.styles);
+      } else if (data.type === 'welcome') {
+        receiveWelcome(data);
       } else if (data.type === 'state') {
         applyState(data);
       } else if (data.type === 'play') {

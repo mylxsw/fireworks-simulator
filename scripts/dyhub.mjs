@@ -391,7 +391,7 @@ export function createDyhubService({
       return { status: 200, body: { ...empty, roomStatus: status } };
     }
 
-    if (type !== 'chat' && !(onInteraction && ['like', 'gift', 'follow'].includes(type))) {
+    if (type !== 'chat' && !(onInteraction && ['like', 'gift', 'follow', 'member'].includes(type))) {
       metrics.ignored += 1;
       return { status: 200, body: { ...empty, ignored: 1 } };
     }
@@ -420,12 +420,18 @@ export function createDyhubService({
     const user = payload.user && typeof payload.user === 'object' ? payload.user : {};
     const actor = String(user.id || user.secUid || '').trim();
     if (type !== 'chat') {
+      if (!eventId || !callbackRoom || task.status !== 'running' || callbackRoom !== task.roomId) {
+        return { status: 200, body: { ...empty, ignored: 1 } };
+      }
+      if (type === 'member') {
+        const hit = onInteraction({ type, nickname: user.nickname });
+        return { status: 200, body: { ...empty, interactions: hit ? 1 : 0 } };
+      }
       if (type === 'follow' && (data.action !== 1 || !actor || actor === '0')) {
         return { status: 200, body: { ...empty, ignored: 1 } };
       }
       const group = String(data.groupId ?? '');
-      if (!eventId || !callbackRoom || task.status !== 'running' || callbackRoom !== task.roomId ||
-          (data.combo && (!group || group === '0') && !data.repeatEnd)) {
+      if (data.combo && (!group || group === '0') && !data.repeatEnd) {
         return { status: 200, body: { ...empty, ignored: 1 } };
       }
       const hit = onInteraction({ type, user: actor, nickname: user.nickname, source: 'dyhub',
