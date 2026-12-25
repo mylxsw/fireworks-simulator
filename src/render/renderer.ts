@@ -35,6 +35,25 @@ const BLOOM_LEVELS = 5;
 const EYE_ABOVE_WATER = 0.3;
 const BASE_EXPOSURE = 1.28;
 
+export interface SkyLighting {
+  skyBrightness?: number;
+  skyTint?: string;
+  skyGlowBrightness?: number;
+  skyGlowTint?: string;
+}
+
+type Tint = [number, number, number, number];
+const ORIGINAL_TINT: Tint = [1, 1, 1, 0];
+
+function skyTintFromHex(hex: string): Tint {
+  if (!/^#[0-9a-f]{6}$/i.test(hex)) return ORIGINAL_TINT;
+  const rgb = Number.parseInt(hex.slice(1), 16);
+  const [red, green, blue] = [16, 8, 0].map(shift => (((rgb >> shift) & 255) / 255) ** 2.2);
+  // The color picker supplies a hue and saturation. The slider controls the light level.
+  const luminance = red * 0.2126 + green * 0.7152 + blue * 0.0722;
+  return luminance ? [red / luminance, green / luminance, blue / luminance, 1] : [1, 1, 1, 1];
+}
+
 function loadImage(url: string): Promise<HTMLImageElement | null> {
   return new Promise((resolve) => {
     const image = new Image();
@@ -165,6 +184,9 @@ export class ShowRenderer {
   private readonly burstLights = new BurstLights();
   private exposureScale = 1.0;
   private skyBrightness = 1;
+  private skyTint = ORIGINAL_TINT;
+  private skyGlowBrightness = 1;
+  private skyGlowTint = ORIGINAL_TINT;
   private smokeTex: WebGLTexture | null = null;
 
   private pixelWidth = 0;
@@ -386,8 +408,11 @@ export class ShowRenderer {
     this.exposureScale = value;
   }
 
-  setSkyBrightness(scale: number): void {
-    this.skyBrightness = scale;
+  setSkyLighting({ skyBrightness = 100, skyTint = 'auto', skyGlowBrightness = 100, skyGlowTint = 'auto' }: SkyLighting): void {
+    this.skyBrightness = skyBrightness / 100;
+    this.skyTint = skyTintFromHex(skyTint);
+    this.skyGlowBrightness = skyGlowBrightness / 100;
+    this.skyGlowTint = skyTintFromHex(skyGlowTint);
   }
 
   private async loadPlateTexture(path: string): Promise<WebGLTexture | null> {
@@ -886,6 +911,9 @@ export class ShowRenderer {
     gl.uniform1i(gl.getUniformLocation(program, 'uBlueNight'), Number(Boolean(spec.blueNight)));
     set1f('uSkyGain', spec.skyGain ?? 1);
     set1f('uSkyBrightness', this.skyBrightness);
+    gl.uniform4f(gl.getUniformLocation(program, 'uSkyTint'), ...this.skyTint);
+    set1f('uSkyGlowBrightness', this.skyGlowBrightness);
+    gl.uniform4f(gl.getUniformLocation(program, 'uSkyGlowTint'), ...this.skyGlowTint);
 
     gl.bindVertexArray(this.vaoFull);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);

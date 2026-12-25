@@ -115,6 +115,9 @@ const DISPLAY_SETTINGS = {
   },
   textDensity: { min: 60, max: 400, step: 10, defaultValue: 140, label: '主烟花文字密度' },
   skyBrightness: { min: 0, max: 225, step: 5, defaultValue: 100, label: '夜空亮度' },
+  skyTint: { kind: 'color', defaultValue: 'auto', label: '夜空色调' },
+  skyGlowBrightness: { min: 0, max: 300, step: 5, defaultValue: 100, label: '烟花照亮天空的亮度' },
+  skyGlowTint: { kind: 'color', defaultValue: 'auto', label: '烟花照亮天空的色调' },
   mainBrightness: { min: 25, max: 500, step: 5, defaultValue: 100, label: '主烟花亮度' },
   ambientBrightness: { min: 25, max: 500, step: 5, defaultValue: 100, label: '小烟花亮度' },
   ambientCount: { min: 1, max: 10, step: 1, defaultValue: 3, label: '小烟花数量' },
@@ -409,6 +412,9 @@ function validDisplayValue(value, setting) {
   }
   if (setting.kind === 'id') {
     return typeof value === 'string' && setting.ids.has(value);
+  }
+  if (setting.kind === 'color') {
+    return typeof value === 'string' && (value === 'auto' || /^#[0-9a-f]{6}$/i.test(value));
   }
   const { min, max, step } = setting;
   if (!Number.isFinite(value) || value < min || value > max) return false;
@@ -1104,6 +1110,9 @@ function applyControl(body) {
     case 'idleCopy':
     case 'textDensity':
     case 'skyBrightness':
+    case 'skyTint':
+    case 'skyGlowBrightness':
+    case 'skyGlowTint':
     case 'mainBrightness':
     case 'ambientBrightness':
     case 'ambientCount':
@@ -1119,7 +1128,7 @@ function applyControl(body) {
             ? `待播文案最多 ${setting.max} 字，请选择有效的对齐方式`
             : setting.kind === 'ids'
             ? `${setting.label}不可用，请至少保留一种`
-            : setting.kind === 'id'
+            : setting.kind === 'id' || setting.kind === 'color'
               ? `${setting.label}不可用`
               : `${setting.label}超出滑动范围`,
         };

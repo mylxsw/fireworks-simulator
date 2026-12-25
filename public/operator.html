@@ -1012,6 +1012,32 @@
         font-size: 11px;
       }
 
+      .sky-tint-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        margin-top: 6px;
+      }
+
+      .sky-tint-row label {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        color: var(--muted);
+        font-size: 11.5px;
+      }
+
+      .sky-tint-row input[type="color"] {
+        width: 38px;
+        height: 26px;
+        padding: 2px;
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        background: var(--panel-2);
+        cursor: pointer;
+      }
+
       #skyPreviewFrame {
         display: block;
         width: min(100%, 180px);
@@ -1659,16 +1685,35 @@
                 </div>
                 <div class="range-setting">
                   <div class="range-heading">
-                    <label for="skyBrightness">夜空亮度</label>
+                    <label for="skyBrightness">燃放前 · 夜空亮度</label>
                     <output id="skyBrightnessValue" for="skyBrightness">100%</output>
                   </div>
-                  <input id="skyBrightness" type="range" min="0" max="225" step="5" value="100" aria-describedby="skyBrightnessHint" aria-valuetext="100%" />
-                  <p class="hint" id="skyBrightnessHint">100% 为默认亮度，松手后应用到直播画面并保存。</p>
-                  <details id="skyPreview" class="disclosure">
-                    <summary>预览夜空</summary>
-                    <iframe id="skyPreviewFrame" title="夜空亮度预览"></iframe>
-                  </details>
+                  <input id="skyBrightness" type="range" min="0" max="225" step="5" value="100" aria-valuetext="100%" />
+                  <div class="sky-tint-row">
+                    <label>夜空色调 <input id="skyTint" type="color" value="#556da3" /></label>
+                    <button id="skyTintAuto" class="style-chip" type="button" aria-pressed="true">城市原色</button>
+                  </div>
                 </div>
+                <div class="range-setting">
+                  <div class="range-heading">
+                    <label for="skyGlowBrightness">燃放后 · 天空照明亮度</label>
+                    <output id="skyGlowBrightnessValue" for="skyGlowBrightness">100%</output>
+                  </div>
+                  <input id="skyGlowBrightness" type="range" min="0" max="300" step="5" value="100" aria-valuetext="100%" />
+                  <div class="sky-tint-row">
+                    <label>天空照明色调 <input id="skyGlowTint" type="color" value="#ffb66c" /></label>
+                    <button id="skyGlowTintAuto" class="style-chip" type="button" aria-pressed="true">跟随烟花颜色</button>
+                  </div>
+                  <p class="hint">亮度 100% 为默认值，调整后自动保存。</p>
+                </div>
+                <details id="skyPreview" class="disclosure">
+                  <summary>预览天空</summary>
+                  <div class="style-chips" role="group" aria-label="天空预览状态">
+                    <button id="skyPreviewIdle" class="style-chip" type="button" aria-pressed="true">燃放前</button>
+                    <button id="skyPreviewLit" class="style-chip" type="button" aria-pressed="false">烟花照亮时</button>
+                  </div>
+                  <iframe id="skyPreviewFrame" title="天空色调与亮度预览"></iframe>
+                </details>
                 <div class="range-setting">
                   <div class="range-heading">
                     <label for="mainBrightness">主烟花亮度</label>
@@ -1985,6 +2030,9 @@
           soundEnabled: true,
           textDensity: 140,
           skyBrightness: 100,
+          skyTint: 'auto',
+          skyGlowBrightness: 100,
+          skyGlowTint: 'auto',
           mainBrightness: 100,
           ambientBrightness: 100,
           ambientCount: 3,
@@ -3215,12 +3263,20 @@
 
         const skyPreview = $('skyPreview');
         const skyPreviewFrame = $('skyPreviewFrame');
+        const skyPreviewIdle = $('skyPreviewIdle');
+        const skyPreviewLit = $('skyPreviewLit');
+        let previewLit = false;
         let lastSkyPreview = '';
 
         function updateSkyPreview() {
           if (!skyPreview.open || !skyPreviewFrame.hasAttribute('src')) return;
           const framing = state.framing ?? 'phone';
-          const data = { type: 'sky-preview', city: state.city, framing, brightness: $('skyBrightness').valueAsNumber };
+          const data = { type: 'sky-preview', city: state.city, framing, lit: previewLit, lighting: {
+            skyBrightness: $('skyBrightness').valueAsNumber,
+            skyTint: readSkyTint('skyTint'),
+            skyGlowBrightness: $('skyGlowBrightness').valueAsNumber,
+            skyGlowTint: readSkyTint('skyGlowTint'),
+          } };
           const signature = JSON.stringify(data);
           if (signature === lastSkyPreview) return;
           lastSkyPreview = signature;
@@ -3239,29 +3295,32 @@
           lastSkyPreview = '';
           updateSkyPreview();
         });
+        for (const button of [skyPreviewIdle, skyPreviewLit]) {
+          button.addEventListener('click', () => {
+            previewLit = button === skyPreviewLit;
+            skyPreviewIdle.setAttribute('aria-pressed', String(!previewLit));
+            skyPreviewLit.setAttribute('aria-pressed', String(previewLit));
+            updateSkyPreview();
+          });
+        }
 
-        function bindDisplaySlider(name, suffix = '%', onRender) {
-          const slider = $(name);
-          const output = $(`${name}Value`);
+        function bindDisplaySetting(name, renderValue) {
           let draft = null;
           let pending = null;
           let saving = false;
 
-          function renderSlider() {
-            const value = draft ?? state[name];
-            if (slider.valueAsNumber !== value) slider.value = String(value);
-            const label = `${value}${suffix}`;
-            output.value = label;
-            slider.setAttribute('aria-valuetext', label);
-            onRender?.();
+          function render() {
+            renderValue(draft ?? state[name]);
           }
 
-          slider.addEventListener('input', () => {
-            draft = slider.valueAsNumber;
-            renderSlider();
-          });
-          slider.addEventListener('change', async () => {
-            pending = slider.valueAsNumber;
+          function edit(value) {
+            draft = value;
+            render();
+          }
+
+          async function save(value) {
+            pending = value;
+            edit(value);
             if (saving) return;
             saving = true;
             while (pending !== null) {
@@ -3269,16 +3328,54 @@
               pending = null;
               if (await control(name, { value })) state[name] = value;
               if (draft === value && pending === null) draft = null;
-              renderSlider();
+              render();
             }
             saving = false;
-          });
+          }
 
-          return renderSlider;
+          return { render, edit, save };
+        }
+
+        function bindDisplaySlider(name, suffix = '%', onRender) {
+          const slider = $(name);
+          const output = $(`${name}Value`);
+          const setting = bindDisplaySetting(name, value => {
+            if (slider.valueAsNumber !== value) slider.value = String(value);
+            const label = `${value}${suffix}`;
+            output.value = label;
+            slider.setAttribute('aria-valuetext', label);
+            onRender?.();
+          });
+          slider.addEventListener('input', () => setting.edit(slider.valueAsNumber));
+          slider.addEventListener('change', () => setting.save(slider.valueAsNumber));
+          return setting.render;
+        }
+
+        function readSkyTint(name) {
+          return $(`${name}Auto`).getAttribute('aria-pressed') === 'true' ? 'auto' : $(name).value;
+        }
+
+        function bindSkyTint(name) {
+          const picker = $(name);
+          const auto = $(`${name}Auto`);
+          const setting = bindDisplaySetting(name, value => {
+            auto.setAttribute('aria-pressed', String(value === 'auto'));
+            if (value !== 'auto' && picker.value !== value.toLowerCase()) picker.value = value;
+            updateSkyPreview();
+          });
+          picker.addEventListener('input', () => setting.edit(picker.value));
+          picker.addEventListener('change', () => setting.save(picker.value));
+          auto.addEventListener('click', () => {
+            if (readSkyTint(name) !== 'auto') void setting.save('auto');
+          });
+          return setting.render;
         }
 
         const renderTextDensity = bindDisplaySlider('textDensity');
         const renderSkyBrightness = bindDisplaySlider('skyBrightness', '%', updateSkyPreview);
+        const renderSkyTint = bindSkyTint('skyTint');
+        const renderSkyGlowBrightness = bindDisplaySlider('skyGlowBrightness', '%', updateSkyPreview);
+        const renderSkyGlowTint = bindSkyTint('skyGlowTint');
         const renderMainBrightness = bindDisplaySlider('mainBrightness');
         const renderAmbientBrightness = bindDisplaySlider('ambientBrightness');
         const renderAmbientCount = bindDisplaySlider('ambientCount', ' 个');
@@ -3481,6 +3578,9 @@
           renderTextFont();
           renderTextDensity();
           renderSkyBrightness();
+          renderSkyTint();
+          renderSkyGlowBrightness();
+          renderSkyGlowTint();
           renderMainBrightness();
           renderAmbientBrightness();
           renderAmbientCount();

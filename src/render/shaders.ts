@@ -355,6 +355,9 @@ uniform vec3 uWaterNear;
 uniform vec3 uHorizonGlow;
 uniform float uSkyGain;
 uniform float uSkyBrightness;
+uniform vec4 uSkyTint;
+uniform float uSkyGlowBrightness;
+uniform vec4 uSkyGlowTint;
 uniform bool uBlueNight;
 
 in vec2 vUv;
@@ -462,6 +465,11 @@ vec4 citySample(vec2 q, vec3 sky) {
   return vec4(mix(facade, air, haze) + emit, alpha);
 }
 
+vec3 tintSky(vec3 color, vec4 tint) {
+  float luminance = dot(color, vec3(0.2126, 0.7152, 0.0722));
+  return mix(color, luminance * tint.rgb, tint.a);
+}
+
 vec3 skyColor(vec2 q, vec3 dir) {
   float elev = max(dir.y, 0.0);
   vec3 sky = mix(uSkyHorizon, uSkyTop, smoothstep(0.0, 0.55, elev)) * uSkyGain;
@@ -481,6 +489,7 @@ vec3 skyColor(vec2 q, vec3 dir) {
   sky += (uHorizonGlow * 0.082 + vec3(0.00088, 0.0011, 0.0014)) * cloudMask * uSkyGain;
   // Deepen the ambient sky before adding stars and firework light.
   sky *= (0.45 * uSkyBrightness) * (1.0 - 0.13 * smoothstep(0.07, 0.43, elev));
+  sky = tintSky(sky, uSkyTint);
 
   // Sparse twinkling stars, fading into haze near the horizon.
   vec2 starGrid = q * vec2(uAspect, 1.0) * 315.0;
@@ -500,20 +509,19 @@ vec3 skyColor(vec2 q, vec3 dir) {
   vec3 col = mix(sky, city.rgb, city.a);
 
   if (!uIdle) {
+    vec3 glow = texture(uBloom, q).rgb * 0.18;
     for (int i = 0; i < 6; ++i) {
       vec2 diff = (q - uLightPos[i]) * vec2(uAspect, 1.0);
       float r2 = dot(diff, diff);
-      col += skyVisibility * uLightRGB[i] * ((0.002 + 0.018 * cloudMask) * exp(-r2 * 16.0) + 0.005 * exp(-r2 * 165.0));
+      glow += uLightRGB[i] * ((0.002 + 0.018 * cloudMask) * exp(-r2 * 16.0) + 0.005 * exp(-r2 * 165.0));
       if (i == 5) {
         float halo = uBlueNight ? 0.11 * exp(-r2 * 75.0) + 0.14 * exp(-r2 * 710.0)
                                : 0.32 * exp(-r2 * 1300.0);
-        col += skyVisibility * uLightRGB[i] * halo;
+        glow += uLightRGB[i] * halo;
       }
     }
-  }
-  if (!uIdle) {
-    // Keep sky glow behind the skyline, including the bloom from falling sparks.
-    col += texture(uScene, q).rgb * (1.0 - city.a) + texture(uBloom, q).rgb * 0.18 * skyVisibility;
+    col += skyVisibility * uSkyGlowBrightness * tintSky(glow, uSkyGlowTint);
+    col += texture(uScene, q).rgb * (1.0 - city.a);
   }
   return col;
 }

@@ -142,6 +142,9 @@ test('operator preferences survive restarts without replaying actions', { timeou
   }
   assert.equal(initial.mainBrightness, 100);
   assert.equal(initial.skyBrightness, 100);
+  assert.equal(initial.skyTint, 'auto');
+  assert.equal(initial.skyGlowBrightness, 100);
+  assert.equal(initial.skyGlowTint, 'auto');
   assert.equal(initial.warmup.enabled, false);
   assert.equal(initial.warmup.effects[0].text, '平安');
   assert.equal(initial.settings.aiSegmentation, false);
@@ -159,7 +162,25 @@ test('operator preferences survive restarts without replaying actions', { timeou
     assert.equal(updated.textDensity, 110);
     assert.equal(updated.mainBrightness, 100);
   }
-  const display = { textDensity: 400, skyBrightness: 65, mainBrightness: 150, ambientBrightness: 80, ambientCount: 4,
+  for (const key of ['skyTint', 'skyGlowTint']) {
+    for (const value of [null, '#abc', 'red', '#12345600', '#123456\n']) {
+      assert.equal((await control(key, { value })).ok, false);
+    }
+    assert.ok((await control(key, { value: '#C54291' })).ok);
+    assert.ok((await control(key, { value: 'auto' })).ok);
+    assert.equal((await state())[key], 'auto');
+  }
+  for (const value of [-5, 305, 102, '100']) {
+    assert.equal((await control('skyGlowBrightness', { value })).ok, false);
+  }
+  for (const value of [0, 300]) {
+    assert.ok((await control('skyGlowBrightness', { value })).ok);
+    const updated = await state();
+    assert.equal(updated.skyGlowBrightness, value);
+    assert.equal(updated.skyBrightness, 225);
+  }
+  const display = { textDensity: 400, skyBrightness: 65, skyTint: '#5262a3', skyGlowBrightness: 180, skyGlowTint: '#e6a47b',
+    mainBrightness: 150, ambientBrightness: 80, ambientCount: 4,
     ambientInterval: 1.5, ambientStyles: ['willow', ...trees], sfx: 'boom', textFont: initial.fontCatalog[1].id };
   for (const result of await Promise.all(Object.entries(settings).map(([k, v]) => control('settings', { settings: { [k]: v } })))) assert.ok(result.ok);
   for (const [key, value] of Object.entries({ ...display, nickname: false, sound: false, warmup: true, warmupAmbient: true, warmupIdle: 30 })) {
@@ -215,6 +236,9 @@ test('operator preferences survive restarts without replaying actions', { timeou
   assert.equal(damaged.settings.size, 5);
   assert.equal(damaged.mainBrightness, 100);
   assert.equal(damaged.skyBrightness, 100);
+  assert.equal(damaged.skyTint, 'auto');
+  assert.equal(damaged.skyGlowBrightness, 100);
+  assert.equal(damaged.skyGlowTint, 'auto');
   assert.ok(damaged.configWarnings.length >= 4);
   assert.equal((await request('danmaku/status')).mode, 'official');
 });
