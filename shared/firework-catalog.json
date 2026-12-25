@@ -73,6 +73,22 @@
       "hint": "银白满球 · 细丝长垂",
       "burstTime": 2.6,
       "displaySeconds": 9.6
+    },
+    {
+      "id": "glacier-willow",
+      "shapeName": "冰蓝变色菊",
+      "showName": "冰蓝变色菊",
+      "hint": "三叠银花 · 银冠化作蓝瀑",
+      "burstTime": 1.45,
+      "displaySeconds": 9.65
+    },
+    {
+      "id": "christmas-lights",
+      "shapeName": "圣诞老人戴帽秀",
+      "showName": "圣诞老人戴帽秀",
+      "hint": "点阵圣诞老人 · 塔尖戴帽 · 金泉祝福",
+      "burstTime": 1.05,
+      "displaySeconds": 10.9
     }
   ],
   "sfx": [

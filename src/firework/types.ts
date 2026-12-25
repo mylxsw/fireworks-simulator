@@ -46,6 +46,10 @@ export interface StarSpec {
   vz?: number;
   /** Linear drag per second for a spherical particle. */
   sphereDrag?: number;
+  /** Position keyframes in seconds after this point lights up. */
+  path?: { at: number; x: number; y: number }[];
+  /** Colour change timed from the particle's ignition. */
+  cooling?: { at: number; rgb: StarSpec['rgb'] };
   kind: StarKind;
   color: ColorId;
   rgb: [number, number, number];

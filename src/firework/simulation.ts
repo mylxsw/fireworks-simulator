@@ -41,6 +41,8 @@ export interface FireworkStar {
   streak?: number;
   spherical?: boolean;
   sphereDrag?: number;
+  path?: StarSpec['path'];
+  cooling?: NonNullable<StarSpec['cooling']> & { initial: StarSpec['rgb'] };
   coolBlue?: boolean;
   emberRgb?: StarSpec['rgb'];
 }
@@ -518,9 +520,11 @@ export class ShowSimulation {
       y: free || this.spec?.centers ? star.y : origin?.y ?? this.spec?.burstY ?? 0,
       z: star.z ?? 0,
       coolBlue: star.coolBlue,
+      cooling: star.cooling && { ...star.cooling, initial: star.rgb },
       emberRgb: star.color === 'silver' ? star.rgb : undefined,
       spherical: star.vz !== undefined,
       sphereDrag: star.sphereDrag,
+      path: star.path,
       ...(free && !star.flat && star.vz === undefined
         ? spreadVelocity(star.vx, star.vy, star.seed)
         : { vx: star.vx, vy: star.vy, vz: star.vz ?? 0 }),
@@ -650,6 +654,7 @@ export class ShowSimulation {
       if (star.age >= star.life) {
         star.active = false;
         if (
+          !star.path &&
           star.kind !== 'crackle' &&
           star.seed < 0.045 &&
           this.sparks.length < 760
@@ -671,6 +676,10 @@ export class ShowSimulation {
         continue;
       }
       if (this.ambient || this.spec?.blessing) this.stars[alive++] = star;
+      if (star.path) {
+        this.updateLightPoint(star, star.path);
+        continue;
+      }
       if (star.spherical) {
         // Solve linear drag on all three axes, with gravity only on Y.
         const drag = star.sphereDrag ?? SPHERE_DRAG;
@@ -726,6 +735,12 @@ export class ShowSimulation {
         star.rgb[0] = 1 - 0.86 * blue;
         star.rgb[1] = 0.9 - 0.41 * blue;
         star.rgb[2] = 0.65 + 0.35 * blue;
+      } else if (star.cooling) {
+        const { at, rgb, initial } = star.cooling;
+        const blend = smoothstep(at, at + 0.66, star.age);
+        for (let channel = 0; channel < 3; channel++) {
+          star.rgb[channel] = initial[channel] + (rgb[channel] - initial[channel]) * blend;
+        }
       }
 
       if (!this.reducedMotion && !star.hold && star.age < 0.82 && star.seed < smokeShare) {
@@ -740,7 +755,7 @@ export class ShowSimulation {
             : (willow ? 0.032 : 0.066) + this.rng() * 0.036;
           this.addSpark(star.x, star.y, star.z, star.vx * 0.08, star.vy * 0.12, star.vz * 0.08,
             (willow ? 0.55 : 0.29) + this.rng() * 0.22, 0.019 + this.rng() * 0.014,
-            star.emberRgb ?? (star.coolBlue ? [...star.rgb] : [1, 0.43 + this.rng() * 0.2, 0.09]),
+            star.emberRgb || star.coolBlue ? [...star.rgb] : [1, 0.43 + this.rng() * 0.2, 0.09],
             star.intensity * (0.38 + this.rng() * 0.55), 0.033, 0.12);
         }
       } else if (live && !star.hold && !this.reducedMotion) {
@@ -820,6 +835,28 @@ export class ShowSimulation {
     }
     if (this.ambient || this.spec?.blessing) this.stars.length = alive;
     this.starIndex += dt;
+  }
+
+  private updateLightPoint(star: FireworkStar, path: NonNullable<StarSpec['path']>): void {
+    let position = path[0];
+    star.x = position.x;
+    star.y = position.y;
+    for (let i = 1; i < path.length; i++) {
+      const next = path[i];
+      if (star.age < next.at) {
+        const t = this.reducedMotion ? Number(star.age >= (position.at + next.at) / 2)
+          : smoothstep(position.at, next.at, star.age);
+        star.x = position.x + (next.x - position.x) * t;
+        star.y = position.y + (next.y - position.y) * t;
+        break;
+      }
+      position = next;
+      star.x = position.x;
+      star.y = position.y;
+    }
+    const on = smoothstep(0, 0.32, star.age);
+    const off = 1 - smoothstep(star.life - 0.75, star.life, star.age);
+    star.intensity = star.baseIntensity * on * off;
   }
 
   private starFade(star: FireworkStar): number {

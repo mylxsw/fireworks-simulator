@@ -10,11 +10,13 @@ import {
   buildStarRing,
   buildGoldFalls,
   buildSilverWillow,
+  buildGlacierWillow,
   shellPreview,
   buildAccentBurst,
   buildCrimsonWillowBurst,
   buildGoldChrysanthemumBurst,
 } from './shells';
+import { buildChristmasLights, christmasLightsPreview } from './christmas-lights';
 import { buildPhoenix, buildShapePreset, buildTree } from '../presets';
 import {
   BURST_TIME,
@@ -54,7 +56,7 @@ export interface StagedShow {
   hint: string;
   parts: ShowPart[];
   halo: ColorId[];
-  rebreak?: { delay: number; color: ColorId; flare: number };
+  rebreak?: { delay: number; color: ColorId; flare: number; y?: number };
   /** Optional 2D preview for the inspiration card; defaults to the first part's strokes. */
   preview?: Stroke[];
   /** Seconds after the first shell bursts when the photo is taken. */
@@ -110,6 +112,21 @@ const SHOW_DEFINITIONS: Record<string, ShowDefinition> = {
     peakDelay: silverWillowPeak,
     singlePeakDelay: silverWillowPeak,
     preview: shellPreview(buildSilverWillow(mulberry32(23)), silverWillowPeak),
+  },
+  'glacier-willow': {
+    parts: [{ x: 0, y: -1.95, delay: 0, color: 'green', burst: buildGlacierWillow }],
+    halo: [],
+    rebreak: { delay: 2.6, color: 'silver', flare: 0.62, y: 1.72 },
+    peakDelay: 7,
+    singlePeakDelay: 7,
+    preview: shellPreview(buildGlacierWillow(mulberry32(17)), 4.15),
+  },
+  'christmas-lights': {
+    parts: [{ x: 0, y: 0, delay: 0, color: 'silver', burst: buildChristmasLights }],
+    halo: [],
+    peakDelay: 7.4,
+    singlePeakDelay: 7.4,
+    preview: christmasLightsPreview(),
   },
   tree: {
     parts: [
@@ -226,6 +243,9 @@ export function buildShow(
           vx: star.vx * scale,
           vy: star.vy * scale,
           vz: star.vz === undefined ? undefined : star.vz * scale,
+          path: star.path?.map(frame => ({
+            at: frame.at, x: center.x + frame.x * scale, y: center.y + frame.y * scale,
+          })),
           size: star.size * (0.6 + 0.4 * scale),
           delay: star.delay + part.delay,
           hold: false,
@@ -266,7 +286,9 @@ export function buildShow(
   return {
     stars,
     // One shared flash and report for the cluster, without another launch.
-    satellites: show.rebreak ? [{ ...show.rebreak, x: centers[0].x, y: centers[0].y, stars: [] }] : [],
+    satellites: show.rebreak ? [{
+      ...show.rebreak, x: centers[0].x, y: show.rebreak.y ?? centers[0].y, stars: [],
+    }] : [],
     seed,
     centers,
     burstTime: show.burstTime ?? BURST_TIME,

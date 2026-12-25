@@ -310,6 +310,54 @@ export function buildSilverWillow(rng: Rng): ShowBurst {
   return { stars, colors: ['silver'] };
 }
 
+export function buildGlacierWillow(rng: Rng): ShowBurst {
+  const stars: StarSpec[] = [];
+  addLayer(stars, rng, {
+    count: 28, speed: [0.6, 1.45], colors: ['green', 'silver'], kind: 'kiku',
+    size: [0.034, 0.056], life: [0.53, 0.88], intensity: [4.8, 7.6],
+    trail: 0.16, gravity: 0.12, streak: 24,
+  }, true);
+  for (let tier = 0; tier < 3; tier++) {
+    addLayer(stars, rng, {
+      count: 30, y: 0.75 + tier * 0.69, speed: [0.95, 1.55 - tier * 0.12],
+      colors: ['silver', 'silver', 'blue'], kind: 'kiku', size: [0.029, 0.044],
+      life: [0.96, 1.46], intensity: [4.2, 7.4], trail: [0.22, 0.44], gravity: 0.13,
+      angleRange: [0.08, Math.PI - 0.08], streak: 25,
+      delay: [0.28 + tier * 0.47, 0.31 + tier * 0.47],
+    });
+  }
+  for (let i = 0; i < 7; i++) {
+    stars.push({
+      x: 0, y: 0, vx: 0, vy: 0, color: 'silver', rgb: COLOR_BY_ID.silver.rgb,
+      kind: 'botan', size: 0.049 - i * 0.003, life: 2.72 - i * 0.033,
+      intensity: 5.9 - i * 0.54, trail: 0, delay: i * 0.033, seed: rng(),
+      path: [{ at: 0, x: 0, y: 0 }, { at: 0.35, x: 0, y: 0.79 },
+        { at: 1.28, x: 0.014, y: 2.14 }, { at: 2.55, x: 0, y: 3.67 }],
+    });
+  }
+
+  const canopy = buildSilverWillow(rng).stars;
+  addLayer(canopy, rng, {
+    count: 185, speed: [2.8, 3.72], colors: ['silver'], kind: 'kiku',
+    size: [0.025, 0.034], life: [7.1, 8.6], intensity: [3.5, 5.4],
+    trail: [1.15, 1.95], gravity: [0.039, 0.067], streak: 62,
+  }, true);
+  for (const star of canopy) {
+    const violet = rng() < 0.24;
+    star.y += 3.67;
+    star.delay += 2.6;
+    star.life = Math.max(5.45 + rng() * 0.65, star.life * 0.74);
+    star.sphereDrag = 0.9;
+    star.intensity *= 1.27;
+    star.cooling = {
+      at: 3.31 + rng() * 0.48,
+      rgb: violet ? [0.54, 0.53, 1] : [0.19 + rng() * 0.14, 0.48 + rng() * 0.27, 1],
+    };
+    stars.push(star);
+  }
+  return { stars, colors: ['green', 'silver', 'blue', 'violet'] };
+}
+
 export function shellPosition(star: StarSpec, t: number) {
   const drag = star.sphereDrag ?? SPHERE_DRAG;
   const travel = -Math.expm1(-drag * t) / drag;
