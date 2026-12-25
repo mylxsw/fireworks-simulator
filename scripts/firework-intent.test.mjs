@@ -8,6 +8,7 @@ import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { createBlessingSegmenter } from './blessing-text.mjs';
 import {
   DEFAULT_TYPESAFE_API_URL,
   DEFAULT_TYPESAFE_MODEL,
@@ -252,7 +253,7 @@ test('classifier fails closed for API errors and never exposes the API key', asy
   assert.equal(unconfigured.status().configured, false);
 });
 
-async function startMockTypeSafe() {
+async function startMockTypeSafe(answerChat) {
   const requests = [];
   const chatRequests = [];
   const server = createServer((req, res) => {
@@ -269,9 +270,11 @@ async function startMockTypeSafe() {
         res.end(JSON.stringify(data));
       };
       if (req.url === '/v1/chat/completions') {
-        chatRequests.push({ body, headers: req.headers, reply: screens => send(200, {
-          choices: [{ message: { content: JSON.stringify({ screens }) } }],
-        }) });
+        const replyContent = content => send(200, { choices: [{ message: { content } }] });
+        chatRequests.push({ body, headers: req.headers, replyContent,
+          reply: screens => replyContent(JSON.stringify({ screens })),
+        });
+        answerChat?.(body, send);
         return;
       }
       requests.push({ method: req.method, url: req.url, headers: req.headers, body });
@@ -303,6 +306,37 @@ async function startMockTypeSafe() {
   const { port } = server.address();
   return { server, base: `http://127.0.0.1:${port}`, requests, chatRequests };
 }
+
+test('chat JSON mode works across models and remembers when a gateway rejects the format', async t => {
+  const screens = [['愿妈妈', '身体健康,'], ['每天都有', '好心情']];
+  const text = screens.flat().join('');
+  const provider = await startMockTypeSafe((body, send) => {
+    if (body.model === 'quota-error') return send(429, { error: { message: 'quota exceeded' } });
+    if (body.model === 'legacy-chat' && body.response_format) {
+      return send(422, { error: { message: 'Unsupported parameter: response_format' } });
+    }
+    send(200, { choices: [{ message: { content: '排版结果如下\n' + JSON.stringify({ screens }) } }] });
+  });
+  t.after(() => new Promise(resolveClose => provider.server.close(resolveClose)));
+  const client = (model, format) => createBlessingSegmenter({
+    TYPESAFE_CHAT_API_URL: provider.base,
+    TYPESAFE_CHAT_API_KEY: SECRET_KEY,
+    TYPESAFE_CHAT_MODEL: model,
+    TYPESAFE_CHAT_RESPONSE_FORMAT: format,
+  });
+
+  assert.deepEqual(await client('compatible-chat').segment(text), screens);
+  assert.deepEqual(provider.chatRequests[0].body.response_format, { type: 'json_object' });
+  assert.equal(provider.chatRequests[0].body.thinking, undefined);
+  const legacy = client('legacy-chat', 'auto');
+  assert.deepEqual(await legacy.segment(text), screens);
+  assert.deepEqual(await legacy.segment(text), screens);
+  assert.equal(await client('legacy-chat', 'json_object').segment(text), null);
+  assert.deepEqual(await client('legacy-chat', 'prompt').segment(text), screens);
+  assert.equal(await client('quota-error').segment(text), null);
+  assert.deepEqual(provider.chatRequests.map(({ body }) => Boolean(body.response_format)),
+    [true, true, false, false, true, false, true]);
+});
 
 test('unconfigured AI rejects all audience commands while manual playback remains available', async (t) => {
   const livePort = await freePort();
@@ -747,6 +781,7 @@ test('live server classifies arbitrary danmaku with Jev including legacy command
     assert.equal((await snapshot()).settings.aiSegmentation, false);
     const baseline = await direct(text);
     assert.equal(baseline.request.screens.flat().join(''), text);
+    assert.notDeepEqual(baseline.request.screens, screens);
     assert.equal(typeSafe.chatRequests.length, 0);
     await post('control', { action: 'clear' });
     assert.ok((await setAI(true)).ok);
@@ -757,11 +792,12 @@ test('live server classifies arbitrary danmaku with Jev including legacy command
     const chat = await waitFor(() => typeSafe.chatRequests[0]);
     assert.equal(chat.body.model, 'deepseek-flash');
     assert.deepEqual(chat.body.thinking, { type: 'disabled' });
+    assert.deepEqual(chat.body.response_format, { type: 'json_object' });
     assert.equal(chat.headers.authorization, `Bearer ${SECRET_KEY}`);
     assert.deepEqual(chat.body.messages[1], { role: 'user', content: text });
     assert.equal((await claim()).status, 204);
     assert.ok((await direct('新年快乐')).ok);
-    chat.reply(screens);
+    chat.replyContent('这是分屏建议\n```json\n' + JSON.stringify({ screens }) + '\n```\n排版说明 {供参考}');
     await waitFor(async () => (await snapshot()).queue[0]?.screens[0].length === 3);
     const show = await (await claim()).json();
     assert.deepEqual(show.members.map(item => item.text), [text, '新年快乐']);
@@ -772,7 +808,8 @@ test('live server classifies arbitrary danmaku with Jev including legacy command
 
     await direct(text);
     const wide = await waitFor(() => typeSafe.chatRequests[1]);
-    wide.reply([['愿小明新的一年', '平安快乐,', '一切顺利']]);
+    wide.replyContent('说明 ' + JSON.stringify({ note: '含引号 " 和花括号 } 的文字' }) + '\n' +
+      JSON.stringify({ screens: [['愿小明新的一年', '平安快乐,', '一切顺利']] }) + '\n以上是建议。');
     const claimAfterSegmentation = () => waitFor(async () => {
       const response = await claim();
       return response.status === 200 && response.json();
@@ -790,14 +827,30 @@ test('live server classifies arbitrary danmaku with Jev including legacy command
     assert.deepEqual(fallback.screens, baseline.request.screens);
     await post('done', fallback);
 
+    for (const content of [
+      JSON.stringify({ screens }) + '\n' + JSON.stringify({ screens }),
+      '   ',
+      JSON.stringify({ screens }).slice(0, -2),
+    ]) {
+      const index = typeSafe.chatRequests.length;
+      await direct(text);
+      const malformed = await waitFor(() => typeSafe.chatRequests[index]);
+      malformed.replyContent(content);
+      const recovered = await claimAfterSegmentation();
+      assert.deepEqual(recovered.screens, baseline.request.screens);
+      await post('done', recovered);
+    }
+
+    const timeoutIndex = typeSafe.chatRequests.length;
     await direct(text);
-    await waitFor(() => typeSafe.chatRequests[3]); // Upstream stays silent.
+    await waitFor(() => typeSafe.chatRequests[timeoutIndex]); // Upstream stays silent.
     const timedOut = await claimAfterSegmentation();
     assert.deepEqual(timedOut.screens, baseline.request.screens);
     await post('done', timedOut);
 
+    const disabledIndex = typeSafe.chatRequests.length;
     const sent = await direct(text);
-    await waitFor(() => typeSafe.chatRequests[4]);
+    await waitFor(() => typeSafe.chatRequests[disabledIndex]);
     assert.ok((await setAI(false)).ok);
     const disabled = await (await claim()).json();
     assert.deepEqual(disabled.screens, sent.request.screens);
