@@ -5,6 +5,7 @@ import './live.css';
 import { AmbientFireworks } from './ambient-fireworks';
 import { BACKDROPS, DEFAULT_BACKDROP, type BackdropSpec } from '../backdrops';
 import { ShowAudio } from '../audio/audio';
+import { LiveVoice, type LiveVoiceOptions } from './voice';
 import { type BlessingTiming, combineLiveShows, compileFirework, liveTextBudget } from '../firework/compiler';
 import {
   AMBIENT_STYLE_CATALOG,
@@ -72,6 +73,7 @@ interface LiveState extends SkyLighting {
   paused: boolean;
   showNickname: boolean;
   soundEnabled: boolean;
+  voice?: LiveVoiceOptions;
   textDensity: number;
   textFont: string;
   mainBrightness: number;
@@ -127,6 +129,7 @@ const preview = simulator || params.get('preview') === '1' || rehearsal;
 const urlToken = params.get('token');
 if (urlToken) sessionStorage.setItem('hanabi-live-token', urlToken);
 const token = urlToken ?? sessionStorage.getItem('hanabi-live-token') ?? '';
+const voiceOutput = !preview && !skyPreview && params.get('voice') !== 'off';
 
 const LIVE_COLORS: ColorId[] = ['gold', 'white', 'yellow', 'blue', 'red', 'violet'];
 const LIVE_KIND: StarKind = 'botan';
@@ -135,6 +138,7 @@ const WARMUP_IDLE_DEFAULT_SECONDS = 15;
 
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 const audio = new ShowAudio();
+const voice = new LiveVoice(audio, api);
 const sim = new ShowSimulation();
 const ambientSim = new ShowSimulation();
 const ambient = new AmbientFireworks();
@@ -263,6 +267,13 @@ async function unlockAudio(): Promise<void> {
   await audio.unlock();
   audioUnlocked = audio.running;
   updateSoundHint();
+  syncVoice();
+}
+
+function syncVoice(): void {
+  const enabled = state.soundEnabled && !state.paused;
+  audio.setEffectsVolume((state.voice?.effectsVolume ?? 100) / 100);
+  voice.sync(state.voice, voiceOutput && enabled && audio.running);
 }
 
 // The captured stage can be narrower than the browser displaying it.
@@ -681,6 +692,7 @@ function applyState(next: LiveState): void {
   else if (!state.showNickname && !liveWelcome.hidden) liveWelcome.textContent = '欢迎来到直播间';
   audio.setEnabled(state.soundEnabled && !state.paused, state.paused ? 0 : undefined);
   audio.setSfx(state.sfx);
+  syncVoice();
   const playing = state.nowPlaying;
   const superseded = livePlaying && !warmupPlaying && playing?.id === livePlaying.id &&
     (playing.restartPending || playing.startedAt !== livePlaying.startedAt);
@@ -952,6 +964,7 @@ async function startShow(request: LiveRequest, warmup: WarmupEffect | null = nul
   void audio.unlock().then(() => {
     audioUnlocked = audio.running;
     updateSoundHint();
+    syncVoice();
     if (livePlaying === request && !state.paused && state.soundEnabled) {
       audio.playShow(
         spec.burstTime,
@@ -1217,7 +1230,7 @@ function setupSkyPreview(): void {
 function applyPreviewState(snapshot: LiveState, festival?: Festival): void {
   const { city, framing, sfx, soundEnabled, textDensity, textFont, skyBrightness, skyTint,
     skyGlowBrightness, skyGlowTint, mainBrightness, ambientBrightness } = snapshot;
-  applyState({ ...state, city, framing, sfx, soundEnabled, textDensity, textFont, skyBrightness, skyTint,
+  applyState({ ...state, city, framing, sfx, soundEnabled, voice: snapshot.voice, textDensity, textFont, skyBrightness, skyTint,
     skyGlowBrightness, skyGlowTint, mainBrightness, ambientBrightness, festival,
     showNickname: festival ? snapshot.showNickname : state.showNickname });
 }
@@ -1323,6 +1336,7 @@ document.addEventListener('visibilitychange', () => {
 window.addEventListener('beforeunload', () => {
   eventSource?.close();
   stopLoop();
+  voice.dispose();
   audio.dispose();
   renderer?.dispose();
 });

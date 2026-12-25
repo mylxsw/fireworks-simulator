@@ -116,6 +116,7 @@ export class ShowAudio {
   enabled = true;
   private ctx: AudioContext | null = null;
   private master: GainNode | null = null;
+  private effects: GainNode | null = null;
   private reverb: ConvolverNode | null = null;
   private delay: DelayNode | null = null;
   private showGain: GainNode | null = null;
@@ -126,6 +127,7 @@ export class ShowAudio {
   private liftVariant = 0;
   private burstVariant = 0;
   private sfx: SfxPreset = 'default';
+  private effectsVolume = 1;
   private createContext: AudioFactory;
 
   constructor(createContext?: AudioFactory) {
@@ -173,6 +175,20 @@ export class ShowAudio {
     if (value in SFX_LIFT_STYLE) this.sfx = value as SfxPreset;
   }
 
+  setEffectsVolume(volume: number): void {
+    this.effectsVolume = volume;
+    if (this.ctx && this.effects) this.effects.gain.setTargetAtTime(volume, this.ctx.currentTime, .04);
+  }
+
+  createLiveInput(volume: number): GainNode | null {
+    const ctx = this.ensure();
+    if (!ctx || !this.master) return null;
+    const input = ctx.createGain();
+    input.gain.value = volume;
+    input.connect(this.master);
+    return input;
+  }
+
   playShow(
     burstTime = BURST_TIME, satelliteDelays: number[] = [], coastTime = 0,
     followUps: { delay: number; flightTime?: number }[] = [], withMusic = true, elapsed?: number, gift = false,
@@ -192,7 +208,7 @@ export class ShowAudio {
     const burst = start + burstTime;
     const showGain = ctx.createGain();
     showGain.gain.value = 1;
-    connectShow(ctx, showGain, this.master!, this.sfx === 'default');
+    connectShow(ctx, showGain, this.effects!, this.sfx === 'default');
     this.showGain = showGain;
 
     if (gift && (elapsed ?? 0) < 0.25) {
@@ -224,10 +240,10 @@ export class ShowAudio {
 
   festivalBeat(level: number, note?: number): void {
     const ctx = this.ctx;
-    if (!ctx || !this.running || !this.enabled || !this.master) return;
+    if (!ctx || !this.running || !this.enabled || !this.effects) return;
     if (!this.showGain) {
       this.showGain = ctx.createGain();
-      connectShow(ctx, this.showGain, this.master, this.sfx === 'default');
+      connectShow(ctx, this.showGain, this.effects, this.sfx === 'default');
     }
     const now = ctx.currentTime;
     this.fireworks ??= makeFireworkSounds(ctx);
@@ -281,6 +297,7 @@ export class ShowAudio {
       this.ctx = null;
     }
     this.master = null;
+    this.effects = null;
     this.reverb = null;
     this.delay = null;
     this.noise = null;
@@ -292,6 +309,9 @@ export class ShowAudio {
     if (!this.available) return null;
     const ctx = this.createContext();
     const master = ctx.createGain();
+    const effects = ctx.createGain();
+    effects.gain.value = this.effectsVolume;
+    effects.connect(master);
     master.gain.value = this.enabled ? 1 : 0;
     const compressor = ctx.createDynamicsCompressor();
     compressor.threshold.value = -10;
@@ -307,7 +327,7 @@ export class ShowAudio {
     const reverbGain = ctx.createGain();
     reverbGain.gain.value = 0.3;
     reverb.connect(reverbGain);
-    reverbGain.connect(master);
+    reverbGain.connect(effects);
 
     const delay = ctx.createDelay(1.2);
     delay.delayTime.value = 0.46;
@@ -322,10 +342,11 @@ export class ShowAudio {
     const delayReturn = ctx.createGain();
     delayReturn.gain.value = 0.42;
     damp.connect(delayReturn);
-    delayReturn.connect(master);
+    delayReturn.connect(effects);
 
     this.ctx = ctx;
     this.master = master;
+    this.effects = effects;
     this.reverb = reverb;
     this.delay = delay;
     this.noise = this.makeNoise(ctx, 3);

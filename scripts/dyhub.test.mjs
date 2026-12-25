@@ -99,6 +99,30 @@ test('loadDyhubConfig derives callback urls and reports missing settings', () =>
   assert.deepEqual(badUrl.missing, ['DYHUB_URL']);
 });
 
+test('signed member events retain actor identity and ignore repeats and arrivals after room close', async () => {
+  const arrivals = [];
+  const ended = [];
+  const service = createDyhubService({
+    env: BASE_ENV, onComment: () => assert.fail('arrival must not go into the fireworks queue'),
+    fetchImpl: async () => jsonResponse({ webhook: { id: 'test-webhook' } }),
+    onInteraction: user => arrivals.push(user),
+    onRoomEnd: () => ended.push(true),
+  });
+  await service.startTask(ROOM_ID);
+  const member = event({ type: 'member', data: { memberCount: 2 } });
+  const send = payload => {
+    const rawBody = JSON.stringify(payload);
+    return service.handleCallback({ rawBody, headers: { 'x-dyhub-signature': signatureFor(rawBody) } });
+  };
+  assert.equal((await send({ ...member, roomId: '999999' })).body.ignored, 1);
+  assert.equal((await send(member)).body.interactions, 1);
+  assert.equal((await send(member)).body.duplicates, 1);
+  await send(event({ type: 'roomStatus', data: { status: 'closed' } }));
+  assert.equal((await send({ ...member, id: 'after-close' })).body.ignored, 1);
+  assert.deepEqual(ended, [true]);
+  assert.deepEqual(arrivals, [{ type: 'member', user: 'u-1', nickname: '小明', source: 'dyhub', room: ROOM_ID }]);
+});
+
 test('verifyDyhubSignature validates the HMAC header and rejects tampering', () => {
   const body = JSON.stringify(event());
   const header = signatureFor(body);

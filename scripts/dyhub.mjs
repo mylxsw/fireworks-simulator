@@ -97,7 +97,7 @@ export function createDyhubService({
   env = process.env,
   fetchImpl = (...args) => globalThis.fetch(...args),
   onComment,
-  onInteraction, eventTypes = () => [], onSession = () => {},
+  onInteraction, eventTypes = () => [], onSession = () => {}, onRoomEnd,
   matchesCommand = () => true,
   now = () => Date.now(),
 } = {}) {
@@ -436,6 +436,7 @@ export function createDyhubService({
       if (status && (!task.roomId || !callbackRoom || callbackRoom === task.roomId)) {
         task.roomStatus = status;
         task.lastCheckedAt = now();
+        if (callbackRoom && callbackRoom === task.roomId && ['closed', 'stopped'].includes(status)) onRoomEnd?.();
         if (status === 'error') {
           if (task.webhookId || task.roomId) {
             task.status = 'error';
@@ -477,6 +478,9 @@ export function createDyhubService({
         return { status: 200, body: { ...empty, ignored: 1 } };
       }
       if (type === 'member') {
+        if (['closed', 'stopped'].includes(task.roomStatus)) {
+          return { status: 200, body: { ...empty, ignored: 1 } };
+        }
         const hit = onInteraction({ type, ...attribution });
         return { status: 200, body: { ...empty, interactions: hit ? 1 : 0 } };
       }

@@ -4,7 +4,7 @@ import { countdownPresets, createNewYear, program } from './new-year.mjs';
 import { planBlessings } from './blessing.mjs';
 import { SEGMENTATION_TIMEOUT_MS, createBlessingSegmenter, displayText, localBlessingScreens } from './blessing-text.mjs';
 import { createServer } from 'node:http';
-import { createReadStream, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { createReadStream, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { createHash, randomUUID } from 'node:crypto';
 import { dirname, extname, resolve, sep } from 'node:path';
@@ -14,6 +14,7 @@ import { DYHUB_CALLBACK_PATH, DyhubError, createDyhubService } from './dyhub.mjs
 import { replaceDouyinEmojiPlaceholders, truncateGraphemes } from './emoji.mjs';
 import { createFireworkIntentClassifier, extractFireworkContent } from './firework-intent.mjs';
 import { openLiveAnalytics, reportFilters } from './live-analytics.mjs';
+import { audioType, createLiveVoice, voiceDefaults, voiceSettings, voiceText } from './live-voice.mjs';
 
 const ROOT = resolve(import.meta.dirname, '..');
 
@@ -92,6 +93,7 @@ const WARMUP_FILE = resolve(DATA_DIR, 'warmup.json');
 const libraryFile = resolve(DATA_DIR, 'gift-library.json');
 const DISPLAY_FILE = resolve(DATA_DIR, 'display.json');
 const OPERATOR_FILE = resolve(DATA_DIR, 'operator.json');
+const VOICE_FILE = resolve(DATA_DIR, 'voice.json');
 const configWarnings = new Set();
 const DANMAKU_MODES = ['official', 'dyhub'];
 let danmakuMode = normalizeDanmakuMode(process.env.LIVE_DANMAKU_MODE);
@@ -235,6 +237,21 @@ const state = {
   autoFireworks: DEFAULT_AUTO_FIREWORKS,
 };
 const hasQueueSpace = () => state.queue.length < capacity();
+const backgroundFile = id => resolve(DATA_DIR, `voice-background-${id}.audio`);
+const voiceId = value => typeof value === 'string' && /^[0-9a-f-]{36}$/.test(value);
+const voiceClient = value => typeof value === 'string' && /^[0-9a-f]{32}$/.test(value);
+let voiceOptions = { ...voiceDefaults };
+try {
+  const savedVoice = readConfig(VOICE_FILE, '直播声音');
+  voiceOptions = { ...voiceDefaults, ...voiceSettings({ ...voiceDefaults, ...savedVoice }) };
+  const asset = savedVoice.background;
+  if (asset && voiceId(asset.id) && ['audio/mpeg', 'audio/wav'].includes(asset.type) &&
+      typeof asset.name === 'string' && existsSync(backgroundFile(asset.id))) {
+    voiceOptions.background = { id: asset.id, type: asset.type, name: asset.name };
+  }
+} catch {
+  warnConfig('直播声音');
+}
 const festivalFile = resolve(DATA_DIR, 'new-year.json');
 let savedFestival = {};
 if (existsSync(festivalFile)) {
@@ -709,6 +726,7 @@ function resetSession(failed = []) {
   session = createSession(recordGift);
   clearPulses();
   nextWelcomeAt = 0;
+  voice.clearWelcomes();
   state.shows = state.shows.filter(item => !['interaction', 'welcome'].includes(item.source) && !item.gift);
   broadcastState();
 }
@@ -964,6 +982,7 @@ function statePayload() {
     } : {}),
     ...state,
     autoFireworksReady,
+    voice: voiceOptions,
     batchSize: Math.min(MAX_QUEUE, batchSize()),
     capacity: capacity(),
     fullShowSeconds: planBlessings(settings, Math.min(MAX_QUEUE, batchSize())).seconds,
@@ -1101,6 +1120,7 @@ function startStagedShow(request, timing) {
   state.nowPlaying = {
     ...request, startedAt: Date.now(), timing, textDensity: state.textDensity, textFont: state.textFont,
   };
+  if (request.source !== 'welcome') announceShow();
   broadcastState();
   return state.nowPlaying;
 }
@@ -1167,6 +1187,7 @@ function claimNext() {
     members, startedAt, timing, textDensity: state.textDensity,
     textFont: state.textFont,
   };
+  announceShow();
   broadcastState();
   return state.nowPlaying;
 }
@@ -1230,6 +1251,7 @@ function applyControl(body) {
     case 'pause':
       clearPulses();
       state.paused = true;
+      voice.stop();
       state.shows = state.shows.filter(item => item.source !== 'welcome');
       if (state.nowPlaying?.source === 'welcome' || state.nowPlaying?.automatic) state.nowPlaying = null;
       else if (state.nowPlaying) state.nowPlaying.restartPending = true;
@@ -1257,6 +1279,8 @@ function applyControl(body) {
       const key = action === 'nickname' ? 'showNickname' : 'soundEnabled';
       saveOperator({ [key]: body.value });
       state[key] = body.value;
+      if (action === 'sound' && !body.value) voice.stop();
+      if (action === 'nickname' && !body.value) voice.clearWelcomes();
       break;
     }
     case 'framing':
@@ -1380,6 +1404,32 @@ function admitAudience({ user, text, userId, following }, receivedAt, room, sour
     attribution: { type: 'chat', source, user: actor, nickname: user, room } });
 }
 
+const voice = createLiveVoice({
+  blocked: BLOCKLIST,
+  canPlay: () => state.soundEnabled && !state.paused,
+  holdWelcome: () => festival.reserved(7),
+});
+let lastShowCue = 0;
+let lastCountdownCue;
+
+function announceShow() {
+  const now = Date.now();
+  if (!voiceOptions.show || now - lastShowCue < 45_000) return;
+  lastShowCue = now;
+  voice.announce(voiceOptions.show, now + 3500);
+}
+
+function saveVoice(next) {
+  saveConfig(VOICE_FILE, next);
+  if (voiceOptions.welcome && !next.welcome) voice.clearWelcomes();
+  voiceOptions = next;
+  broadcastState();
+}
+
+function warmVoice() {
+  voice.warm([voiceOptions.opening, voiceOptions.show, voiceOptions.countdown]);
+}
+
 const douyin = createDouyinService({
   env: process.env,
   onComment: (comment, at, room) => admitAudience(comment, at, room, 'official'),
@@ -1392,9 +1442,16 @@ const douyin = createDouyinService({
 const dyhub = createDyhubService({
   env: process.env,
   onComment: (comment, at, room) => admitAudience(comment, at, room, 'dyhub'),
-  onInteraction: event => event.type === 'member' ? welcomeViewer(event) : interact(event),
-  eventTypes: () => [...eventTypes(), ...(state.welcome.enabled ? ['member'] : [])],
+  onInteraction: event => {
+    if (event.type !== 'member') return interact(event);
+    const shown = welcomeViewer(event);
+    const queued = voiceOptions.welcome &&
+      voice.enter(event.user === '0' ? '' : event.user, state.showNickname ? event.nickname : '');
+    return shown || queued;
+  },
+  eventTypes: () => [...eventTypes(), ...(state.welcome.enabled || voiceOptions.welcome ? ['member'] : [])],
   onSession: resetSession,
+  onRoomEnd: () => voice.clearWelcomes(),
   matchesCommand: matchesDanmaku,
 });
 
@@ -1467,7 +1524,11 @@ function recordPlayback(display, receipts) {
   return stored;
 }
 
-function readRawBody(req, limit) {
+async function readRawBody(req, limit) {
+  return (await readBytes(req, limit)).toString('utf8');
+}
+
+function readBytes(req, limit) {
   return new Promise((resolvePromise, reject) => {
     const chunks = [];
     let size = 0;
@@ -1485,7 +1546,7 @@ function readRawBody(req, limit) {
     req.on('end', () => {
       if (settled) return;
       settled = true;
-      resolvePromise(Buffer.concat(chunks).toString('utf8'));
+      resolvePromise(Buffer.concat(chunks));
     });
     req.on('error', (error) => {
       if (settled) return;
@@ -1524,6 +1585,111 @@ function respondIntegrationError(res, error) {
   }
   console.error('[danmaku] 未预期的错误', error);
   respondJson(res, 500, { ok: false, reason: '弹幕接入发生内部错误' });
+}
+
+async function handleVoice(req, res, url) {
+  const action = url.pathname.slice('/api/live/voice'.length);
+  const ok = fields => respondJson(res, 200, { ok: true, ...fields });
+  const fail = (status, reason) => respondJson(res, status, { ok: false, reason });
+  const sendAudio = ({ bytes, type }) => res.writeHead(200, {
+    'content-type': type, 'content-length': bytes.length, 'cache-control': 'no-store',
+    'x-content-type-options': 'nosniff',
+  }).end(bytes);
+  if (req.method === 'GET') {
+    if (!action) return ok({ ...voice.status(), options: voiceOptions });
+    const asset = voiceOptions.background;
+    if (action !== '/background' || !asset || asset.id !== url.searchParams.get('id')) {
+      return fail(404, '背景音不存在');
+    }
+    const path = backgroundFile(asset.id);
+    const file = await stat(path).catch(() => null);
+    if (!file || asset !== voiceOptions.background) return fail(404, '背景音已更换或移除');
+    const stream = createReadStream(path);
+    stream.on('error', () => res.destroy());
+    res.on('close', () => stream.destroy());
+    res.writeHead(200, { 'content-type': asset.type, 'content-length': file.size,
+      'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
+    return stream.pipe(res);
+  }
+  if (req.method !== 'POST') return fail(405, '请求方式错误');
+  try {
+    if (action === '/background' || action === '/recording') {
+      const bytes = await readBytes(req, action === '/background' ? 20 * 1024 * 1024 : 4 * 1024 * 1024);
+      const type = audioType(bytes);
+      if (!type) return fail(400, '请选择 MP3 或 WAV 音频');
+      if (action === '/recording') {
+        voice.enqueue({ bytes, type });
+        return ok();
+      }
+      const previous = voiceOptions.background;
+      const name = String(url.searchParams.get('name') || '背景音').slice(0, 100);
+      const asset = { id: randomUUID(), name, type };
+      mkdirSync(DATA_DIR, { recursive: true });
+      writeFileSync(backgroundFile(asset.id), bytes, { flag: 'wx' });
+      try {
+        saveVoice({ ...voiceOptions, background: asset });
+      } catch (error) {
+        rmSync(backgroundFile(asset.id), { force: true });
+        throw error;
+      }
+      if (previous) removeBackground(previous);
+      return ok({ options: voiceOptions });
+    }
+    const body = await readJson(req);
+    switch (action) {
+      case '/settings':
+        saveVoice({ ...voiceOptions, ...voiceSettings(body) });
+        warmVoice();
+        return ok({ options: voiceOptions });
+      case '/remove-background': {
+        const previous = voiceOptions.background;
+        saveVoice({ ...voiceOptions, background: null });
+        if (previous) removeBackground(previous);
+        return ok({ options: voiceOptions });
+      }
+      case '/poll':
+        if (!voiceClient(body?.client)) return fail(400, '播放端标识无效');
+        return ok(voice.poll(body.client, body.receipt));
+      case '/playback': {
+        if (!voiceClient(body?.client) || !voiceId(body.id)) return fail(400, '播报标识无效');
+        const clip = await voice.playback(body.client, body.id).catch(() => null);
+        return clip ? sendAudio(clip) : fail(409, '播报已取消或音频不可用');
+      }
+      case '/speak': {
+        const fixed = body?.opening === true;
+        const line = fixed ? voiceOptions.opening : voiceText(body?.text);
+        if (!line) return fail(400, '请先填写要播报的台词');
+        voice.enqueue({ text: line, fixed });
+        return ok();
+      }
+      case '/preview': {
+        const line = voiceText(body?.text);
+        if (!line) return fail(400, '请先填写要试听的台词');
+        if (!voice.configured) return fail(503, '语音合成尚未配置');
+        const bytes = await voice.preview(line).catch(() => null);
+        return bytes ? sendAudio({ bytes, type: 'audio/mpeg' }) : fail(502, '语音合成失败，请检查火山引擎配置和用量');
+      }
+      case '/simulate':
+        if (!voice.configured) return fail(503, '请先配置语音合成');
+        if (!state.soundEnabled || state.paused) return fail(409, '请先开启直播声音并恢复播放');
+        if (!Array.isArray(body?.names) || body.names.length < 1 || body.names.length > 20 ||
+            body.names.some(name => typeof name !== 'string' || !name.trim() || name.length > 40)) {
+          return fail(400, '请填写 1–20 个测试昵称，每个最多 40 字');
+        }
+        return ok({ accepted: body.names.filter(name => voice.enter('simulation:' + name, name)).length });
+      default:
+        return fail(404, '未知语音操作');
+    }
+  } catch (error) {
+    if (error.message === 'body-too-large') return fail(413, '音频文件过大');
+    if (error.code) return fail(500, '无法保存直播声音，请检查磁盘空间和写入权限');
+    return fail(400, error.message === 'bad-json' ? '请求内容无法解析' : error.message);
+  }
+}
+
+function removeBackground(asset) {
+  try { rmSync(backgroundFile(asset.id), { force: true }); }
+  catch (error) { console.warn('[直播声音] 无法移除旧的背景音', error.code); }
 }
 
 const MIME = {
@@ -1648,6 +1814,9 @@ async function handleApi(req, res, url) {
   if (!authorized(req, url)) {
     respondJson(res, 401, { ok: false, reason: 'unauthorized' });
     return;
+  }
+  if (pathname === '/api/live/voice' || pathname.startsWith('/api/live/voice/')) {
+    return handleVoice(req, res, url);
   }
 
   if (pathname === '/api/live/analytics' && req.method === 'GET') {
@@ -1888,6 +2057,7 @@ async function handleApi(req, res, url) {
       const remaining = current && !current.restartPending
         ? current.startedAt + current.timing.seconds * 1000 + 2000 - Date.now() : 0;
       festival.configure(body, remaining);
+      if (body.cancel) voice.clearCue();
       broadcastState();
       respondJson(res, 200, { ok: true });
     } catch (error) {
@@ -2030,6 +2200,13 @@ setInterval(() => {
   const changed = festival.tick();
   persistFestival();
   const active = festival.reserved();
+  if (active && voiceOptions.countdown) {
+    const event = festival.snapshot(false);
+    if (event.id !== lastCountdownCue && Date.now() < event.start + 4500) {
+      lastCountdownCue = event.id;
+      voice.announce(voiceOptions.countdown, event.start + 4500, { interrupt: true });
+    }
+  }
   const autoChanged = syncAutoFireworks();
   if (changed || active !== festivalActive || castChanged || autoChanged) broadcast(statePayload());
   castChanged = false;
@@ -2048,6 +2225,7 @@ setInterval(() => {
 
 server.listen(PORT, HOST, () => {
   if (danmakuMode === 'dyhub') void dyhub.restoreTask();
+  warmVoice();
   const base = `http://${HOST === '0.0.0.0' ? '127.0.0.1' : HOST}:${PORT}`;
   console.log('');
   console.log('  花火实验室 · 直播服务');

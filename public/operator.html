@@ -832,7 +832,7 @@
 
       .tabs {
         display: grid;
-        grid-template-columns: repeat(5, minmax(0, 1fr));
+        grid-template-columns: repeat(6, minmax(0, 1fr));
         gap: 3px;
         margin: 0 18px 12px;
         padding: 3px;
@@ -1670,6 +1670,7 @@
             </div>
             <div class="tabs" role="tablist" aria-label="直播设置分类">
               <button class="tab" id="tab-display" type="button" role="tab" aria-selected="true" aria-controls="panel-display">画面</button>
+              <button class="tab" id="tab-voice" type="button" role="tab" aria-selected="false" aria-controls="panel-voice" tabindex="-1">声音</button>
               <button class="tab" id="tab-warmup" type="button" role="tab" aria-selected="false" aria-controls="panel-warmup" tabindex="-1">暖场</button>
               <button class="tab" id="tab-festival" type="button" role="tab" aria-selected="false" aria-controls="panel-festival" tabindex="-1">倒计时</button>
               <button class="tab" id="tab-rules" type="button" role="tab" aria-selected="false" aria-controls="panel-rules" tabindex="-1">互动</button>
@@ -1776,6 +1777,60 @@
                   <input id="textDensity" type="range" min="60" max="400" step="10" value="140" aria-describedby="textDensityHint" aria-valuetext="140%" />
                   <p class="hint" id="textDensityHint">长句可试试 300%～400%，下一轮生效。</p>
                 </div>
+              </div>
+
+              <div class="tab-panel" id="panel-voice" role="tabpanel" aria-labelledby="tab-voice" hidden>
+                <div class="panel-title">
+                  <strong>直播声音</strong>
+                  <button type="button" id="voiceSoundToggle">直播静音</button>
+                </div>
+                <p class="hint" id="voiceStatus" role="status">读取语音状态…</p>
+                <form id="voiceSettings">
+                  <fieldset>
+                    <legend>混音</legend>
+                    <label class="field"><span>主播语音 <output id="voiceVolumeValue">100%</output></span><input name="voiceVolume" type="range" min="0" max="100" value="100" /></label>
+                    <label class="field"><span>背景音 <output id="backgroundVolumeValue">20%</output></span><input name="backgroundVolume" type="range" min="0" max="100" value="20" /></label>
+                    <label class="field"><span>烟花音效 <output id="effectsVolumeValue">100%</output></span><input name="effectsVolume" type="range" min="0" max="100" value="100" /></label>
+                  </fieldset>
+                  <fieldset>
+                    <legend>虚拟主播</legend>
+                    <label class="toggle">收到进房事件时自动欢迎 <input name="welcome" type="checkbox" /></label>
+                    <label class="field"><span>开场词</span><input class="input" name="opening" maxlength="120" placeholder="欢迎来到花火实验室" /></label>
+                    <label class="field"><span>烟花开播提示</span><input class="input" name="show" maxlength="120" placeholder="留空时不播报" /></label>
+                    <label class="field"><span>倒计时开场提示</span><input class="input" name="countdown" maxlength="120" placeholder="留空时不播报" /></label>
+                  </fieldset>
+                  <div class="controls">
+                    <button class="accent" id="saveVoiceSettings" type="submit" disabled>保存声音设置</button>
+                    <button id="playVoiceOpening" type="button">播出开场词</button>
+                  </div>
+                </form>
+                <fieldset>
+                  <legend>循环背景音</legend>
+                  <p class="hint" id="voiceBackgroundName">未设置</p>
+                  <label class="field"><span>上传 MP3 或 WAV · 20 MB 以内</span><input id="voiceBackground" type="file" accept=".mp3,.wav,audio/mpeg,audio/wav" /></label>
+                  <div class="controls">
+                    <button id="uploadVoiceBackground" type="button">上传背景音</button>
+                    <button id="previewVoiceBackground" type="button" disabled>试听</button>
+                    <button id="removeVoiceBackground" type="button" disabled>移除</button>
+                  </div>
+                </fieldset>
+                <fieldset>
+                  <legend>手动播报</legend>
+                  <label class="field"><span>台词</span><textarea class="input" id="voiceLine" rows="2" maxlength="120"></textarea></label>
+                  <div class="controls">
+                    <button id="previewVoiceLine" type="button">本机试听</button>
+                    <button class="accent" id="sendVoiceLine" type="button">播出这句话</button>
+                  </div>
+                  <label class="field"><span>已录语音 · MP3 或 WAV · 4 MB、60 秒以内</span><input id="voiceRecording" type="file" accept=".mp3,.wav,audio/mpeg,audio/wav" /></label>
+                  <button id="sendVoiceRecording" type="button">播出录音</button>
+                  <audio id="voicePreview" controls hidden style="width:100%"></audio>
+                </fieldset>
+                <fieldset>
+                  <legend>模拟进房</legend>
+                  <label class="field"><span>测试昵称，顿号或换行分隔</span><input class="input" id="voiceTestNames" placeholder="小林、阿月、小周" maxlength="240" /></label>
+                  <button id="simulateVoiceWelcome" type="button">模拟并播出欢迎</button>
+                </fieldset>
+                <p class="feedback" id="voiceFeedback" role="status"></p>
               </div>
 
               <div class="tab-panel" id="panel-warmup" role="tabpanel" aria-labelledby="tab-warmup" hidden>
@@ -2269,6 +2324,163 @@
           if (token) headers.set('x-live-token', token);
           return fetch(path, { ...init, headers });
         }
+
+        const voiceForm = $('voiceSettings');
+        const voiceFields = voiceForm.elements;
+        const voiceVolumes = ['voiceVolume', 'backgroundVolume', 'effectsVolume'];
+        const voiceLines = ['opening', 'show', 'countdown'];
+        let voiceEdited = 0;
+        let voiceSaved = 0;
+        let voiceStatus;
+        let voicePreviewUrl = '';
+
+        function renderVoice() {
+          const options = state.voice;
+          if (!options) return;
+          if (voiceEdited === voiceSaved) {
+            voiceFields.welcome.checked = options.welcome;
+            for (const key of [...voiceVolumes, ...voiceLines]) voiceFields[key].value = options[key];
+          }
+          for (const key of voiceVolumes) $(key + 'Value').textContent = voiceFields[key].value + '%';
+          $('saveVoiceSettings').disabled = voiceEdited === voiceSaved;
+          $('voiceSoundToggle').textContent = state.soundEnabled ? '直播静音' : '开启直播声音';
+          $('voiceBackgroundName').textContent = options.background?.name || '未设置背景音';
+          $('removeVoiceBackground').disabled = !options.background;
+          $('previewVoiceBackground').disabled = !options.background;
+          $('playVoiceOpening').disabled = !options.opening;
+          const status = voiceStatus;
+          const parts = [status?.configured ? '语音合成已配置' : '语音合成待配置'];
+          parts.push(state.paused ? '直播已暂停' : !state.soundEnabled ? '直播已静音' :
+            status?.online ? '声音已连接直播画面' : '等待直播画面开启声音');
+          if (options.welcome && currentDanmakuMode() !== 'dyhub') parts.push('当前来源未接入正式进房，仍可模拟');
+          if (status?.playing) parts.push('正在处理播报');
+          if (status?.waiting) parts.push('待欢迎 ' + status.waiting + ' 位');
+          if (status?.lastError) parts.push(status.lastError);
+          const text = parts.join(' · ');
+          if ($('voiceStatus').textContent !== text) $('voiceStatus').textContent = text;
+        }
+
+        async function refreshVoice() {
+          if ($('panel-voice').hidden) return;
+          try {
+            const response = await api('/api/live/voice', { signal: AbortSignal.timeout(2500) });
+            if (!response.ok) throw new Error();
+            voiceStatus = await response.json();
+            renderVoice();
+          } catch {
+            $('voiceStatus').textContent = '无法读取直播声音状态';
+          }
+        }
+
+        async function voiceAction(button, run) {
+          button.disabled = true;
+          $('voiceFeedback').textContent = '';
+          try {
+            $('voiceFeedback').textContent = (await run()) || '';
+          } catch (error) {
+            $('voiceFeedback').textContent = error.message || '语音操作失败';
+          } finally {
+            button.disabled = false;
+            renderVoice();
+            void refreshVoice();
+          }
+        }
+
+        async function voiceRequest(action, body, audio = false) {
+          const path = '/api/live/voice/' + action;
+          const init = body === undefined ? {} : {
+            method: 'POST',
+            ...(body instanceof File ? { body } : {
+              headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+            }),
+          };
+          const response = await api(path, { ...init, signal: AbortSignal.timeout(20000) });
+          if (!response.ok) {
+            const data = await response.json().catch(() => ({}));
+            throw new Error(data.reason || '语音操作失败');
+          }
+          return audio ? response.blob() : response.json();
+        }
+
+        async function listenVoice(blob) {
+          const player = $('voicePreview');
+          player.pause();
+          if (voicePreviewUrl) URL.revokeObjectURL(voicePreviewUrl);
+          player.src = voicePreviewUrl = URL.createObjectURL(blob);
+          player.hidden = false;
+          await player.play().catch(() => {});
+        }
+
+        function selectedVoiceFile(id, limit) {
+          const file = $(id).files[0];
+          if (!file) throw new Error('请先选择音频文件');
+          if (file.size > limit * 1024 * 1024) throw new Error('请选择 ' + limit + ' MB 以内的音频');
+          return file;
+        }
+
+        voiceForm.addEventListener('input', () => { voiceEdited++; renderVoice(); });
+        voiceForm.addEventListener('submit', event => {
+          event.preventDefault();
+          void voiceAction($('saveVoiceSettings'), async () => {
+            const edited = voiceEdited;
+            const options = { welcome: voiceFields.welcome.checked };
+            const changedWelcome = options.welcome && !state.voice.welcome;
+            for (const key of voiceVolumes) options[key] = +voiceFields[key].value;
+            for (const key of voiceLines) options[key] = voiceFields[key].value;
+            state.voice = (await voiceRequest('settings', options)).options;
+            voiceSaved = edited;
+            return changedWelcome && currentDanmakuMode() === 'dyhub'
+              ? '声音设置已保存，已连接 DyHub 时请重新开始接收弹幕'
+              : '声音设置已保存';
+          });
+        });
+        $('voiceSoundToggle').onclick = event => void voiceAction(event.currentTarget, async () => {
+          const enabled = !state.soundEnabled;
+          if (await control('sound', { value: enabled })) return enabled ? '直播声音已开启' : '直播已静音';
+        });
+        $('playVoiceOpening').onclick = event => void voiceAction(event.currentTarget, async () => {
+          await voiceRequest('speak', { opening: true });
+          return '开场词已加入播报';
+        });
+        $('uploadVoiceBackground').onclick = event => void voiceAction(event.currentTarget, async () => {
+          const file = selectedVoiceFile('voiceBackground', 20);
+          state.voice = (await voiceRequest('background?name=' + encodeURIComponent(file.name), file)).options;
+          $('voiceBackground').value = '';
+          return '背景音已设置为循环播放';
+        });
+        $('previewVoiceBackground').onclick = event => void voiceAction(event.currentTarget, async () => {
+          await listenVoice(await voiceRequest('background?id=' + state.voice.background.id, undefined, true));
+        });
+        $('removeVoiceBackground').onclick = event => void voiceAction(event.currentTarget, async () => {
+          state.voice = (await voiceRequest('remove-background', {})).options;
+          return '背景音已移除';
+        });
+        $('previewVoiceLine').onclick = event => void voiceAction(event.currentTarget, async () => {
+          await listenVoice(await voiceRequest('preview', { text: $('voiceLine').value }, true));
+        });
+        $('sendVoiceLine').onclick = event => void voiceAction(event.currentTarget, async () => {
+          await voiceRequest('speak', { text: $('voiceLine').value });
+          return '台词已加入播报';
+        });
+        $('sendVoiceRecording').onclick = event => void voiceAction(event.currentTarget, async () => {
+          const file = selectedVoiceFile('voiceRecording', 4);
+          const context = new AudioContext();
+          try {
+            const recording = await context.decodeAudioData(await file.arrayBuffer());
+            if (recording.duration > 60) throw new Error('录音最多 60 秒');
+          } finally {
+            void context.close();
+          }
+          await voiceRequest('recording', file);
+          $('voiceRecording').value = '';
+          return '录音已加入播报';
+        });
+        $('simulateVoiceWelcome').onclick = event => void voiceAction(event.currentTarget, async () => {
+          const names = $('voiceTestNames').value.split(/[、，,\n]+/).map(name => name.trim()).filter(Boolean);
+          const { accepted } = await voiceRequest('simulate', { names });
+          return '已收集 ' + accepted + ' 位测试观众';
+        });
+        setInterval(refreshVoice, 2000);
 
         function setFeedback(message, kind = '') {
           feedback.textContent = message || '';
@@ -3965,6 +4177,7 @@
           renderWelcome();
           renderWarmup();
           renderAutoFireworks();
+          renderVoice();
         }
 
         function applyState(next) {
@@ -4296,6 +4509,7 @@
           }
           writeLocal('hanabi-settings-tab', button.id);
           if (button.id === 'tab-festival' || button.id === 'tab-display') void checkScreen();
+          if (button.id === 'tab-voice') void refreshVoice();
           if (focus) button.focus();
         }
         $('openSim').onclick = () => {
