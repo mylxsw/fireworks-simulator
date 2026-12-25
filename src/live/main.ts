@@ -1,5 +1,6 @@
 import { LIKE_SHELL_LIMIT } from '../../shared/ambient.mjs';
 import { CountdownScene, type Festival } from './new-year';
+import { renderIdleCopy } from './idle-copy';
 import './live.css';
 import { AmbientFireworks } from './ambient-fireworks';
 import { BACKDROPS, DEFAULT_BACKDROP, type BackdropSpec } from '../backdrops';
@@ -418,6 +419,8 @@ async function startWarmup(): Promise<void> {
 
 let featured = 0;
 let featuredPage = 0;
+let idleCopySource = liveIdleText.textContent ?? '';
+let idleCopySummary = idleCopySource.replace(/\s*\n\s*/g, ' ');
 
 function updateChrome(): void {
   // Keep the projection used to compile the current round until it ends.
@@ -428,13 +431,9 @@ function updateChrome(): void {
   if (state.idleCopy) {
     const { text, align } = state.idleCopy;
     liveIdleText.style.textAlign = align;
-    liveIdleText.hidden = !text.trim();
-    if (text !== liveIdleText.textContent) {
-      liveIdleText.textContent = text;
-      const lines = text.split(/\r\n?|\n/);
-      const longest = Math.max(1, ...lines.map(line => Array.from(line).length));
-      liveIdleText.style.setProperty('--idle-width-limit', `${78 / longest}cqw`);
-      liveIdleText.style.setProperty('--idle-height-limit', `${44 / lines.length}cqh`);
+    if (text !== idleCopySource) {
+      idleCopySummary = renderIdleCopy(liveIdleText, text);
+      idleCopySource = text;
     }
   }
 
@@ -447,7 +446,7 @@ function updateChrome(): void {
       liveNowUser.textContent = state.showNickname && user && user !== '操作台' ? user : '烟花表演';
       liveNowText.textContent = (livePlaying.mode === 'single' ? show?.shapeName : show?.name) ?? '';
     } else if (warmupPlaying) {
-      liveNowUser.textContent = (liveIdleText.textContent ?? '').replace(/\s*\n\s*/g, ' ');
+      liveNowUser.textContent = idleCopySummary;
       liveNowText.textContent = livePlaying.text;
     } else {
       const group = livePlaying.members ?? [livePlaying];

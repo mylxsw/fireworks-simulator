@@ -100,9 +100,16 @@ test('operator preferences survive restarts without replaying actions', { timeou
   assert.deepEqual((await state()).guide, picked);
   const idleCopy = { text: '今晚见！\n\n送一朵烟花给你', align: 'right' };
   assert.equal((await control('idleCopy', { value: { text: '无效', align: 'justify' } })).ok, false);
-  assert.equal((await control('idleCopy', { value: { text: '字'.repeat(121), align: 'left' } })).ok, false);
+  assert.equal((await control('idleCopy', { value: { text: '字'.repeat(1201), align: 'left' } })).ok, false);
   assert.ok((await control('idleCopy', { value: idleCopy })).ok);
   assert.deepEqual((await state()).idleCopy, idleCopy);
+  const htmlIdleCopy = {
+    text: '<strong style="font-size: 48px; font-family: sans-serif; font-weight: 700">圣诞愿望，正在升空</strong>' +
+      '<br><span style="font-size: 24px">留下心愿与祝福</span>',
+    align: 'center',
+  };
+  assert.ok((await control('idleCopy', { value: htmlIdleCopy })).ok);
+  assert.deepEqual((await state()).idleCopy, htmlIdleCopy);
   await control('pause');
   assert.equal((await request('trigger', { type: 'gift', name: '89999', count: 1 })).fired, 1);
   const [giftWithUnresolvedId] = (await state()).shows;
@@ -174,7 +181,7 @@ test('operator preferences survive restarts without replaying actions', { timeou
   const restored = await restart();
   checkHints(restored);
   assert.deepEqual(restored.guide, picked);
-  assert.deepEqual(restored.idleCopy, idleCopy);
+  assert.deepEqual(restored.idleCopy, htmlIdleCopy);
   assert.deepEqual((await request('gifts')).items, items);
   assert.deepEqual(restored.settings, settings);
   for (const [key, value] of Object.entries({ ...display, framing: 'window', city: 'bund', showNickname: false, soundEnabled: false })) assert.deepEqual(restored[key], value);

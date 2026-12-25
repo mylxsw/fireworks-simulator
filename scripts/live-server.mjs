@@ -109,7 +109,7 @@ function readConfig(file, label) {
 const DISPLAY_SETTINGS = {
   idleCopy: {
     kind: 'idle-copy',
-    max: 120,
+    max: 1200,
     defaultValue: { text: '发一句祝福，\n燃放你的烟花', align: 'center' },
     label: '待播文案',
   },

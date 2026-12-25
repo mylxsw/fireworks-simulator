@@ -1618,8 +1618,9 @@
                   <form id="idleCopyForm">
                     <label class="field">
                       <span>待播文案</span>
-                      <textarea class="input" id="idleCopyText" rows="3" maxlength="120"></textarea>
+                      <textarea class="input" id="idleCopyText" rows="4" maxlength="1200" spellcheck="false" aria-describedby="idleCopyHelp"></textarea>
                     </label>
+                    <p class="hint" id="idleCopyHelp">支持纯文本和 HTML。用 <code>font-size</code> 调字号、<code>font-family</code> 换字体、<code>&lt;strong&gt;</code> 加粗、<code>&lt;br&gt;</code> 换行。</p>
                     <label class="field">
                       <span>对齐方式</span>
                       <select id="idleCopyAlign">
@@ -3523,7 +3524,6 @@
             idleCopyText.value = copy.text;
             idleCopyAlign.value = copy.align;
           }
-          idleCopyText.style.textAlign = idleCopyAlign.value;
           saveIdleCopy.disabled = !copy || !idleCopyDirty || idleCopySaving;
         }
 
