@@ -904,6 +904,10 @@
       }
       #panel-rules input[type=checkbox] { accent-color: var(--gold); vertical-align: middle; }
       #panel-rules > .rule-line { flex-wrap: wrap; }
+      #guideOptions { border: 0; margin: 8px 0; padding: 0; min-width: 0; }
+      #guideOptions label { display: flex; align-items: baseline; gap: 6px; margin: 6px 0; overflow-wrap: anywhere; }
+      #guideOptions input { flex: none; }
+      #idleCopyText { box-sizing: border-box; width: 100%; min-height: 82px; padding: 8px; resize: vertical; }
       #refreshGifts { white-space: nowrap; }
       #giftRows { max-height: 220px; overflow: auto; }
       #giftRows button { white-space: normal; overflow-wrap: anywhere; width: 100%; text-align: left; margin: 3px 0; }
@@ -1611,6 +1615,22 @@
                   </label>
                   <p class="hint" id="frameHelp">OBS 画布和浏览器源均设为 1080 × 1920 或 720 × 1280。</p>
                   <p class="hint" id="frameSize" role="status"></p>
+                  <form id="idleCopyForm">
+                    <label class="field">
+                      <span>待播文案</span>
+                      <textarea class="input" id="idleCopyText" rows="3" maxlength="120"></textarea>
+                    </label>
+                    <label class="field">
+                      <span>对齐方式</span>
+                      <select id="idleCopyAlign">
+                        <option value="left">左对齐</option>
+                        <option value="center" selected>居中</option>
+                        <option value="right">右对齐</option>
+                      </select>
+                    </label>
+                    <button type="submit" id="saveIdleCopy" disabled>保存待播文案</button>
+                    <p class="feedback" role="status" id="idleCopyFeedback"></p>
+                  </form>
                   <label class="field">
                     <span>城市背景</span>
                     <select id="citySelect"></select>
@@ -1777,6 +1797,13 @@
                   <button id="addStarters" hidden>补充预设（默认关闭）</button>
                   <button class="accent" id="newRule">＋ 添加规则</button>
                 </div>
+                <details class="disclosure">
+                  <summary>选择直播指引 <span id="guideCount"></span></summary>
+                  <form id="guideForm">
+                    <fieldset id="guideOptions" aria-label="要显示的指引"></fieldset>
+                    <button id="saveGuide" type="submit" disabled>保存显示项</button>
+                  </form>
+                </details>
                 <div class="rule-line">
                   <label><input type="checkbox" id="fanTrio"> 已关注观众的祝福单独放三爆</label>
                   <button id="openSim">模拟互动 →</button>
@@ -2673,7 +2700,56 @@
         for (const key of ['fanTrio', 'collect']) {
           $(key).onchange = () => saveRules({ ...state.interactions, [key]: $(key).checked }, state.interactions);
         }
+        const guideFields = $('guideOptions');
+        const guideChecks = () => [...guideFields.querySelectorAll('input')];
+        let renderedGuideOptions;
+        function updateGuideSave() {
+          $('saveGuide').disabled = guideFields.disabled || !guideChecks().some(box => box.checked !== box.defaultChecked);
+        }
+        function renderGuideOptions() {
+          const options = state.guideOptions ?? [];
+          const signature = JSON.stringify(options);
+          if (signature === renderedGuideOptions) return;
+          renderedGuideOptions = signature;
+          const edits = new Map(guideChecks().filter(box => box.checked !== box.defaultChecked)
+            .map(box => [box.value, box.checked]));
+          guideFields.replaceChildren(...options.map(({ id, trigger, effect, selected }) => {
+            const label = document.createElement('label');
+            const box = document.createElement('input');
+            box.type = 'checkbox';
+            box.value = id;
+            box.defaultChecked = selected;
+            box.checked = edits.get(id) ?? selected;
+            label.append(box, trigger + ' → ' + effect);
+            return label;
+          }));
+          $('guideCount').textContent = '（已选 ' + options.filter(option => option.selected).length + ' 条）';
+          updateGuideSave();
+        }
+        guideFields.onchange = updateGuideSave;
+        $('guideForm').onsubmit = async event => {
+          event.preventDefault();
+          const config = state.interactions;
+          if (!config || guideFields.disabled || $('saveGuide').disabled) return;
+          const ids = new Set(config.guideIds ?? (state.guideOptions ?? [])
+            .filter(option => option.selected).map(option => option.id));
+          for (const box of guideChecks()) {
+            if (box.checked !== box.defaultChecked) {
+              if (box.checked) ids.add(box.value);
+              else ids.delete(box.value);
+            }
+          }
+          guideFields.disabled = true;
+          updateGuideSave();
+          try {
+            await saveRules({ ...config, guideIds: [...ids] }, config);
+          } finally {
+            guideFields.disabled = false;
+            updateGuideSave();
+          }
+        };
         function renderRules() {
+          renderGuideOptions();
           const config = state.interactions;
           if (!config || JSON.stringify(config) === renderedConfig) return;
           renderedConfig = JSON.stringify(config);
@@ -3428,7 +3504,55 @@
             cities: next.cities && next.cities.length ? next.cities : state.cities,
           };
           render();
+          renderIdleCopy();
         }
+
+        const idleCopyText = $('idleCopyText');
+        const idleCopyAlign = $('idleCopyAlign');
+        const saveIdleCopy = $('saveIdleCopy');
+        let idleCopyDirty = false;
+        let idleCopySaving = false;
+
+        function readIdleCopy() {
+          return { text: idleCopyText.value, align: idleCopyAlign.value };
+        }
+
+        function renderIdleCopy() {
+          const copy = state.idleCopy;
+          if (copy && !idleCopyDirty) {
+            idleCopyText.value = copy.text;
+            idleCopyAlign.value = copy.align;
+          }
+          idleCopyText.style.textAlign = idleCopyAlign.value;
+          saveIdleCopy.disabled = !copy || !idleCopyDirty || idleCopySaving;
+        }
+
+        $('idleCopyForm').oninput = () => {
+          const copy = state.idleCopy;
+          idleCopyDirty = !!copy && (idleCopyText.value !== copy.text || idleCopyAlign.value !== copy.align);
+          $('idleCopyFeedback').textContent = '';
+          renderIdleCopy();
+        };
+        $('idleCopyForm').onsubmit = async event => {
+          event.preventDefault();
+          if (saveIdleCopy.disabled) return;
+          const value = readIdleCopy();
+          idleCopySaving = true;
+          renderIdleCopy();
+          try {
+            const saved = await control('idleCopy', { value });
+            if (saved) {
+              idleCopyDirty = JSON.stringify(readIdleCopy()) !== JSON.stringify(value);
+              await loadState();
+            }
+            const feedback = $('idleCopyFeedback');
+            feedback.textContent = saved ? '待播文案已保存' : '保存失败，请重试';
+            feedback.className = 'feedback ' + (saved ? 'ok' : 'error');
+          } finally {
+            idleCopySaving = false;
+            renderIdleCopy();
+          }
+        };
 
         async function loadState() {
           try {

@@ -107,6 +107,12 @@ function readConfig(file, label) {
 }
 
 const DISPLAY_SETTINGS = {
+  idleCopy: {
+    kind: 'idle-copy',
+    max: 120,
+    defaultValue: { text: '发一句祝福，\n燃放你的烟花', align: 'center' },
+    label: '待播文案',
+  },
   textDensity: { min: 60, max: 400, step: 10, defaultValue: 140, label: '主烟花文字密度' },
   skyBrightness: { min: 0, max: 225, step: 5, defaultValue: 100, label: '夜空亮度' },
   mainBrightness: { min: 25, max: 500, step: 5, defaultValue: 100, label: '主烟花亮度' },
@@ -391,6 +397,11 @@ function loadWarmup() {
 }
 
 function validDisplayValue(value, setting) {
+  if (setting.kind === 'idle-copy') {
+    return !!value && typeof value === 'object' && !Array.isArray(value) &&
+      Object.keys(value).length === 2 && typeof value.text === 'string' && value.text.length <= setting.max &&
+      ['left', 'center', 'right'].includes(value.align);
+  }
   if (setting.kind === 'ids') {
     return Array.isArray(value) && value.length > 0 &&
       value.every((id) => typeof id === 'string' && setting.ids.has(id)) &&
@@ -572,7 +583,6 @@ const eventTypes = () => ['like', 'gift', 'follow'].filter(type =>
   (type === 'gift' && interactions.collect) || (type === 'follow' && interactions.fanTrio) || interactions.rules.some(r => r.enabled &&
     (r.type === type || (type === 'follow' && r.audience && r.audience !== 'all'))));
 function guideRules() {
-  if (!interactions.visible) return [];
   return interactions.rules.filter(r => r.enabled && !unavailable.has(r.type) &&
     r.match !== 'fallback' && r.match !== 'price' &&
     !(r.type === 'gift' && (r.words[0].length > 40 || isNumericGiftId(r.words[0])) && !giftNames.has(r.words[0])))
@@ -580,11 +590,12 @@ function guideRules() {
 }
 
 function showGiftNote() {
-  return interactions.visible && !unavailable.has('gift') &&
+  return !unavailable.has('gift') &&
     interactions.rules.some(r => r.type === 'gift' && r.enabled && (!r.audience || r.audience === 'all'));
 }
 
 function hints(rules = guideRules()) {
+  if (!interactions.visible) return [];
   const messages = rules.map(r => describe(r, catalog, session.counts.get(r.id)));
   if (showGiftNote()) {
     messages.push('先发「赠言 生日快乐」，再在 60 秒内送出礼物');
@@ -592,17 +603,17 @@ function hints(rules = guideRules()) {
   return messages;
 }
 
-function guide(rules) {
-  if (!interactions.visible) return [];
-  const entries = [{ trigger: '发一句祝福', effect: '排队放文字烟花' }];
+function guideOptions(rules = guideRules()) {
+  const entries = [{ id: 'blessing', trigger: '发一句祝福', effect: '排队放文字烟花' }];
   if (interactions.fanTrio && !unavailable.has('follow')) {
-    entries.push({ trigger: '已关注 · 发一句祝福', effect: '单独放三爆烟花' });
+    entries.push({ id: 'fan-blessing', trigger: '已关注 · 发祝福', effect: '放三爆烟花' });
   }
-  entries.push(...rules.map(r => describeGuideRule(r, catalog)));
+  entries.push(...rules.map(r => ({ id: 'rule:' + r.id, ...describeGuideRule(r, catalog) })));
   if (showGiftNote()) {
-    entries.push({ trigger: '先发「赠言 生日快乐」，60 秒内送礼', effect: '在礼物烟花里展示赠言' });
+    entries.push({ id: 'gift-note', trigger: '发「赠言 生日快乐」，60 秒内送礼', effect: '烟花展示赠言' });
   }
-  return entries;
+  const selected = new Set(interactions.guideIds ?? ['blessing']);
+  return entries.map(entry => ({ ...entry, selected: selected.has(entry.id) }));
 }
 function resetSession(failed = []) {
   unavailable = new Set(failed);
@@ -811,6 +822,7 @@ function lastLaunchDelay() {
 
 function statePayload() {
   const rules = guideRules();
+  const options = guideOptions(rules);
   return {
     type: 'state', segmentation: blessingSegmenter.status,
     countdownPresets,
@@ -830,7 +842,8 @@ function statePayload() {
     queue: state.queue.map(publicRequest),
     shows: state.shows.map(publicRequest),
     interactions, demoRules, starterRules, giftOptions: [...giftNames.values()], pulseGeneration,
-    hints: hints(rules), guide: guide(rules),
+    hints: hints(rules), guideOptions: options,
+    guide: interactions.visible ? options.filter(option => option.selected).map(({ trigger, effect }) => ({ trigger, effect })) : [],
     showCatalog: SHOWS, tributeCatalog: tribute,
     ambientStyleCatalog: AMBIENT_STYLE_CATALOG,
     sfxCatalog: SFX_CATALOG,
@@ -1088,6 +1101,7 @@ function applyControl(body) {
       state.city = city;
       break;
     }
+    case 'idleCopy':
     case 'textDensity':
     case 'skyBrightness':
     case 'mainBrightness':
@@ -1101,7 +1115,9 @@ function applyControl(body) {
       if (!validDisplayValue(body.value, setting)) {
         return {
           ok: false,
-          reason: setting.kind === 'ids'
+          reason: setting.kind === 'idle-copy'
+            ? `待播文案最多 ${setting.max} 字，请选择有效的对齐方式`
+            : setting.kind === 'ids'
             ? `${setting.label}不可用，请至少保留一种`
             : setting.kind === 'id'
               ? `${setting.label}不可用`
@@ -1441,6 +1457,9 @@ async function handleApi(req, res, url) {
       }
       if (body.expected !== JSON.stringify(interactions)) {
         return respondJson(res, 409, { ok: false, reason: '其他窗口已修改规则，请刷新后重试' });
+      }
+      if (next.guideIds) {
+        next.guideIds = next.guideIds.filter(id => !id.startsWith('rule:') || next.rules.some(rule => 'rule:' + rule.id === id));
       }
       try { saveConfig(ruleFile, next); }
       catch { return respondJson(res, 500, { ok: false, reason: '保存失败，请检查磁盘后重试' }); }

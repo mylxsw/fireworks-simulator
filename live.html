@@ -8,28 +8,20 @@
     />
     <meta name="theme-color" content="#03050b" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <meta name="description" content="花火实验室直播画面：发弹幕，放一朵自己的烟花。" />
-    <title>花火实验室 · 直播画面</title>
+    <meta name="description" content="直播烟花画面" />
+    <title>直播画面</title>
   </head>
   <body>
     <div id="liveApp" data-framing="phone" data-playing="0">
       <canvas id="liveFx" class="live-fx" aria-label="烟花演出画面"></canvas>
       <div class="live-vignette" aria-hidden="true"></div>
 
-      <section class="live-guide" id="liveGuide" aria-labelledby="liveGuideTitle" hidden>
-        <h2 id="liveGuideTitle">怎么玩</h2>
+      <section class="live-guide" id="liveGuide" aria-label="玩法指引" hidden>
         <ul id="liveGuideList"></ul>
       </section>
-      <header class="live-top">
-        <div class="live-brand">
-          <span class="live-mark" aria-hidden="true">花</span>
-          <span class="live-brand-name">花火实验室</span>
-          <span class="live-badge">LIVE</span>
-        </div>
-      </header>
 
       <section class="live-idle" id="liveIdle">
-        <h1>发一句祝福，<br />燃放你的烟花</h1>
+        <h1 id="liveIdleText">发一句祝福，&#10;燃放你的烟花</h1>
         <div class="live-next" id="liveNext" role="status"></div>
       </section>
 

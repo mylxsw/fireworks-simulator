@@ -65,20 +65,41 @@ test('operator preferences survive restarts without replaying actions', { timeou
     assert.ok(snapshot.hints.includes('先发「赠言 生日快乐」，再在 60 秒内送出礼物'));
     assert.match(snapshot.hints.join(' '), /送出 玫瑰/);
     assert.equal(snapshot.interactions.rules.filter(rule => rule.min === 123).length, 2);
-    assert.deepEqual(snapshot.guide, [
-      { trigger: '发一句祝福', effect: '排队放文字烟花' },
-      { trigger: '送「玫瑰」', effect: '放大型单爆' },
-      { trigger: '先发「赠言 生日快乐」，60 秒内送礼', effect: '在礼物烟花里展示赠言' },
-    ]);
+    assert.deepEqual(snapshot.guideOptions.map(option => option.id), ['blessing', 'rule:gift-1', 'gift-note']);
   };
   checkHints(initial);
-  const setGuide = visible => request('interactions', {
-    config: { ...initial.interactions, visible },
-    expected: JSON.stringify({ ...initial.interactions, visible: !visible }),
-  });
-  assert.ok((await setGuide(false)).ok);
+  assert.deepEqual(initial.guide, [{ trigger: '发一句祝福', effect: '排队放文字烟花' }]);
+  assert.deepEqual(initial.idleCopy, { text: '发一句祝福，\n燃放你的烟花', align: 'center' });
+  const guideIds = ['rule:gift-1', 'gift-note'];
+  const setGuide = async (changes, rules) => {
+    const { interactions } = await state();
+    return request('interactions', {
+      config: { ...interactions, ...(rules && { rules }), ...changes },
+      expected: JSON.stringify(interactions),
+    });
+  };
+  assert.equal((await setGuide({ guideIds: ['gift-note', 'gift-note'] })).ok, false);
+  assert.ok((await setGuide({ guideIds })).ok);
+  const picked = [
+    { trigger: '送「玫瑰」', effect: '放大型单爆' },
+    { trigger: '发「赠言 生日快乐」，60 秒内送礼', effect: '烟花展示赠言' },
+  ];
+  assert.deepEqual((await state()).guide, picked);
+  assert.ok((await setGuide({ visible: false })).ok);
   assert.deepEqual((await state()).guide, []);
-  assert.ok((await setGuide(true)).ok);
+  assert.deepEqual((await state()).guideOptions.filter(option => option.selected).map(option => option.id), guideIds);
+  assert.ok((await setGuide({ visible: true })).ok);
+  const toggleRose = enabled => setGuide({}, initial.interactions.rules.map(rule =>
+    rule.id === 'gift-1' ? { ...rule, enabled } : rule));
+  assert.ok((await toggleRose(false)).ok);
+  assert.deepEqual((await state()).guide, picked.slice(1));
+  assert.ok((await toggleRose(true)).ok);
+  assert.deepEqual((await state()).guide, picked);
+  const idleCopy = { text: '今晚见！\n\n送一朵烟花给你', align: 'right' };
+  assert.equal((await control('idleCopy', { value: { text: '无效', align: 'justify' } })).ok, false);
+  assert.equal((await control('idleCopy', { value: { text: '字'.repeat(121), align: 'left' } })).ok, false);
+  assert.ok((await control('idleCopy', { value: idleCopy })).ok);
+  assert.deepEqual((await state()).idleCopy, idleCopy);
   await control('pause');
   assert.equal((await request('trigger', { type: 'gift', name: '89999', count: 1 })).fired, 1);
   const [giftWithUnresolvedId] = (await state()).shows;
@@ -149,6 +170,8 @@ test('operator preferences survive restarts without replaying actions', { timeou
   assert.ok((await request('show', { show: 'tree' })).ok);
   const restored = await restart();
   checkHints(restored);
+  assert.deepEqual(restored.guide, picked);
+  assert.deepEqual(restored.idleCopy, idleCopy);
   assert.deepEqual((await request('gifts')).items, items);
   assert.deepEqual(restored.settings, settings);
   for (const [key, value] of Object.entries({ ...display, framing: 'window', city: 'bund', showNickname: false, soundEnabled: false })) assert.deepEqual(restored[key], value);

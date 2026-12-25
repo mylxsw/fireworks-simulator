@@ -2,7 +2,10 @@ import { LIKE_SHELL_LIMIT, StyleBag } from '../shared/ambient.mjs';
 
 // Rules are persisted. Counts, cooldowns and delivery buffers belong to one session.
 export function validateRules(config, catalog, blocked) {
-  if (!config || Object.keys(config).some(key => !['visible', 'rules', 'fanTrio', 'collect'].includes(key)) || ('collect' in config && typeof config.collect !== 'boolean') || ('fanTrio' in config && typeof config.fanTrio !== 'boolean') || typeof config.visible !== 'boolean' || !Array.isArray(config.rules) || config.rules.length > 40) return false;
+  if (!config || Object.keys(config).some(key => !['visible', 'rules', 'fanTrio', 'collect', 'guideIds'].includes(key)) || ('collect' in config && typeof config.collect !== 'boolean') || ('fanTrio' in config && typeof config.fanTrio !== 'boolean') || typeof config.visible !== 'boolean' || !Array.isArray(config.rules) || config.rules.length > 40) return false;
+  if ('guideIds' in config && (!Array.isArray(config.guideIds) || config.guideIds.length > 43 ||
+      new Set(config.guideIds).size !== config.guideIds.length || !config.guideIds.every(id =>
+        typeof id === 'string' && /^(blessing|fan-blessing|gift-note|rule:[\w-]{1,64})$/.test(id)))) return false;
   const ids = new Set();
   let fallback = false;
   for (const r of config.rules) {

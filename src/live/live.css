@@ -88,66 +88,6 @@ button {
     radial-gradient(120% 90% at 50% 45%, transparent 48%, rgba(0, 0, 0, 0.42) 100%);
 }
 
-.live-top {
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  z-index: 5;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 20px;
-  padding:
-    clamp(20px, 3.2vw, 46px)
-    clamp(22px, 4vw, 64px);
-  pointer-events: none;
-}
-
-.live-brand {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  min-width: 0;
-  text-shadow: 0 2px 18px rgba(0, 0, 0, 0.6);
-}
-
-.live-mark {
-  display: grid;
-  place-items: center;
-  width: clamp(34px, 3.2vw, 46px);
-  height: clamp(34px, 3.2vw, 46px);
-  border-radius: 50%;
-  border: 1px solid rgba(255, 196, 107, 0.55);
-  background:
-    radial-gradient(circle at 34% 28%, rgba(255, 236, 190, 0.95), rgba(255, 157, 66, 0.5) 55%, rgba(120, 44, 12, 0.3));
-  color: #3a1503;
-  font-family: "Songti SC", "STSong", "Noto Serif SC", serif;
-  font-size: clamp(16px, 1.5vw, 21px);
-  font-weight: 700;
-  box-shadow:
-    0 0 28px rgba(255, 157, 66, 0.32),
-    0 1px 0 rgba(255, 255, 255, 0.45) inset;
-}
-
-.live-brand-name {
-  font-family: "Songti SC", "STSong", "Noto Serif SC", serif;
-  font-size: clamp(18px, 1.8vw, 26px);
-  font-weight: 600;
-  letter-spacing: 0.14em;
-  white-space: nowrap;
-}
-
-.live-badge {
-  padding: 3px 8px 2px;
-  border: 1px solid rgba(255, 179, 92, 0.6);
-  border-radius: 999px;
-  color: var(--gold-soft);
-  font-size: clamp(8px, 0.72vw, 10px);
-  letter-spacing: 0.24em;
-  line-height: 1.4;
-}
-
 .live-idle {
   position: absolute;
   inset: 0;
@@ -180,7 +120,10 @@ button {
 .live-idle h1 {
   margin: 0;
   font-family: "Songti SC", "STSong", "Noto Serif SC", serif;
-  font-size: min(13vw, 10vh, 92px);
+  width: 100%;
+  font-size: min(var(--idle-font-size, 92px), 10cqh, var(--idle-width-limit, 100cqw), var(--idle-height-limit, 100cqh));
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   font-weight: 500;
   line-height: 1.32;
   letter-spacing: 0.04em;
@@ -310,10 +253,6 @@ button {
 }
 
 @media (max-width: 900px) {
-  .live-brand {
-    gap: 9px;
-  }
-
   .live-now {
     bottom: 28px;
     border-radius: 16px;
@@ -326,18 +265,6 @@ button {
 }
 
 @media (max-width: 600px) {
-  .live-top {
-    padding: 18px 18px 0;
-  }
-
-  .live-brand-name {
-    letter-spacing: 0.08em;
-  }
-
-  .live-badge {
-    display: none;
-  }
-
   .live-now {
     left: 16px;
     right: 16px;
@@ -385,7 +312,7 @@ button {
   overflow: hidden;
 }
 
-#liveApp[data-festival] :is(.live-top, .live-now, .live-idle, .live-notice) {
+#liveApp[data-festival] :is(.live-now, .live-idle, .live-notice) {
   display: none;
 }
 
@@ -394,42 +321,24 @@ button {
   z-index: 5;
   right: max(4.2%, env(safe-area-inset-right));
   bottom: max(6.2%, env(safe-area-inset-bottom));
-  width: min(calc(17.4em * var(--guide-columns, 1)), 91.6%);
+  width: max-content;
+  max-width: min(calc(25em * var(--guide-columns, 1)), 78%);
   color: var(--ink);
-  font-size: clamp(10px, 1.63cqw, 22px);
-  line-height: 1.54;
+  font-size: clamp(10px, 1.45cqw, 20px);
+  line-height: 1.38;
+  text-align: right;
   overflow-wrap: anywhere;
   text-shadow: 0 1px 2px #02040a, 0 0 5px #02040a, 0 0 10px #02040a;
   pointer-events: none;
 }
 
-.live-guide h2 {
-  margin: 0 0 .22em;
-  font: inherit;
-  font-weight: 650;
-  color: var(--gold-soft);
-}
-
 .live-guide ul {
   display: grid;
   grid-template-columns: repeat(var(--guide-columns, 1), minmax(0, 1fr));
-  gap: 0 1.4em;
+  gap: .18em 1.4em;
   padding: 0;
   margin: 0;
   list-style: none;
-}
-
-.live-guide li {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
-  gap: .6em;
-  align-items: baseline;
-}
-
-.live-guide-effect {
-  display: flex;
-  gap: .6em;
-  color: #eee0cf;
 }
 
 .live-guide-arrow { color: #d6ac83; }
@@ -452,38 +361,21 @@ button {
 
 @container (max-aspect-ratio: 4/5) {
   /* Leave room for the host header, reactions and scrolling comments. */
-  .live-top {
-    top: max(10%, env(safe-area-inset-top));
-    left: 10%;
-    right: 10%;
-    justify-content: center;
-    padding: 0;
-  }
-  #liveApp[data-playing="1"] .live-top,
   #liveApp[data-special]:not([data-gift]) .live-now { display: none; }
   .live-notice { top: 24%; font-size: 3.6cqw; width: max-content; max-width: 76%; }
-  .live-brand { gap: 1.6cqw; }
-  .live-mark { width: 6.5cqw; height: 6.5cqw; font-size: 3.4cqw; }
-  .live-brand-name { font-size: 3.8cqw; letter-spacing: .06em; }
-  .live-badge { display: none; }
   .live-guide {
     right: max(12%, env(safe-area-inset-right));
     bottom: max(17%, env(safe-area-inset-bottom));
-    width: min(calc(17.4em * var(--guide-columns, 1)), 76%);
-    font-size: clamp(9px, 3.25cqw, 26px);
-    line-height: 1.38;
+    max-width: 76%;
+    font-size: clamp(9px, 3cqw, 24px);
   }
   .live-guide[data-dense] {
     bottom: max(17%, env(safe-area-inset-bottom));
     font-size: clamp(8px, 2.7cqw, 22px);
   }
   .live-guide[data-dense] ul { gap: .35em 1em; }
-  .live-guide[data-dense] li {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 0;
-  }
   .live-idle { padding: 0 10% 19cqh; }
-  .live-idle h1 { font-size: 11.5cqw; }
+  .live-idle h1 { --idle-font-size: 11.5cqw; }
   .live-next {
     display: -webkit-box;
     -webkit-line-clamp: 2;

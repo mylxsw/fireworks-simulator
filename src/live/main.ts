@@ -63,6 +63,7 @@ interface GuideEntry {
 interface LiveState {
   framing?: 'phone' | 'window';
   guide?: GuideEntry[];
+  idleCopy?: { text: string; align: 'left' | 'center' | 'right' };
   festival?: Festival | null;
   serverNow?: number;
   settings?: { gap: number };
@@ -105,6 +106,7 @@ function byId<T extends HTMLElement>(id: string): T {
 
 const app = byId<HTMLDivElement>('liveApp');
 const fx = byId<HTMLCanvasElement>('liveFx');
+const liveIdleText = byId<HTMLElement>('liveIdleText');
 const liveNext = byId<HTMLElement>('liveNext');
 const liveNow = byId<HTMLElement>('liveNow');
 const liveNowUser = byId<HTMLElement>('liveNowUser');
@@ -302,18 +304,11 @@ function updateGuide(): void {
   liveGuide.toggleAttribute('data-dense', columns > 1);
   liveGuideList.replaceChildren(...entries.map(({ trigger, effect }) => {
     const row = document.createElement('li');
-    const action = document.createElement('span');
-    action.textContent = trigger;
-    const result = document.createElement('span');
-    result.className = 'live-guide-effect';
     const arrow = document.createElement('span');
     arrow.className = 'live-guide-arrow';
     arrow.setAttribute('aria-hidden', 'true');
     arrow.textContent = '→';
-    const effectText = document.createElement('span');
-    effectText.textContent = effect;
-    result.append(arrow, effectText);
-    row.append(action, result);
+    row.append(trigger + ' ', arrow, ' ' + effect);
     return row;
   }));
 }
@@ -430,6 +425,18 @@ function updateChrome(): void {
   app.toggleAttribute('data-special', Boolean(livePlaying?.show));
   app.toggleAttribute('data-gift', !!livePlaying?.gift);
   liveNext.textContent = state.paused ? '烟花稍后继续' : '';
+  if (state.idleCopy) {
+    const { text, align } = state.idleCopy;
+    liveIdleText.style.textAlign = align;
+    liveIdleText.hidden = !text.trim();
+    if (text !== liveIdleText.textContent) {
+      liveIdleText.textContent = text;
+      const lines = text.split(/\r\n?|\n/);
+      const longest = Math.max(1, ...lines.map(line => Array.from(line).length));
+      liveIdleText.style.setProperty('--idle-width-limit', `${78 / longest}cqw`);
+      liveIdleText.style.setProperty('--idle-height-limit', `${44 / lines.length}cqh`);
+    }
+  }
 
   if (livePlaying) {
     if (livePlaying.show) {
@@ -440,7 +447,7 @@ function updateChrome(): void {
       liveNowUser.textContent = state.showNickname && user && user !== '操作台' ? user : '烟花表演';
       liveNowText.textContent = (livePlaying.mode === 'single' ? show?.shapeName : show?.name) ?? '';
     } else if (warmupPlaying) {
-      liveNowUser.textContent = '发一句祝福，燃放你的烟花';
+      liveNowUser.textContent = (liveIdleText.textContent ?? '').replace(/\s*\n\s*/g, ' ');
       liveNowText.textContent = livePlaying.text;
     } else {
       const group = livePlaying.members ?? [livePlaying];
