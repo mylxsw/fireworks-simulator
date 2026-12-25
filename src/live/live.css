@@ -377,7 +377,7 @@ button {
     font-size: clamp(8px, 2.7cqw, 22px);
   }
   .live-guide[data-dense] ul { gap: .35em 1em; }
-  .live-idle { padding: 0 10% 19cqh; }
+  .live-idle { padding: 0 10% 13cqh; }
   #liveIdleText { --idle-font-size: 11.5cqw; }
   .live-next {
     display: -webkit-box;
