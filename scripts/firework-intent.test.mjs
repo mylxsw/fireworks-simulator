@@ -254,6 +254,7 @@ test('classifier fails closed for API errors and never exposes the API key', asy
 
 async function startMockTypeSafe() {
   const requests = [];
+  const chatRequests = [];
   const server = createServer((req, res) => {
     const chunks = [];
     req.on('data', (chunk) => chunks.push(chunk));
@@ -263,11 +264,17 @@ async function startMockTypeSafe() {
       try {
         body = raw ? JSON.parse(raw) : null;
       } catch {}
-      requests.push({ method: req.method, url: req.url, headers: req.headers, body });
       const send = (status, data) => {
         res.writeHead(status, { 'content-type': 'application/json' });
         res.end(JSON.stringify(data));
       };
+      if (req.url === '/v1/chat/completions') {
+        chatRequests.push({ body, headers: req.headers, reply: screens => send(200, {
+          choices: [{ message: { content: JSON.stringify({ screens }) } }],
+        }) });
+        return;
+      }
+      requests.push({ method: req.method, url: req.url, headers: req.headers, body });
       const state = body?.state || '';
       if (state === '超时祝福') return;
       if (state === '帮我放个坏掉的') {
@@ -281,6 +288,7 @@ async function startMockTypeSafe() {
         '新年快乐呀': 0.96,
         '大家晚上好': 0.04,
         '帮我放个🫰': 0.91,
+        '愿小明新的一年平安快乐,一切顺利': 0.97,
       };
       const probability = probabilities[state];
       if (probability === undefined) {
@@ -293,7 +301,7 @@ async function startMockTypeSafe() {
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   const { port } = server.address();
-  return { server, base: `http://127.0.0.1:${port}`, requests };
+  return { server, base: `http://127.0.0.1:${port}`, requests, chatRequests };
 }
 
 test('unconfigured AI rejects all audience commands while manual playback remains available', async (t) => {
@@ -489,6 +497,9 @@ test('live server classifies arbitrary danmaku with Jev including legacy command
       TYPESAFE_MODEL: 'jev-test',
       TYPESAFE_TIMEOUT_MS: '650',
       TYPESAFE_THRESHOLD: '0.5',
+      TYPESAFE_CHAT_API_URL: '',
+      TYPESAFE_CHAT_MODEL: 'chat-test',
+      TYPESAFE_CHAT_API_KEY: '',
       DOUYIN_APP_ID: '',
       DOUYIN_APP_SECRET: '',
       DOUYIN_PUSH_SECRET: '',
@@ -718,6 +729,72 @@ test('live server classifies arbitrary danmaku with Jev including legacy command
     assert.equal(show.timing.offsets.length, stages);
     await post('done', show);
   }
+
+  await t.test('segmentation runs after admission and the renderer receives a timed screen sequence', async () => {
+    const text = '愿小明新的一年平安快乐,一切顺利';
+    const screens = [['愿小明', '新的一年', '平安快乐,'], ['一切顺利']];
+    const setAI = aiSegmentation => post('control', { action: 'settings', settings: { aiSegmentation } });
+    const claim = () => fetch(base + '/api/live/next', { method: 'POST' });
+    async function waitFor(read) {
+      for (let i = 0; i < 100; i++) {
+        const value = await read();
+        if (value) return value;
+        await delay(20);
+      }
+      assert.fail('断句状态未更新');
+    }
+
+    assert.equal((await snapshot()).settings.aiSegmentation, false);
+    const baseline = await direct(text);
+    assert.equal(baseline.request.screens.flat().join(''), text);
+    assert.equal(typeSafe.chatRequests.length, 0);
+    await post('control', { action: 'clear' });
+    assert.ok((await setAI(true)).ok);
+    assert.deepEqual((await snapshot()).segmentation, { configured: true, model: 'chat-test', maxChars: 48 });
+
+    const approved = await sendEvent(event({ id: 'segmentation-live', data: { content: text } }));
+    assert.equal(approved.body.accepted, 1);
+    const chat = await waitFor(() => typeSafe.chatRequests[0]);
+    assert.equal(chat.body.model, 'chat-test');
+    assert.equal(chat.headers.authorization, `Bearer ${SECRET_KEY}`);
+    assert.deepEqual(chat.body.messages[1], { role: 'user', content: text });
+    assert.equal((await claim()).status, 204);
+    assert.ok((await direct('新年快乐')).ok);
+    chat.reply(screens);
+    await waitFor(async () => (await snapshot()).queue[0]?.screens[0].length === 3);
+    const show = await (await claim()).json();
+    assert.deepEqual(show.members.map(item => item.text), [text, '新年快乐']);
+    assert.deepEqual(show.members[0].screens, screens);
+    assert.deepEqual(show.timing.pageOffsets, [[0, 3.25], []]);
+    assert.ok(show.timing.bursts[1] > show.timing.bursts[0] + show.timing.pageOffsets[0][1]);
+    await post('done', show);
+
+    await direct(text);
+    const invalid = await waitFor(() => typeSafe.chatRequests[1]);
+    invalid.reply([['擅自替换祝福'], ['一切顺利']]);
+    const fallback = await waitFor(async () => {
+      const response = await claim();
+      return response.status === 200 && response.json();
+    });
+    assert.deepEqual(fallback.screens, baseline.request.screens);
+    await post('done', fallback);
+
+    await direct(text);
+    await waitFor(() => typeSafe.chatRequests[2]); // Upstream stays silent.
+    const timedOut = await waitFor(async () => {
+      const response = await claim();
+      return response.status === 200 && response.json();
+    });
+    assert.deepEqual(timedOut.screens, baseline.request.screens);
+    await post('done', timedOut);
+
+    const sent = await direct(text);
+    await waitFor(() => typeSafe.chatRequests[3]);
+    assert.ok((await setAI(false)).ok);
+    const disabled = await (await claim()).json();
+    assert.deepEqual(disabled.screens, sent.request.screens);
+    assert.equal(disabled.id, sent.request.id);
+  });
 });
 
 test('Jev shares duplicate decisions, correlates answers by key and isolates missing scores', async () => {

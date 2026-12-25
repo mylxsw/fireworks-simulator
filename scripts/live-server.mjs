@@ -2,6 +2,7 @@ import { LIKE_SHELL_LIMIT } from '../shared/ambient.mjs';
 import { validateRules, createSession, describe } from './interactions.mjs';
 import { countdownPresets, createNewYear, program } from './new-year.mjs';
 import { planBlessings } from './blessing.mjs';
+import { SEGMENTATION_TIMEOUT_MS, createBlessingSegmenter, displayText, localBlessingScreens } from './blessing-text.mjs';
 import { createServer } from 'node:http';
 import { createReadStream, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { stat } from 'node:fs/promises';
@@ -149,7 +150,7 @@ function defaultWarmup() {
 const settings = {
   repeats: 3, scale: 2, smart: true, petals: true, finale: true,
   together: true, size: 5, batches: 2, target: 10, gap: 1.3,
-  jevSize: 8, jevWindow: 120,
+  jevSize: 8, jevWindow: 120, aiSegmentation: false,
 };
 const limits = {
   repeats: [1, 3], scale: [1, 3],
@@ -218,6 +219,8 @@ function persistFestival(force = false) {
 // Rehearsal uses the same model with a separate batch, cache and capacity.
 const previewIntent = createFireworkIntentClassifier();
 const fireworkIntent = createFireworkIntentClassifier({ canSend: () => hasQueueSpace() || festival.collecting() });
+const blessingSegmenter = createBlessingSegmenter();
+let pendingLayouts = new WeakMap();
 
 const sseClients = new Set();
 
@@ -296,20 +299,20 @@ const DANMAKU_CONTENT_CLEAN_RE =
 const DANMAKU_EDGE_PUNCTUATION_RE =
   /^[\s，。！？、：；,.!?:;'"“”‘’（）()【】\[\]《》<>·—…\-~]+|[\s，。！？、：；,.!?:;'"“”‘’（）()【】\[\]《》<>·—…\-~]+$/gu;
 
-function finishDanmakuContent(content) {
+function finishDanmakuContent(content, paginate) {
   if (!content) return { ok: false, reason: '请写一句祝福' };
   if (BLOCKLIST.some((word) => content.includes(word))) {
     return { ok: false, reason: '这句话不适合在直播间放' };
   }
 
-  content = truncateGraphemes(content, MAX_TEXT).trim();
-  if (!content) {
+  const visible = paginate ? displayText(content) : truncateGraphemes(content, MAX_TEXT).trim();
+  if (!visible) {
     return { ok: false, reason: '文字里没有可以放上天的字符' };
   }
-  return { ok: true, content };
+  return { ok: true, content: visible, ...(paginate && visible !== content ? { truncated: true } : {}) };
 }
 
-function parseDanmaku(value, { loose = false, direct = false } = {}) {
+function parseDanmaku(value, { loose = false, direct = false, paginate = false } = {}) {
   const raw = normalizeDanmakuInput(value);
   if (direct) {
     const legacy = raw.match(/^#?\s*烟花(?:\s+|[:：,，]\s*)(.+)$/u);
@@ -318,7 +321,7 @@ function parseDanmaku(value, { loose = false, direct = false } = {}) {
       .replace(DANMAKU_CONTENT_CLEAN_RE, '')
       .replace(/\s+/g, ' ')
       .trim();
-    return finishDanmakuContent(content);
+    return finishDanmakuContent(content, paginate);
   }
 
   const match = raw.match(DANMAKU_COMMAND_RE);
@@ -337,7 +340,7 @@ function parseDanmaku(value, { loose = false, direct = false } = {}) {
     content = content.replace(DANMAKU_EDGE_PUNCTUATION_RE, '').trim();
   }
 
-  return finishDanmakuContent(content);
+  return finishDanmakuContent(content, paginate);
 }
 
 function normalizeWarmupEffects(value) {
@@ -633,10 +636,12 @@ async function simulate(body) {
     previewIntent.configure(settings.jevSize, settings.jevWindow);
     const review = await reviewDanmaku(text, false, true);
     if (!review.ok) return review;
-    const parsed = parseDanmaku(text, { loose: true });
+    const parsed = parseDanmaku(text, { loose: true, paginate: true });
     if (!parsed.ok) return parsed;
-    samples.push({ action: 'blessing', user: sanitizeUser(event.user), text: parsed.content,
-      timing: planBlessings(settings, 1), textDensity: state.textDensity, textFont: state.textFont,
+    const ai = settings.aiSegmentation ? await blessingSegmenter.segment(parsed.content) : null;
+    const screens = ai ?? localBlessingScreens(parsed.content);
+    samples.push({ action: 'blessing', user: sanitizeUser(event.user), text: parsed.content, screens,
+      timing: planBlessings(settings, 1, [screens.length]), textDensity: state.textDensity, textFont: state.textFont,
       showNickname: state.showNickname });
   }
   const progress = rules.filter(r => r.enabled && r.every > 1)
@@ -746,6 +751,7 @@ function publicRequest(request) {
   const { id, user, text, createdAt, index, startedAt } = request;
   return {
     id, user, text, createdAt, index,
+    ...(request.screens ? { screens: request.screens } : {}),
     ...(request.gift ? { gift: request.gift, source: request.source } : {}),
     ...(request.show ? { show: request.show, mode: request.mode, source: request.source } : {}),
     ...(request.members ? { members: request.members.map(publicRequest) } : {}),
@@ -756,12 +762,12 @@ function publicRequest(request) {
 
 // Keep the queue in arrival order. A fan trio gets its own round.
 function queuePlan(waiting) {
-  if (!state.queue.length) return planBlessings(settings, waiting);
   const index = state.queue.length - waiting;
-  if (state.queue[index]?.trio) return planBlessings({ ...settings, repeats: 3, smart: false, petals: true, finale: true }, 1);
-  const plan = planBlessings(settings, waiting);
-  const split = state.queue.slice(index, index + plan.bursts.length).findIndex(item => item.trio);
-  return split > 0 ? planBlessings({ ...settings, size: split }, waiting) : plan;
+  const members = state.queue.slice(index, index + batchSize());
+  const screens = members.map(item => item.screens?.length ?? 1);
+  const split = members.findIndex(item => item.trio);
+  if (split === 0) return planBlessings({ ...settings, repeats: 3, smart: false, petals: true, finale: true }, 1, screens);
+  return planBlessings(split > 0 ? { ...settings, size: split } : settings, waiting, screens);
 }
 
 function lastLaunchDelay() {
@@ -782,7 +788,7 @@ function lastLaunchDelay() {
 
 function statePayload() {
   return {
-    type: 'state',
+    type: 'state', segmentation: blessingSegmenter.status,
     countdownPresets,
     configWarnings: [...configWarnings], configRevision, instanceId,
     festival: festival.snapshot(state.showNickname),
@@ -825,7 +831,7 @@ function broadcastState() {
 }
 
 function addMessage(userValue, textValue, options) {
-  const parsed = parseDanmaku(textValue, options);
+  const parsed = parseDanmaku(textValue, { ...options, paginate: true });
   if (!parsed.ok) return parsed;
   const queued = hasQueueSpace();
   if (!queued && !(options.audience && festival.collecting())) return { ok: false, reason: QUEUE_FULL };
@@ -839,15 +845,27 @@ function addMessage(userValue, textValue, options) {
   };
   if (options.audience) {
     festival.tick();
-    festival.record(request, options.userId, options.receivedAt);
+    festival.record({ user: request.user, text: truncateGraphemes(request.text, MAX_TEXT).trim() }, options.userId, options.receivedAt);
   }
-  if (queued) state.queue.push(request);
-  else {
+  if (!queued) {
     castChanged = true;
     return { ok: true, collectedOnly: true };
   }
+  request.screens = localBlessingScreens(request.text);
+  state.queue.push(request);
+  const layout = settings.aiSegmentation && blessingSegmenter.segment(request.text);
+  if (layout) {
+    pendingLayouts.set(request, layout);
+    void layout.then(screens => {
+      if (pendingLayouts.get(request) !== layout) return;
+      pendingLayouts.delete(request);
+      if (!state.queue.includes(request)) return;
+      if (screens) request.screens = screens;
+      broadcastState();
+    });
+  }
   broadcastState();
-  return { ok: true, request: publicRequest(request) };
+  return { ok: true, request: publicRequest(request), ...(parsed.truncated ? { truncated: true } : {}) };
 }
 
 // Entry point for every staged show: the operator console and any later external
@@ -926,6 +944,9 @@ function claimNext() {
   if (!state.queue.length) return null;
   const timing = queuePlan(state.queue.length);
   if (festival.reserved(timing.seconds + 2)) return null;
+  // New arrivals must not keep extending the first viewer's wait for segmentation.
+  if (Date.now() - state.queue[0].createdAt < SEGMENTATION_TIMEOUT_MS &&
+      state.queue.slice(0, timing.bursts.length).some(item => pendingLayouts.has(item))) return null;
   lastInteraction = false;
   const members = state.queue.splice(0, timing.bursts.length);
   const request = members[0];
@@ -987,6 +1008,7 @@ function applyControl(body) {
       }
       const next = { ...settings, ...updates };
       saveOperator({ settings: next });
+      if (settings.aiSegmentation && !next.aiSegmentation) pendingLayouts = new WeakMap();
       Object.assign(settings, next);
       fireworkIntent.configure(settings.jevSize, settings.jevWindow);
       break;

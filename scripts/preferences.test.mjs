@@ -100,8 +100,9 @@ test('operator preferences survive restarts without replaying actions', { timeou
   assert.equal(initial.mainBrightness, 100);
   assert.equal(initial.warmup.enabled, false);
   assert.equal(initial.warmup.effects[0].text, '平安');
+  assert.equal(initial.settings.aiSegmentation, false);
   const settings = { repeats: 2, scale: 1, smart: false, petals: false, finale: false, together: false,
-    size: 3, batches: 4, target: 16, gap: 2.5, jevSize: 4, jevWindow: 250 };
+    size: 3, batches: 4, target: 16, gap: 2.5, jevSize: 4, jevWindow: 250, aiSegmentation: true };
   assert.equal((await control('textDensity', { value: 410 })).ok, false);
   const display = { textDensity: 400, mainBrightness: 150, ambientBrightness: 80, ambientCount: 4,
     ambientInterval: 1.5, ambientStyles: ['willow', ...trees], sfx: 'boom', textFont: initial.fontCatalog[1].id };

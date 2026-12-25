@@ -1535,7 +1535,7 @@
                 <p class="hint" id="douyinConfig"></p>
                 <p class="hint" id="intentConfig"></p>
                 <p class="hint">自动保存来源，重启后仍需手动启动采集。</p>
-                <p class="hint">观众直接发送祝福，审核通过后自动排队，最多展示 12 个字符。</p>
+                <p class="hint">观众直接发送祝福，审核通过后自动排队。长祝福会依次分屏播放。</p>
                 <p class="hint">外部服务可调用 <code>POST /api/live/messages</code>，参数为 <code>{ user, text }</code>。</p>
               </details>
             </section>
@@ -1829,6 +1829,11 @@
                     </div>
                   </fieldset>
                   <p class="hint">自动保存，对后续批次生效。每次设为 1 条可切回逐条判断。</p>
+                  <fieldset>
+                    <legend>弹幕文字排版</legend>
+                    <label class="toggle">AI 断句<input name="aiSegmentation" type="checkbox" aria-describedby="segmentationStatus" /></label>
+                    <p class="hint" id="segmentationStatus" role="status"></p>
+                  </fieldset>
                   <div class="controls">
                     <button class="accent" type="submit" disabled>重试保存</button>
                   </div>
@@ -2499,11 +2504,16 @@
           if (state.settings) {
             for (const field of settingsForm.querySelectorAll('input, select')) {
               if (edits.has(field.name) || field === document.activeElement && !field.validity.valid) continue;
-              if (field.type === 'checkbox') field.checked = state.settings[field.name];
+              if (field.type === 'checkbox') field.checked = Boolean(state.settings[field.name]);
               else field.value = state.settings[field.name];
             }
             settingsForm.querySelector('button').disabled = false;
           }
+          const segmentation = state.segmentation;
+          $('segmentationStatus').textContent = state.settings?.aiSegmentation
+            ? segmentation?.configured ? `已开启 · ${segmentation.model} · 超时自动按本地规则断句`
+              : '等待配置断句接口和模型 · 当前使用本地规则'
+            : '当前使用本地规则断句和分屏';
           queueList.textContent = '';
           queueList.hidden = state.queue.length === 0;
           queueEmpty.hidden = state.queue.length > 0;
@@ -2524,7 +2534,8 @@
             body.className = 'queue-body';
             const user = document.createElement('div');
             user.className = 'queue-user';
-            user.textContent = '第 ' + (Math.floor(index / state.batchSize) + 1) + ' 批 · @' + item.user;
+            user.textContent = '第 ' + (Math.floor(index / state.batchSize) + 1) + ' 批 · @' + item.user +
+              (item.screens?.length > 1 ? ` · ${item.screens.length} 屏` : '');
             const text = document.createElement('div');
             text.className = 'queue-text';
             text.textContent = item.text;
@@ -3427,9 +3438,6 @@
 
         function syncSendMode() {
           sendBtn.textContent = simulateAudience.checked ? '审核并发送' : '直接补发';
-          // Check the entire comment, including anything after the 12 displayed characters.
-          if (simulateAudience.checked) contentInput.removeAttribute('maxlength');
-          else contentInput.maxLength = 12;
         }
         try {
           const previous = sessionStorage.getItem(simulationKey);
@@ -3464,7 +3472,6 @@
           const submission = ++latestSubmission;
           contentInput.focus();
           if (!content) return setFeedback('先写点想放的内容', 'error');
-          if (!simulate && content.length > 12) return setFeedback('直接补发限 12 字，请缩短内容', 'error');
 
           // Prevent a double click during review without blocking rapid direct submissions.
           sendBtn.disabled = simulateAudience.disabled = simulate;
@@ -3482,7 +3489,8 @@
             if (data.interaction) return setFeedback(data.message, 'ok');
             if (!response.ok || !data.ok || !data.request?.id) throw new Error();
             const status = simulate ? 'AI 审核通过，已入队' : '已加入队列';
-            setFeedback(`${status}：${data.request.text}`, 'ok');
+            const limit = state.segmentation?.maxChars ?? 48;
+            setFeedback(`${status}${data.truncated ? `，上屏最多 ${limit} 字` : ''}：${data.request.text}`, 'ok');
           } catch {
             if (submission === latestSubmission) setFeedback('无法确认是否入队，请核对队列', 'error');
           } finally {

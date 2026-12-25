@@ -441,6 +441,7 @@ export function compileFirework(
 export interface BlessingTiming {
   bursts: number[];
   offsets: number[];
+  pageOffsets?: number[][];
   seconds: number;
   scale: number;
   petals: boolean;
@@ -494,11 +495,12 @@ export interface BurstPlacement {
   color?: ColorId;
 }
 
-export function combineLiveShows(parts: FireworkSpec[], aspect: number, timing?: BlessingTiming,
+export function combineLiveShows(parts: (FireworkSpec | FireworkSpec[])[], aspect: number, timing?: BlessingTiming,
   placement?: BurstPlacement): FireworkSpec {
   if (!parts.length) throw new Error('empty-show');
-  if (!timing) return parts[0]; // Idle warm-up.
-  const { offsets, bursts, petals, finale } = timing;
+  const first = Array.isArray(parts[0]) ? parts[0][0] : parts[0];
+  if (!timing) return first; // Idle warm-up.
+  const { offsets, pageOffsets, bursts, petals, finale } = timing;
   const solo = parts.length === 1;
   const sweep = Math.min(1, aspect / 0.56);
   const radius = placement?.radius ?? [0, 0.72, 1, 1.25][timing.scale] * (solo ? 1 : 0.76);
@@ -510,27 +512,33 @@ export function combineLiveShows(parts: FireworkSpec[], aspect: number, timing?:
   }));
   const satellites: SatelliteSpec[] = [];
   const stars: StarSpec[] = [];
-  parts.forEach((part, i) => {
+  parts.forEach((member, i) => {
     const center = centers[i];
     const { x, y } = center;
-    const dots = part.stars.filter(star => star.hold);
-    const xs = dots.map(dot => dot.x);
-    const ys = dots.map(dot => dot.y);
-    const cx = (Math.min(...xs) + Math.max(...xs)) / 2;
-    const cy = (Math.min(...ys) + Math.max(...ys)) / 2;
-    const halfWidth = Math.max(0.1, Math.max(...xs) - cx);
-    const halfHeight = Math.max(0.1, Math.max(...ys) - cy);
-    const dense = denseTextFactor(dots.length);
-    const fit = placement ? Math.min(placement.width / (2 * halfWidth), placement.height / (2 * halfHeight))
-      : Math.min(solo ? 1.1 : 0.88, (solo ? 3.45 : 2.72) * sweep / halfWidth,
-        (solo ? 2 + 0.42 * dense : 1.4) / halfHeight);
-    // Small inscriptions and long captions need less spread to stay legible.
-    const spread = Math.min(1, fit, 2.5 / (placement?.life ?? 2.5));
+    const frames = (Array.isArray(member) ? member : [member]).map(part => {
+      const dots = part.stars.filter(star => star.hold);
+      const xs = dots.map(dot => dot.x);
+      const ys = dots.map(dot => dot.y);
+      const cx = (Math.min(...xs) + Math.max(...xs)) / 2;
+      const cy = (Math.min(...ys) + Math.max(...ys)) / 2;
+      const halfWidth = Math.max(0.1, Math.max(...xs) - cx);
+      const halfHeight = Math.max(0.1, Math.max(...ys) - cy);
+      const dense = denseTextFactor(dots.length);
+      const fit = placement ? Math.min(placement.width / (2 * halfWidth), placement.height / (2 * halfHeight))
+        : Math.min(solo ? 1.1 : 0.88, (solo ? 3.45 : 2.72) * sweep / halfWidth,
+          (solo ? 2 + 0.42 * dense : 1.4) / halfHeight);
+      // Small inscriptions and long captions need less spread to stay legible.
+      const spread = Math.min(1, fit, 2.5 / (placement?.life ?? 2.5));
+      return { part, dots, cx, cy, halfWidth, dense, fit, spread };
+    });
     const inks: ColorId[] = ['blue', 'violet', 'pink', 'red', 'orange'];
-    offsets.forEach((offset, stage) => {
+    const pages = pageOffsets?.[i];
+    const stages = pages?.length ? pages : offsets;
+    stages.forEach((offset, stage) => {
+      const { part, dots, cx, cy, halfWidth, dense, fit, spread } = frames[pages?.length ? stage : 0];
       const delay = center.delay + offset;
-      const silver = offsets.length === 3 && stage === 0;
-      const last = stage === offsets.length - 1;
+      const silver = stages.length >= 3 && stage === 0;
+      const last = stage === stages.length - 1;
       const gold = last && finale;
       const tint = placement?.color ?? (silver ? 'white' : gold ? 'gold' : 'pink');
       if (stage === 0) center.color = tint;
@@ -545,7 +553,7 @@ export function combineLiveShows(parts: FireworkSpec[], aspect: number, timing?:
           size: dot.size * Math.max(0.62, Math.min(1.25, fit)) * (silver ? 0.84 : 1),
           life: placement?.life ? placement.life * (.89 + dot.seed * .11) : (last ? 1.99 : 1.74) + dot.seed * 0.95 });
       }
-      if (!silver && petals && (!last || offsets.length === 1 || !finale)) {
+      if (!silver && petals && (!last || stages.length === 1 || !finale)) {
         stars.push(...bloom(x, y, delay, radius, false, part.seed));
       }
       if (gold) stars.push(...bloom(x, y, delay, radius, true, part.seed));
@@ -555,6 +563,6 @@ export function combineLiveShows(parts: FireworkSpec[], aspect: number, timing?:
       }
     });
   });
-  return { ...parts[0], centers, stars, satellites, burstTime, blessing: true, liveFx: true, coastTime: 0.12,
+  return { ...first, centers, stars, satellites, burstTime, blessing: true, liveFx: true, coastTime: 0.12,
     duration: timing.seconds + LIVE_PLAYBACK_TAIL, sourceCount: parts.length, colorCount: parts.length };
 }

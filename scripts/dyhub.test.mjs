@@ -662,9 +662,11 @@ test('live server switches modes and ingests signed dyhub webhooks end to end', 
       ['小晴', '🫰'],
       ['阿乐😀', '🫰'],
       ['手动观众', '🫰🌹'],
-      ['长弹幕', '👨‍👩‍👧‍👦'.repeat(12)],
+      ['长弹幕', longEmoji],
     ],
   );
+  assert.equal(liveState.queue.at(-1).screens.length, 2);
+  assert.equal(liveState.queue.at(-1).screens.flat().join(''), longEmoji);
   assert.equal(liveState.queue.every((item) => !('userKey' in item)), true);
 
   const afterCallbacks = await (await api('/api/live/dyhub/status')).json();

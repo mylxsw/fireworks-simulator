@@ -27,6 +27,7 @@ interface LiveRequest {
   id: string;
   user: string;
   text: string;
+  screens?: string[][];
   createdAt: number;
   index: number;
   startedAt?: number;
@@ -390,6 +391,7 @@ async function startWarmup(): Promise<void> {
 }
 
 let featured = 0;
+let featuredPage = 0;
 
 function updateChrome(): void {
   // Keep the projection used to compile the current round until it ends.
@@ -414,7 +416,7 @@ function updateChrome(): void {
       const item = group[featured] ?? group[0];
       currentColor = colorFor(livePlaying.index + featured);
       liveNowUser.textContent = state.showNickname ? '@' + item.user : '直播间观众';
-      liveNowText.textContent = item.text;
+      liveNowText.textContent = item.screens?.[featuredPage]?.join('').trim() ?? item.text;
     }
     if (livePlaying.gift) {
       const { name, count } = livePlaying.gift;
@@ -622,8 +624,12 @@ function stopPlayback(): void {
 
 function syncFeatured(spec: FireworkSpec): void {
   const previous = featured;
+  const previousPage = featuredPage;
   while (spec.centers?.[featured + 1] && sim.time >= spec.burstTime + spec.centers[featured + 1].delay) featured++;
-  if (previous !== featured) updateChrome();
+  const pages = livePlaying?.timing?.pageOffsets?.[featured];
+  const sinceBurst = sim.time - spec.burstTime - (spec.centers?.[featured]?.delay ?? 0);
+  featuredPage = Math.max(0, (pages?.filter(offset => offset <= sinceBurst).length ?? 0) - 1);
+  if (previous !== featured || previousPage !== featuredPage) updateChrome();
 }
 
 function tick(now: number): void {
@@ -712,6 +718,7 @@ async function startShow(request: LiveRequest, warmup: WarmupEffect | null = nul
   if (!warmup) state.nowPlaying = request;
 
   featured = 0;
+  featuredPage = 0;
   const group = request.members ?? [request];
   const density = (request.textDensity ?? state.textDensity) / 100;
   const font = resolveTextFont(request.textFont ?? state.textFont);
@@ -724,11 +731,17 @@ async function startShow(request: LiveRequest, warmup: WarmupEffect | null = nul
       spec = buildShow(show, undefined, { single: request.mode === 'single', aspect: stageAspect() });
     } else {
       const parts = group.map((item, i) => {
-        const dotLimit = liveTextBudget(item.text, density);
         const color = warmup ? currentColor : colorFor(request.index + i);
-        const strokes = buildTextPreset(item.text, font, 'row', color, LIVE_KIND, dotLimit, true);
-        const visible = strokes.length ? strokes : buildTextPreset('烟花', font, 'row', color, LIVE_KIND, dotLimit, true);
-        return compileFirework(visible, undefined, 'live');
+        const buildPage = (text: string, layout: 'lines' | 'row') => {
+          const dotLimit = liveTextBudget(text.replaceAll('\n', ''), density);
+          const strokes = buildTextPreset(text, font, layout, color, LIVE_KIND, dotLimit, true);
+          const visible = strokes.length ? strokes : buildTextPreset('烟花', font, 'row', color, LIVE_KIND, dotLimit, true);
+          return compileFirework(visible, undefined, 'live');
+        };
+        if (!item.screens || item.screens.length === 1 && item.screens[0].length === 1) {
+          return buildPage(item.text, 'row');
+        }
+        return item.screens.map(lines => buildPage(lines.map(line => line.trim()).join('\n'), 'lines'));
       });
       spec = combineLiveShows(parts, stageAspect(), request.timing);
     }
