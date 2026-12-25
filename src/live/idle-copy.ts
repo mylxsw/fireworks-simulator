@@ -42,9 +42,14 @@ export function renderIdleCopy(target: HTMLElement, source: string): string {
       const value = node.style.getPropertyValue(property);
       if (value) element.style.setProperty(property, value);
     }
-    if (block || tag === 'br') plainText.push('\n');
+    const display = node.style.display;
+    if (display === 'block' || display === 'inline' || display === 'inline-block') {
+      element.style.display = display;
+    }
+    const separatesLines = element.style.display ? element.style.display === 'block' : block;
+    if (separatesLines || tag === 'br') plainText.push('\n');
     node.childNodes.forEach(child => append(child, element));
-    if (block) plainText.push('\n');
+    if (separatesLines) plainText.push('\n');
     parent.append(element);
   }
   template.content.childNodes.forEach(node => append(node, content));
