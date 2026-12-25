@@ -1008,6 +1008,21 @@
         font-size: 11px;
       }
 
+      #skyPreviewFrame {
+        display: block;
+        width: min(100%, 180px);
+        aspect-ratio: 9 / 16;
+        margin: 8px auto 0;
+        border: 1px solid var(--line-soft);
+        border-radius: 9px;
+        background: #03050b;
+      }
+
+      #skyPreviewFrame[data-framing="window"] {
+        width: 100%;
+        aspect-ratio: 16 / 9;
+      }
+
       /* 暖场 */
       .warmup-bar {
         display: grid;
@@ -1623,6 +1638,18 @@
                 </div>
                 <div class="range-setting">
                   <div class="range-heading">
+                    <label for="skyBrightness">夜空亮度</label>
+                    <output id="skyBrightnessValue" for="skyBrightness">100%</output>
+                  </div>
+                  <input id="skyBrightness" type="range" min="0" max="225" step="5" value="100" aria-describedby="skyBrightnessHint" aria-valuetext="100%" />
+                  <p class="hint" id="skyBrightnessHint">100% 为默认亮度，松手后应用到直播画面并保存。</p>
+                  <details id="skyPreview" class="disclosure">
+                    <summary>预览夜空</summary>
+                    <iframe id="skyPreviewFrame" title="夜空亮度预览"></iframe>
+                  </details>
+                </div>
+                <div class="range-setting">
+                  <div class="range-heading">
                     <label for="mainBrightness">主烟花亮度</label>
                     <output id="mainBrightnessValue" for="mainBrightness">100%</output>
                   </div>
@@ -1929,6 +1956,7 @@
           showNickname: true,
           soundEnabled: true,
           textDensity: 140,
+          skyBrightness: 100,
           mainBrightness: 100,
           ambientBrightness: 100,
           ambientCount: 3,
@@ -3108,7 +3136,34 @@
           }
         }
 
-        function bindDisplaySlider(name, suffix = '%') {
+        const skyPreview = $('skyPreview');
+        const skyPreviewFrame = $('skyPreviewFrame');
+        let lastSkyPreview = '';
+
+        function updateSkyPreview() {
+          if (!skyPreview.open || !skyPreviewFrame.hasAttribute('src')) return;
+          const framing = state.framing ?? 'phone';
+          const data = { type: 'sky-preview', city: state.city, framing, brightness: $('skyBrightness').valueAsNumber };
+          const signature = JSON.stringify(data);
+          if (signature === lastSkyPreview) return;
+          lastSkyPreview = signature;
+          skyPreviewFrame.dataset.framing = framing;
+          skyPreviewFrame.contentWindow?.postMessage(data, location.origin);
+        }
+
+        skyPreview.addEventListener('toggle', () => {
+          if (skyPreview.open && !skyPreviewFrame.hasAttribute('src')) {
+            skyPreviewFrame.src = '/live.html?skyPreview=1';
+          } else {
+            updateSkyPreview();
+          }
+        });
+        skyPreviewFrame.addEventListener('load', () => {
+          lastSkyPreview = '';
+          updateSkyPreview();
+        });
+
+        function bindDisplaySlider(name, suffix = '%', onRender) {
           const slider = $(name);
           const output = $(`${name}Value`);
           let draft = null;
@@ -3121,6 +3176,7 @@
             const label = `${value}${suffix}`;
             output.value = label;
             slider.setAttribute('aria-valuetext', label);
+            onRender?.();
           }
 
           slider.addEventListener('input', () => {
@@ -3145,6 +3201,7 @@
         }
 
         const renderTextDensity = bindDisplaySlider('textDensity');
+        const renderSkyBrightness = bindDisplaySlider('skyBrightness', '%', updateSkyPreview);
         const renderMainBrightness = bindDisplaySlider('mainBrightness');
         const renderAmbientBrightness = bindDisplaySlider('ambientBrightness');
         const renderAmbientCount = bindDisplaySlider('ambientCount', ' 个');
@@ -3346,6 +3403,7 @@
           renderSfx();
           renderTextFont();
           renderTextDensity();
+          renderSkyBrightness();
           renderMainBrightness();
           renderAmbientBrightness();
           renderAmbientCount();

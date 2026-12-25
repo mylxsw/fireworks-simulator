@@ -66,6 +66,7 @@ interface LiveState {
   soundEnabled: boolean;
   textDensity: number;
   textFont: string;
+  skyBrightness?: number;
   mainBrightness: number;
   ambientBrightness: number;
   pulseGeneration?: number;
@@ -107,6 +108,7 @@ const liveNotice = byId<HTMLElement>('liveNotice');
 const liveAudioHint = byId<HTMLButtonElement>('liveAudioHint');
 
 const params = new URLSearchParams(window.location.search);
+const skyPreview = params.has('skyPreview');
 const rehearsal = params.has('rehearsal');
 const simulator = params.has('simulation');
 const preview = simulator || params.get('preview') === '1' || rehearsal;
@@ -131,6 +133,7 @@ let state: LiveState = {
   soundEnabled: true,
   textDensity: 140,
   textFont: 'song',
+  skyBrightness: 100,
   mainBrightness: 100,
   ambientBrightness: 100,
   ambientCount: 3,
@@ -549,6 +552,7 @@ function applyState(next: LiveState): void {
     cities: next.cities?.length ? next.cities : state.cities,
   };
   updateHint();
+  renderer?.setSkyBrightness((state.skyBrightness ?? 100) / 100);
   sim.mainBrightnessScale = state.mainBrightness / 100;
   ambientSim.ambientBrightnessScale = state.ambientBrightness / 100;
   ambient.count = state.ambientCount ?? 3;
@@ -583,6 +587,7 @@ function ensureRenderer(): Promise<ShowRenderer | null> {
       .then((instance) => {
         renderer = instance;
         instance.setBackdropGain(0.95);
+        instance.setSkyBrightness((state.skyBrightness ?? 100) / 100);
         return instance;
       })
       .catch((error: unknown) => {
@@ -1014,7 +1019,41 @@ function connectEvents(): void {
   };
 }
 
+function setupSkyPreview(): void {
+  app.dataset.skyPreview = '1';
+  let request = 0;
+  window.addEventListener('message', async ({ source, origin, data }) => {
+    if (window.parent === window || source !== window.parent || origin !== location.origin ||
+      data?.type !== 'sky-preview' || typeof data.brightness !== 'number' ||
+      !Number.isFinite(data.brightness) || data.brightness < 0 || data.brightness > 225) return;
+    const revision = ++request;
+    const isCurrent = () => request === revision;
+    const city = BACKDROPS.find((item) => item.id === data.city) ?? DEFAULT_BACKDROP;
+    try {
+      const instance = await ensureRenderer();
+      if (!isCurrent()) return;
+      if (!instance || !(await instance.setBackdrop(city, isCurrent))) {
+        if (isCurrent()) showPreviewNotice('夜空预览暂不可用', true);
+        return;
+      }
+      if (!isCurrent()) return;
+      instance.setSkyBrightness(data.brightness / 100);
+      app.dataset.framing = data.framing === 'window' ? 'window' : 'phone';
+      instance.render(sim);
+      app.dataset.rendered = '1';
+      hideNotice();
+    } catch (error) {
+      console.error(error);
+      if (isCurrent()) showPreviewNotice('夜空预览暂不可用', true);
+    }
+  });
+}
+
 async function bootstrap(): Promise<void> {
+  if (skyPreview) {
+    setupSkyPreview();
+    return;
+  }
   // Never let a stale operator iframe claim a live show.
   if (simulator) return;
   if (rehearsal) {
@@ -1024,11 +1063,11 @@ async function bootstrap(): Promise<void> {
         api('/api/live/state'), postJSON('/api/live/countdown', { ...options, preview: true }), ensureRenderer(),
       ]);
       if (!snapshot.ok || !sample?.ok) throw new Error();
-      const { city, framing, soundEnabled, showNickname, sfx, textDensity, textFont, mainBrightness, ambientBrightness } = await snapshot.json();
+      const { city, framing, soundEnabled, showNickname, sfx, textDensity, textFont, skyBrightness, mainBrightness, ambientBrightness } = await snapshot.json();
       const { festival } = await sample.json();
       if (!showNickname) for (const person of festival.people) person.user = '';
       clock = (options.short ? festival.zero - 5000 : festival.start) - performance.now();
-      applyState({ ...state, city, framing, soundEnabled, showNickname, sfx, festival, textDensity, textFont, mainBrightness, ambientBrightness });
+      applyState({ ...state, city, framing, soundEnabled, showNickname, sfx, festival, textDensity, textFont, skyBrightness, mainBrightness, ambientBrightness });
     } catch { showPreviewNotice('彩排加载失败，请检查配置', true); }
     return;
   }
@@ -1036,8 +1075,8 @@ async function bootstrap(): Promise<void> {
     try {
       const [snapshot, sample] = await Promise.all([api('/api/live/state'), api('/api/live/preview')]);
       if (!snapshot.ok || !sample.ok) throw new Error();
-      const { city, framing, textDensity, textFont, mainBrightness, ambientBrightness, sfx, soundEnabled } = await snapshot.json();
-      applyState({ ...state, city, framing, textDensity, textFont, mainBrightness, ambientBrightness, sfx, soundEnabled });
+      const { city, framing, textDensity, textFont, skyBrightness, mainBrightness, ambientBrightness, sfx, soundEnabled } = await snapshot.json();
+      applyState({ ...state, city, framing, textDensity, textFont, skyBrightness, mainBrightness, ambientBrightness, sfx, soundEnabled });
       const request = await sample.json();
       if (location.hash) {
         const selected = JSON.parse(decodeURIComponent(location.hash.slice(1)));
@@ -1085,14 +1124,14 @@ liveAudioHint.addEventListener('click', () => {
 document.addEventListener(
   'pointerdown',
   () => {
-    void unlockAudio();
+    if (!skyPreview) void unlockAudio();
   },
   { once: true },
 );
 
 window.addEventListener('resize', () => {
   renderer?.resize();
-  if (festivalScene) renderer?.render(sim);
+  if (festivalScene || (skyPreview && app.dataset.rendered)) renderer?.render(sim);
 });
 
 document.addEventListener('visibilitychange', () => {

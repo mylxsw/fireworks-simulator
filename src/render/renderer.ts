@@ -164,6 +164,7 @@ export class ShowRenderer {
   private backdropToken = 0;
   private readonly burstLights = new BurstLights();
   private exposureScale = 1.0;
+  private skyBrightness = 1;
   private smokeTex: WebGLTexture | null = null;
 
   private pixelWidth = 0;
@@ -383,6 +384,10 @@ export class ShowRenderer {
 
   setBackdropGain(value: number): void {
     this.exposureScale = value;
+  }
+
+  setSkyBrightness(scale: number): void {
+    this.skyBrightness = scale;
   }
 
   private async loadPlateTexture(path: string): Promise<WebGLTexture | null> {
@@ -862,6 +867,7 @@ export class ShowRenderer {
     set3f('uHorizonGlow', spec.horizonGlow[0], spec.horizonGlow[1], spec.horizonGlow[2]);
     gl.uniform1i(gl.getUniformLocation(program, 'uBlueNight'), Number(Boolean(spec.blueNight)));
     set1f('uSkyGain', spec.skyGain ?? 1);
+    set1f('uSkyBrightness', this.skyBrightness);
 
     gl.bindVertexArray(this.vaoFull);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);

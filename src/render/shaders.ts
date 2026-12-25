@@ -353,6 +353,7 @@ uniform vec3 uWaterHorizon;
 uniform vec3 uWaterNear;
 uniform vec3 uHorizonGlow;
 uniform float uSkyGain;
+uniform float uSkyBrightness;
 uniform bool uBlueNight;
 
 in vec2 vUv;
@@ -478,7 +479,7 @@ vec3 skyColor(vec2 q, vec3 dir) {
   float cloudMask = smoothstep(0.77, 1.39, cloud) * smoothstep(0.01, 0.15, elev);
   sky += (uHorizonGlow * 0.082 + vec3(0.00088, 0.0011, 0.0014)) * cloudMask * uSkyGain;
   // Deepen the ambient sky before adding stars and firework light.
-  sky *= 0.45 * (1.0 - 0.13 * smoothstep(0.07, 0.43, elev));
+  sky *= (0.45 * uSkyBrightness) * (1.0 - 0.13 * smoothstep(0.07, 0.43, elev));
 
   // Sparse twinkling stars, fading into haze near the horizon.
   vec2 starGrid = q * vec2(uAspect, 1.0) * 315.0;

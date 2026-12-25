@@ -57,6 +57,10 @@ button {
   transition: opacity 0.55s ease;
 }
 
+#liveApp[data-sky-preview] > :not(.live-fx, .live-notice) {
+  display: none;
+}
+
 #liveApp[data-rendered="1"] .live-fx,
 #liveApp[data-playing="1"] .live-fx {
   opacity: 1;

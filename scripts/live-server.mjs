@@ -108,6 +108,7 @@ function readConfig(file, label) {
 
 const DISPLAY_SETTINGS = {
   textDensity: { min: 60, max: 400, step: 10, defaultValue: 140, label: '主烟花文字密度' },
+  skyBrightness: { min: 0, max: 225, step: 5, defaultValue: 100, label: '夜空亮度' },
   mainBrightness: { min: 25, max: 500, step: 5, defaultValue: 100, label: '主烟花亮度' },
   ambientBrightness: { min: 25, max: 500, step: 5, defaultValue: 100, label: '小烟花亮度' },
   ambientCount: { min: 1, max: 10, step: 1, defaultValue: 3, label: '小烟花数量' },
@@ -1064,6 +1065,7 @@ function applyControl(body) {
       break;
     }
     case 'textDensity':
+    case 'skyBrightness':
     case 'mainBrightness':
     case 'ambientBrightness':
     case 'ambientCount':

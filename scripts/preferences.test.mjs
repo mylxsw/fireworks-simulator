@@ -98,13 +98,25 @@ test('operator preferences survive restarts without replaying actions', { timeou
     assert.ok(initial.ambientStyles.includes(id));
   }
   assert.equal(initial.mainBrightness, 100);
+  assert.equal(initial.skyBrightness, 100);
   assert.equal(initial.warmup.enabled, false);
   assert.equal(initial.warmup.effects[0].text, '平安');
   assert.equal(initial.settings.aiSegmentation, false);
   const settings = { repeats: 2, scale: 1, smart: false, petals: false, finale: false, together: false,
     size: 3, batches: 4, target: 16, gap: 2.5, jevSize: 4, jevWindow: 250, aiSegmentation: true };
   assert.equal((await control('textDensity', { value: 410 })).ok, false);
-  const display = { textDensity: 400, mainBrightness: 150, ambientBrightness: 80, ambientCount: 4,
+  for (const value of [-5, 230, 103, '100']) {
+    assert.equal((await control('skyBrightness', { value })).ok, false);
+  }
+  assert.equal((await state()).skyBrightness, 100);
+  for (const value of [0, 225]) {
+    assert.ok((await control('skyBrightness', { value })).ok);
+    const updated = await state();
+    assert.equal(updated.skyBrightness, value);
+    assert.equal(updated.textDensity, 110);
+    assert.equal(updated.mainBrightness, 100);
+  }
+  const display = { textDensity: 400, skyBrightness: 65, mainBrightness: 150, ambientBrightness: 80, ambientCount: 4,
     ambientInterval: 1.5, ambientStyles: ['willow', ...trees], sfx: 'boom', textFont: initial.fontCatalog[1].id };
   for (const result of await Promise.all(Object.entries(settings).map(([k, v]) => control('settings', { settings: { [k]: v } })))) assert.ok(result.ok);
   for (const [key, value] of Object.entries({ ...display, nickname: false, sound: false, warmup: true, warmupAmbient: true, warmupIdle: 30 })) {
@@ -133,7 +145,10 @@ test('operator preferences survive restarts without replaying actions', { timeou
   assert.deepEqual([restored.queue, restored.shows, restored.nowPlaying, restored.festival], [[], [], null, null]);
   assert.deepEqual(Object.keys(JSON.parse(readFileSync(file('operator')))).sort(), ['city', 'framing', 'mode', 'settings', 'showNickname', 'soundEnabled']);
 
-  for (const [name, action, value] of [['warmup', 'warmup', false], ['operator', 'sound', true], ['display', 'mainBrightness', 200]]) {
+  for (const [name, action, value] of [
+    ['warmup', 'warmup', false], ['operator', 'sound', true],
+    ['display', 'mainBrightness', 200], ['display', 'skyBrightness', 200],
+  ]) {
     const tmp = file(name) + '.tmp';
     mkdirSync(tmp);
     assert.equal((await control(action, { value })).ok, false);
@@ -141,6 +156,7 @@ test('operator preferences survive restarts without replaying actions', { timeou
     assert.deepEqual(unchanged.warmup, restored.warmup);
     assert.equal(unchanged.soundEnabled, false);
     assert.equal(unchanged.mainBrightness, 150);
+    assert.equal(unchanged.skyBrightness, 65);
     rmSync(tmp, { recursive: true });
   }
   assert.equal((await control('settings', { settings: { size: 99 } })).ok, false);
@@ -153,6 +169,7 @@ test('operator preferences survive restarts without replaying actions', { timeou
   assert.equal(damaged.settings.repeats, 1);
   assert.equal(damaged.settings.size, 5);
   assert.equal(damaged.mainBrightness, 100);
+  assert.equal(damaged.skyBrightness, 100);
   assert.ok(damaged.configWarnings.length >= 4);
   assert.equal((await request('danmaku/status')).mode, 'official');
 });
