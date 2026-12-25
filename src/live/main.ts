@@ -55,9 +55,14 @@ interface WarmupEffect {
   color: ColorId | '';
 }
 
+interface GuideEntry {
+  trigger: string;
+  effect: string;
+}
+
 interface LiveState {
   framing?: 'phone' | 'window';
-  hints?: string[];
+  guide?: GuideEntry[];
   festival?: Festival | null;
   serverNow?: number;
   settings?: { gap: number };
@@ -90,7 +95,7 @@ interface LiveState {
 }
 
 type StateEvent = LiveState & { type: 'state' };
-type LiveEvent = { type: 'pulse'; styles: string[]; hints: string[] } | StateEvent | { type: 'play' } | { type: 'skip'; id: string } | { type: 'show' };
+type LiveEvent = { type: 'pulse'; styles: string[] } | StateEvent | { type: 'play' } | { type: 'skip'; id: string } | { type: 'show' };
 
 function byId<T extends HTMLElement>(id: string): T {
   const node = document.getElementById(id);
@@ -281,14 +286,37 @@ function selectedCity(): BackdropSpec {
 const pendingStyles: string[] = [];
 let lastShell = -Infinity;
 let ambientUntil = 0;
-let hintIndex = 0;
-const hint = byId<HTMLElement>('interactionHint');
-function updateHint(): void {
-  const list = state.hints ?? [];
-  hint.hidden = !list.length || preview || state.paused;
-  hint.textContent = list[hintIndex % list.length] ?? '';
+const liveGuide = byId<HTMLElement>('liveGuide');
+const liveGuideList = byId<HTMLUListElement>('liveGuideList');
+let renderedGuide = '';
+
+function updateGuide(): void {
+  const entries = state.guide ?? [];
+  liveGuide.hidden = preview || !entries.length;
+  if (liveGuide.hidden) return;
+  const contents = JSON.stringify(entries);
+  if (contents === renderedGuide) return;
+  renderedGuide = contents;
+  const columns = Math.ceil(entries.length / 11);
+  liveGuide.style.setProperty('--guide-columns', String(columns));
+  liveGuide.toggleAttribute('data-dense', columns > 1);
+  liveGuideList.replaceChildren(...entries.map(({ trigger, effect }) => {
+    const row = document.createElement('li');
+    const action = document.createElement('span');
+    action.textContent = trigger;
+    const result = document.createElement('span');
+    result.className = 'live-guide-effect';
+    const arrow = document.createElement('span');
+    arrow.className = 'live-guide-arrow';
+    arrow.setAttribute('aria-hidden', 'true');
+    arrow.textContent = '→';
+    const effectText = document.createElement('span');
+    effectText.textContent = effect;
+    result.append(arrow, effectText);
+    row.append(action, result);
+    return row;
+  }));
 }
-window.setInterval(() => { hintIndex++; updateHint(); }, 5000);
 
 function receivePulse(styles: string[]): void {
   if (!styles.length || preview || festivalScene || state.paused || reserving(9)) return;
@@ -551,7 +579,7 @@ function applyState(next: LiveState): void {
     ...next,
     cities: next.cities?.length ? next.cities : state.cities,
   };
-  updateHint();
+  updateGuide();
   renderer?.setSkyBrightness((state.skyBrightness ?? 100) / 100);
   sim.mainBrightnessScale = state.mainBrightness / 100;
   ambientSim.ambientBrightnessScale = state.ambientBrightness / 100;
@@ -997,8 +1025,6 @@ function connectEvents(): void {
     try {
       const data = JSON.parse(event.data) as LiveEvent;
       if (data.type === 'pulse') {
-        state.hints = data.hints;
-        updateHint();
         receivePulse(data.styles);
       } else if (data.type === 'state') {
         applyState(data);

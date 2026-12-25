@@ -39,6 +39,23 @@ export function validateRules(config, catalog, blocked) {
   return true;
 }
 
+function effectName(r, catalog) {
+  return r.pool.length > 1 ? (r.action === 'show' ? '随机特效' : '随机小烟花')
+    : catalog[r.action].find(item => item.id === r.pool[0]).name;
+}
+
+export function describeGuideRule(r, catalog) {
+  const trigger = r.type === 'like' ? (r.every === 1 ? '点赞' : '全场每满 ' + r.every + ' 赞')
+    : r.type === 'follow' ? (r.every === 1 ? '关注主播' : '全场每新增 ' + r.every + ' 位关注')
+    : r.type === 'gift' ? '送「' + r.words[0] + '」' + (r.every > 1 ? '（全场每满 ' + r.every + ' 份）' : '')
+    : (r.match === 'contains' ? '弹幕包含' : '发') + r.words.map(word => '「' + word + '」').join(' 或 ');
+  const audience = r.audience === 'fans' ? '已关注 · ' : r.audience === 'others' ? '未关注 · ' : '';
+  const ambientName = r.action === 'ambient' && r.pool.length === 1
+    ? { butterfly: '蝴蝶烟花', snow: '雪花烟花' }[r.pool[0]]
+    : undefined;
+  return { trigger: audience + trigger, effect: '放' + (ambientName ?? effectName(r, catalog)) };
+}
+
 export function describe(r, catalog, count = 0) {
   const trigger = r.type === 'like' ? (r.every === 1 ? '点赞' : '每累计 ' + r.every + ' 赞')
     : r.type === 'follow' ? (r.every === 1 ? '关注主播' : '每新增 ' + r.every + ' 位关注')
@@ -46,8 +63,7 @@ export function describe(r, catalog, count = 0) {
     : r.match === 'fallback' ? '其他礼物'
     : r.type === 'gift' ? '送出 ' + r.words[0] + ' × ' + r.every
     : (r.match === 'contains' ? '弹幕包含 ' : '发送 ') + r.words.join(' / ');
-  const action = r.pool.length > 1 ? (r.action === 'show' ? '随机特效' : '随机小烟花')
-    : catalog[r.action].find(item => item.id === r.pool[0]).name;
+  const action = effectName(r, catalog);
   const audience = r.audience === 'fans' ? '已关注 · ' : r.audience === 'others' ? '未关注 · ' : '';
   return audience + trigger + ' → ' + action + (r.copies > 1 ? ' × ' + r.copies : '') + (r.every > 1 ? '  ' + count + '/' + r.every : '');
 }

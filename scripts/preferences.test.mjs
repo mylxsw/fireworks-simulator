@@ -65,8 +65,20 @@ test('operator preferences survive restarts without replaying actions', { timeou
     assert.ok(snapshot.hints.includes('先发「赠言 生日快乐」，再在 60 秒内送出礼物'));
     assert.match(snapshot.hints.join(' '), /送出 玫瑰/);
     assert.equal(snapshot.interactions.rules.filter(rule => rule.min === 123).length, 2);
+    assert.deepEqual(snapshot.guide, [
+      { trigger: '发一句祝福', effect: '排队放文字烟花' },
+      { trigger: '送「玫瑰」', effect: '放大型单爆' },
+      { trigger: '先发「赠言 生日快乐」，60 秒内送礼', effect: '在礼物烟花里展示赠言' },
+    ]);
   };
   checkHints(initial);
+  const setGuide = visible => request('interactions', {
+    config: { ...initial.interactions, visible },
+    expected: JSON.stringify({ ...initial.interactions, visible: !visible }),
+  });
+  assert.ok((await setGuide(false)).ok);
+  assert.deepEqual((await state()).guide, []);
+  assert.ok((await setGuide(true)).ok);
   await control('pause');
   assert.equal((await request('trigger', { type: 'gift', name: '89999', count: 1 })).fired, 1);
   const [giftWithUnresolvedId] = (await state()).shows;

@@ -1,5 +1,5 @@
 import { LIKE_SHELL_LIMIT } from '../shared/ambient.mjs';
-import { validateRules, createSession, describe } from './interactions.mjs';
+import { validateRules, createSession, describe, describeGuideRule } from './interactions.mjs';
 import { countdownPresets, createNewYear, program } from './new-year.mjs';
 import { planBlessings } from './blessing.mjs';
 import { SEGMENTATION_TIMEOUT_MS, createBlessingSegmenter, displayText, localBlessingScreens } from './blessing-text.mjs';
@@ -571,16 +571,38 @@ let pendingPulse;
 const eventTypes = () => ['like', 'gift', 'follow'].filter(type =>
   (type === 'gift' && interactions.collect) || (type === 'follow' && interactions.fanTrio) || interactions.rules.some(r => r.enabled &&
     (r.type === type || (type === 'follow' && r.audience && r.audience !== 'all'))));
-function hints() {
-  const messages = interactions.visible ? interactions.rules.filter(r => r.enabled && !unavailable.has(r.type) &&
+function guideRules() {
+  if (!interactions.visible) return [];
+  return interactions.rules.filter(r => r.enabled && !unavailable.has(r.type) &&
     r.match !== 'fallback' && r.match !== 'price' &&
     !(r.type === 'gift' && (r.words[0].length > 40 || isNumericGiftId(r.words[0])) && !giftNames.has(r.words[0])))
-    .map(r => describe(r.type === 'gift' && giftNames.has(r.words[0]) ? { ...r, words: [giftNames.get(r.words[0])] } : r,
-      catalog, session.counts.get(r.id))) : [];
-  if (interactions.visible && !unavailable.has('gift') && interactions.rules.some(r => r.type === 'gift' && r.enabled && (!r.audience || r.audience === 'all'))) {
+    .map(r => r.type === 'gift' && giftNames.has(r.words[0]) ? { ...r, words: [giftNames.get(r.words[0])] } : r);
+}
+
+function showGiftNote() {
+  return interactions.visible && !unavailable.has('gift') &&
+    interactions.rules.some(r => r.type === 'gift' && r.enabled && (!r.audience || r.audience === 'all'));
+}
+
+function hints(rules = guideRules()) {
+  const messages = rules.map(r => describe(r, catalog, session.counts.get(r.id)));
+  if (showGiftNote()) {
     messages.push('先发「赠言 生日快乐」，再在 60 秒内送出礼物');
   }
   return messages;
+}
+
+function guide(rules) {
+  if (!interactions.visible) return [];
+  const entries = [{ trigger: '发一句祝福', effect: '排队放文字烟花' }];
+  if (interactions.fanTrio && !unavailable.has('follow')) {
+    entries.push({ trigger: '已关注 · 发一句祝福', effect: '单独放三爆烟花' });
+  }
+  entries.push(...rules.map(r => describeGuideRule(r, catalog)));
+  if (showGiftNote()) {
+    entries.push({ trigger: '先发「赠言 生日快乐」，60 秒内送礼', effect: '在礼物烟花里展示赠言' });
+  }
+  return entries;
 }
 function resetSession(failed = []) {
   unavailable = new Set(failed);
@@ -788,6 +810,7 @@ function lastLaunchDelay() {
 }
 
 function statePayload() {
+  const rules = guideRules();
   return {
     type: 'state', segmentation: blessingSegmenter.status,
     countdownPresets,
@@ -806,7 +829,8 @@ function statePayload() {
     nowPlaying: publicRequest(state.nowPlaying),
     queue: state.queue.map(publicRequest),
     shows: state.shows.map(publicRequest),
-    interactions, demoRules, starterRules, giftOptions: [...giftNames.values()], pulseGeneration, hints: hints(),
+    interactions, demoRules, starterRules, giftOptions: [...giftNames.values()], pulseGeneration,
+    hints: hints(rules), guide: guide(rules),
     showCatalog: SHOWS, tributeCatalog: tribute,
     ambientStyleCatalog: AMBIENT_STYLE_CATALOG,
     sfxCatalog: SFX_CATALOG,
