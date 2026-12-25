@@ -1,6 +1,7 @@
 import { rk4Step, textDrag, TEXT_DRAG, TERMINAL_VY } from './physics';
 import {
   BURST_TIME,
+  COLOR_BY_ID,
   type ColorId,
   GRAVITY, SPHERE_DRAG,
   SHOW_DURATION,
@@ -39,7 +40,9 @@ export interface FireworkStar {
   gravity: number;
   streak?: number;
   spherical?: boolean;
+  sphereDrag?: number;
   coolBlue?: boolean;
+  emberRgb?: StarSpec['rgb'];
 }
 
 interface FlyingShell extends FireworkStar {
@@ -198,9 +201,12 @@ export class ShowSimulation {
     const centers = spec.centers ?? [{ x: 0, y: spec.burstY ?? 0, delay: 0 }];
     for (const center of centers) {
       const flightTime = center.flightTime ?? spec.burstTime;
+      const launchRgb = spec.burstY === undefined && center.color ? COLOR_BY_ID[center.color].rgb : undefined;
       this.shells.push({
         ...initial,
         x: center.x * 0.55,
+        rgb: launchRgb ?? initial.rgb,
+        emberRgb: launchRgb,
         // Live text sheds no rising shell; staged shows keep theirs.
         intensity: spec.centers && spec.burstY !== undefined ? 0 : initial.intensity,
         targetX: center.x,
@@ -406,7 +412,7 @@ export class ShowSimulation {
           (this.rng() - 0.5) * 0.2,
           0.38 + this.rng() * 0.35,
           0.017 + this.rng() * 0.008,
-          [1.0, 0.52 + this.rng() * 0.2, 0.2],
+          shell.emberRgb ?? [1.0, 0.52 + this.rng() * 0.2, 0.2],
           (2.2 + this.rng() * 1.8) * gain,
           0.035,
         );
@@ -441,7 +447,7 @@ export class ShowSimulation {
     this.flashY = y;
     this.justBurst = true;
 
-    const coreRgb: [number, number, number] = [1.0, 0.82, 0.58];
+    const coreRgb: StarSpec['rgb'] = this.flashColor === 'silver' ? COLOR_BY_ID.silver.rgb : [1.0, 0.82, 0.58];
     const flashSize = liveFx ? 0.66 : 1;
     const flashLife = liveFx ? 0.72 : 1;
     for (let i = 0; i < 4; i += 1) {
@@ -512,7 +518,9 @@ export class ShowSimulation {
       y: free || this.spec?.centers ? star.y : origin?.y ?? this.spec?.burstY ?? 0,
       z: star.z ?? 0,
       coolBlue: star.coolBlue,
+      emberRgb: star.color === 'silver' ? star.rgb : undefined,
       spherical: star.vz !== undefined,
+      sphereDrag: star.sphereDrag,
       ...(free && !star.flat && star.vz === undefined
         ? spreadVelocity(star.vx, star.vy, star.seed)
         : { vx: star.vx, vy: star.vy, vz: star.vz ?? 0 }),
@@ -626,8 +634,8 @@ export class ShowSimulation {
     const live = this.isLive;
     const defaultDrag = Math.exp(-TEXT_DRAG * dt);
     const defaultTravel = (1 - defaultDrag) / TEXT_DRAG;
-    const sphereDrag = Math.exp(-SPHERE_DRAG * dt);
-    const sphereTravel = (1 - sphereDrag) / SPHERE_DRAG;
+    const sphereDecay = Math.exp(-SPHERE_DRAG * dt);
+    const sphereTravel = (1 - sphereDecay) / SPHERE_DRAG;
     const crownDrag = Math.exp(-1.65 * dt);
     const smokeShare = this.ambient
       ? AMBIENT_SMOKE.trailShare
@@ -665,13 +673,16 @@ export class ShowSimulation {
       if (this.ambient || this.spec?.blessing) this.stars[alive++] = star;
       if (star.spherical) {
         // Solve linear drag on all three axes, with gravity only on Y.
-        const fall = -GRAVITY * star.gravity / SPHERE_DRAG;
-        star.x += star.vx * sphereTravel;
-        star.y += fall * dt + (star.vy - fall) * sphereTravel;
-        star.z += star.vz * sphereTravel;
-        star.vx *= sphereDrag;
-        star.vy = fall + (star.vy - fall) * sphereDrag;
-        star.vz *= sphereDrag;
+        const drag = star.sphereDrag ?? SPHERE_DRAG;
+        const decay = star.sphereDrag === undefined ? sphereDecay : Math.exp(-drag * dt);
+        const travel = star.sphereDrag === undefined ? sphereTravel : (1 - decay) / drag;
+        const fall = -GRAVITY * star.gravity / drag;
+        star.x += star.vx * travel;
+        star.y += fall * dt + (star.vy - fall) * travel;
+        star.z += star.vz * travel;
+        star.vx *= decay;
+        star.vy = fall + (star.vy - fall) * decay;
+        star.vz *= decay;
       } else if (live && star.hold) {
         const drag = star.grain?.drag ?? defaultDrag;
         const travel = star.grain?.travel ?? defaultTravel;
@@ -725,10 +736,12 @@ export class ShowSimulation {
         star.shedTimer -= dt;
         if (!this.reducedMotion && this.sparks.length < 1800 && star.kind !== 'botan' && star.shedTimer <= 0 && star.age < star.life * 0.87) {
           const willow = star.kind === 'willow';
-          star.shedTimer = star.coolBlue ? 0.23 : (willow ? 0.032 : 0.066) + this.rng() * 0.036;
+          star.shedTimer = star.coolBlue ? 0.23 : star.emberRgb ? 0.14 + 0.18 * star.seed
+            : (willow ? 0.032 : 0.066) + this.rng() * 0.036;
           this.addSpark(star.x, star.y, star.z, star.vx * 0.08, star.vy * 0.12, star.vz * 0.08,
             (willow ? 0.55 : 0.29) + this.rng() * 0.22, 0.019 + this.rng() * 0.014,
-            star.coolBlue ? [...star.rgb] : [1, 0.43 + this.rng() * 0.2, 0.09], star.intensity * (0.38 + this.rng() * 0.55), 0.033, 0.12);
+            star.emberRgb ?? (star.coolBlue ? [...star.rgb] : [1, 0.43 + this.rng() * 0.2, 0.09]),
+            star.intensity * (0.38 + this.rng() * 0.55), 0.033, 0.12);
         }
       } else if (live && !star.hold && !this.reducedMotion) {
         // Record real positions along each arc. Shed sparks lose momentum

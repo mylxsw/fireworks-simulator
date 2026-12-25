@@ -9,6 +9,7 @@ import {
   TREE_REBREAK,
   buildStarRing,
   buildGoldFalls,
+  buildSilverWillow,
   shellPreview,
   buildAccentBurst,
   buildCrimsonWillowBurst,
@@ -37,6 +38,7 @@ export interface ShowPart {
   y: number;
   /** Seconds after the first shell bursts. */
   delay: number;
+  color?: ColorId;
   /** Optional shorter ascent for companion shells. */
   flightTime?: number;
   scale?: number;
@@ -95,12 +97,20 @@ function grandShell(burst: NonNullable<ShowPart['burst']>, y: number, peakDelay:
 }
 
 const tree = buildTree();
+const silverWillowPeak = 1.45;
 
 // Match the catalog shared by the desktop, operator and live server.
 const SHOW_DEFINITIONS: Record<string, ShowDefinition> = {
   'ice-bloom': grandShell(buildThousandFlowers, 1.6, 3.12, 'blue', 'white', { delay: 1.52, color: 'blue', flare: 0.28 }),
   'star-ring': grandShell(buildStarRing, 1.15, 2.78, 'violet', 'pink', { delay: 1.76, color: 'violet', flare: 0.83 }),
   'gold-falls': grandShell(buildGoldFalls, 0.45, 2.48, 'gold', 'white', { delay: 1.62, color: 'gold', flare: 0.83 }, 0.48),
+  'silver-willow': {
+    parts: [{ x: 0, y: 1.68, delay: 0, color: 'silver', burst: buildSilverWillow }],
+    halo: [],
+    peakDelay: silverWillowPeak,
+    singlePeakDelay: silverWillowPeak,
+    preview: shellPreview(buildSilverWillow(mulberry32(23)), silverWillowPeak),
+  },
   tree: {
     parts: [
       { strokes: tree.strokes, burst: rng => buildTreeFlowers(rng, tree), x: 0, y: 1.9, delay: 0 },
@@ -194,6 +204,7 @@ export function buildShow(
     x: part.x * fit * (1 + 1.85 * wide),
     y: part.y,
     delay: part.delay,
+    color: part.color,
     flightTime: part.flightTime,
   }));
 

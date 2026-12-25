@@ -677,11 +677,29 @@ export class ShowRenderer {
         // Invert the same drag law back to the oldest visible point. Never
         // extend a newborn star's tail through the centre of the burst.
         const age = Math.min(star.age, star.trail);
-        const travel = Math.expm1(SPHERE_DRAG * age) / SPHERE_DRAG;
-        const fall = -GRAVITY * star.gravity / SPHERE_DRAG;
-        push(star.x, star.y, star.z, star.vx * travel, (star.vy - fall) * travel + fall * age,
-          star.vz * travel, star.rgb, star.size, star.intensity * gain, 1,
-          star.age / star.life, star.seed, star.streak);
+        const drag = star.sphereDrag ?? SPHERE_DRAG;
+        // Long trails need several chords to follow their turn into the fall.
+        const segments = star.sphereDrag === undefined ? 1 : Math.max(1, Math.ceil(age / 0.86));
+        const step = age / segments;
+        const travel = Math.expm1(drag * step) / drag;
+        const rewind = 1 + drag * travel;
+        const fall = -GRAVITY * star.gravity / drag;
+        let { x, y, z, vx, vy, vz } = star;
+        let intensity = star.intensity * gain;
+        for (let i = 0; i < segments; i += 1) {
+          const dx = vx * travel;
+          const dy = (vy - fall) * travel + fall * step;
+          const dz = vz * travel;
+          push(x, y, z, dx, dy, dz, star.rgb, star.size, intensity, 1,
+            star.age / star.life, star.seed, star.streak);
+          x -= dx;
+          y -= dy;
+          z -= dz;
+          vx *= rewind;
+          vy = fall + (vy - fall) * rewind;
+          vz *= rewind;
+          intensity *= 0.66;
+        }
         continue;
       }
       let bendX = 0;

@@ -292,9 +292,28 @@ export function buildGoldFalls(rng: Rng): ShowBurst {
   return { stars, colors: uniqueColors(stars) };
 }
 
+export function buildSilverWillow(rng: Rng): ShowBurst {
+  const stars: StarSpec[] = [];
+  // The outer sphere opens in one break and keeps burning as it turns down.
+  addLayer(stars, rng, {
+    count: 385, speed: [3.67, 4.1], colors: ['silver'], kind: 'willow',
+    size: [0.025, 0.039], life: [7.05, 9.15], intensity: [3.4, 6],
+    trail: [1.95, 2.85], gravity: [0.027, 0.065], streak: 76, delay: [0, 0.035],
+  }, true);
+  // Shorter inner spokes fill the initial break and open up the centre as they fade.
+  addLayer(stars, rng, {
+    count: 170, speed: [1.4, 3.64], colors: ['silver'], kind: 'kiku',
+    size: [0.025, 0.037], life: [3.7, 7.2], intensity: [2.4, 5],
+    trail: [1.25, 2.05], gravity: [0.03, 0.066], streak: 62,
+  }, true);
+  for (const star of stars) star.sphereDrag = 0.83;
+  return { stars, colors: ['silver'] };
+}
+
 export function shellPosition(star: StarSpec, t: number) {
-  const travel = -Math.expm1(-SPHERE_DRAG * t) / SPHERE_DRAG;
-  const fall = -GRAVITY * (star.gravity ?? 1) / SPHERE_DRAG;
+  const drag = star.sphereDrag ?? SPHERE_DRAG;
+  const travel = -Math.expm1(-drag * t) / drag;
+  const fall = -GRAVITY * (star.gravity ?? 1) / drag;
   return {
     x: star.x + star.vx * travel,
     y: star.y + star.vy * travel + fall * (t - travel),

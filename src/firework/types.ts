@@ -2,7 +2,7 @@ import catalog from '../../shared/firework-catalog.json';
 
 export type StarKind = 'botan' | 'kiku' | 'crackle' | 'willow';
 
-export type ColorId = 'red' | 'orange' | 'yellow' | 'green' | 'blue' | 'violet' | 'white' | 'gold' | 'pink';
+export type ColorId = 'red' | 'orange' | 'yellow' | 'green' | 'blue' | 'violet' | 'white' | 'gold' | 'pink' | 'silver';
 
 export interface PaletteColor {
   id: ColorId;
@@ -44,6 +44,8 @@ export interface StarSpec {
   vy: number;
   /** Explicit depth velocity for spherical layers, bypassing random projection. */
   vz?: number;
+  /** Linear drag per second for a spherical particle. */
+  sphereDrag?: number;
   kind: StarKind;
   color: ColorId;
   rgb: [number, number, number];
@@ -135,6 +137,7 @@ export const PALETTE: PaletteColor[] = [
 /** Template-only colors: usable by presets, never offered as a brush swatch. */
 export const PRESET_COLORS: PaletteColor[] = [
   { id: 'pink', name: '樱粉', hex: '#ff86b8', rgb: [1.0, 0.36, 0.6], glow: 'rgba(255, 134, 184, .6)' },
+  { id: 'silver', name: '银白', hex: '#edf6ff', rgb: [0.84, 0.96, 1.0], glow: 'rgba(237, 246, 255, .6)' },
 ];
 
 export const COLOR_BY_ID: Record<ColorId, PaletteColor> = Object.fromEntries(

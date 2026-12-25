@@ -106,7 +106,8 @@ void main() {
   energy += sputter * core * 0.5;
   float heat = exp(-vAge * 45.0);
   vec3 hot = vec3(1.0, 0.96, 0.88);
-  vec3 ember = mix(vColor, vec3(1.0, 0.32, 0.065), 0.52 * smoothstep(0.66, 1.0, vAge));
+  float silver = smoothstep(0.90, 0.96, min(vColor.g, vColor.b));
+  vec3 ember = mix(vColor, vec3(1.0, 0.32, 0.065), (1.0 - silver) * 0.52 * smoothstep(0.66, 1.0, vAge));
   vec3 color = mix(ember, hot, clamp(heat * 0.85 + core * 0.3 + sputter * 0.45, 0.0, 0.92))
     * vIntensity * energy;
   outColor = vec4(color, 1.0);

@@ -65,6 +65,14 @@
       "shapeName": "长空金瀑",
       "showName": "长空金瀑专场",
       "hint": "金冠再爆 · 千丝垂落"
+    },
+    {
+      "id": "silver-willow",
+      "shapeName": "银丝垂柳",
+      "showName": "银丝垂柳",
+      "hint": "银白满球 · 细丝长垂",
+      "burstTime": 2.6,
+      "displaySeconds": 9.6
     }
   ],
   "sfx": [
