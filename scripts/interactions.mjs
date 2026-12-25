@@ -48,7 +48,7 @@ function effectName(r, catalog) {
 }
 
 export function describeGuideRule(r, catalog) {
-  const trigger = r.type === 'like' ? (r.every === 1 ? '点赞' : '全场每满 ' + r.every + ' 赞')
+  const trigger = r.type === 'like' ? (r.every === 1 ? '点赞' : '满 ' + r.every + ' 赞')
     : r.type === 'follow' ? (r.every === 1 ? '关注主播' : '全场每新增 ' + r.every + ' 位关注')
     : r.type === 'gift' ? '送「' + r.words[0] + '」' + (r.every > 1 ? '（全场每满 ' + r.every + ' 份）' : '')
     : (r.match === 'contains' ? '弹幕包含' : '发') + r.words.map(word => '「' + word + '」').join(' 或 ');
@@ -56,7 +56,7 @@ export function describeGuideRule(r, catalog) {
   const ambientName = r.action === 'ambient' && r.pool.length === 1
     ? { butterfly: '蝴蝶烟花', snow: '雪花烟花' }[r.pool[0]]
     : undefined;
-  return { trigger: audience + trigger, effect: '放' + (ambientName ?? effectName(r, catalog)) };
+  return { trigger: audience + trigger, effect: ambientName ?? effectName(r, catalog) };
 }
 
 export function describe(r, catalog, count = 0) {

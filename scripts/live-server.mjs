@@ -604,9 +604,9 @@ function hints(rules = guideRules()) {
 }
 
 function guideOptions(rules = guideRules()) {
-  const entries = [{ id: 'blessing', trigger: '发一句祝福', effect: '排队放文字烟花' }];
+  const entries = [{ id: 'blessing', trigger: '发一句祝福', effect: '文字烟花（排队）' }];
   if (interactions.fanTrio && !unavailable.has('follow')) {
-    entries.push({ id: 'fan-blessing', trigger: '已关注 · 发祝福', effect: '放三爆烟花' });
+    entries.push({ id: 'fan-blessing', trigger: '已关注 · 发祝福', effect: '三爆烟花' });
   }
   entries.push(...rules.map(r => ({ id: 'rule:' + r.id, ...describeGuideRule(r, catalog) })));
   if (showGiftNote()) {

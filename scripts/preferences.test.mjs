@@ -57,6 +57,8 @@ test('operator preferences survive restarts without replaying actions', { timeou
       id: unit, type: 'gift', match: 'price', unit, min: 123, max: 456, copies: 1,
       words: [], every: 1, enabled: true, cooldown: 0, action: 'tribute', pool: ['double'], mode: 'single',
     })),
+    { id: 'hundred', type: 'like', match: 'equals', words: [], every: 100, enabled: true,
+      cooldown: 10, action: 'show', pool: ['sphere-bloom'], mode: 'single' },
   ] });
   const initial = await restart();
   assert.equal(initial.interactions.rules[0].action, 'tribute');
@@ -65,12 +67,12 @@ test('operator preferences survive restarts without replaying actions', { timeou
     assert.ok(snapshot.hints.includes('先发「赠言 生日快乐」，再在 60 秒内送出礼物'));
     assert.match(snapshot.hints.join(' '), /送出 玫瑰/);
     assert.equal(snapshot.interactions.rules.filter(rule => rule.min === 123).length, 2);
-    assert.deepEqual(snapshot.guideOptions.map(option => option.id), ['blessing', 'rule:gift-1', 'gift-note']);
+    assert.deepEqual(snapshot.guideOptions.map(option => option.id), ['blessing', 'rule:gift-1', 'rule:hundred', 'gift-note']);
   };
   checkHints(initial);
-  assert.deepEqual(initial.guide, [{ trigger: '发一句祝福', effect: '排队放文字烟花' }]);
+  assert.deepEqual(initial.guide, [{ trigger: '发一句祝福', effect: '文字烟花（排队）' }]);
   assert.deepEqual(initial.idleCopy, { text: '发一句祝福，\n燃放你的烟花', align: 'center' });
-  const guideIds = ['rule:gift-1', 'gift-note'];
+  const guideIds = ['rule:gift-1', 'rule:hundred', 'gift-note'];
   const setGuide = async (changes, rules) => {
     const { interactions } = await state();
     return request('interactions', {
@@ -81,7 +83,8 @@ test('operator preferences survive restarts without replaying actions', { timeou
   assert.equal((await setGuide({ guideIds: ['gift-note', 'gift-note'] })).ok, false);
   assert.ok((await setGuide({ guideIds })).ok);
   const picked = [
-    { trigger: '送「玫瑰」', effect: '放大型单爆' },
+    { trigger: '送「玫瑰」', effect: '大型单爆' },
+    { trigger: '满 100 赞', effect: '球形礼花' },
     { trigger: '发「赠言 生日快乐」，60 秒内送礼', effect: '烟花展示赠言' },
   ];
   assert.deepEqual((await state()).guide, picked);
