@@ -1,4 +1,4 @@
-import { LIKE_SHELL_LIMIT } from '../shared/ambient.mjs';
+import { LIKE_SHELL_LIMIT, StyleBag } from '../shared/ambient.mjs';
 import { validateRules, createSession, describe, describeGuideRule } from './interactions.mjs';
 import { countdownPresets, createNewYear, program } from './new-year.mjs';
 import { planBlessings } from './blessing.mjs';
@@ -77,6 +77,13 @@ const SHOWS = FIREWORK_CATALOG.shows.map(({ id, shapeName, showName, hint }) => 
 const SHOW_MODES = new Set(['single', 'full']);
 const MAX_SHOWS = 6;
 const WELCOME_DURATION_MS = 4000;
+const AUTO_FIREWORKS_IDLE_MIN = 5;
+const AUTO_FIREWORKS_IDLE_MAX = 600;
+const SHOW_IDS = SHOWS.map(item => item.id);
+const DEFAULT_AUTO_FIREWORKS = { enabled: false, idleSeconds: 30, mode: 'full', pool: SHOW_IDS };
+const autoFireworkStyles = new StyleBag();
+let autoFireworksAt = null;
+let autoFireworksReady = false;
 
 const DATA_DIR = resolve(process.env.LIVE_DATA_DIR || resolve(ROOT, 'data'));
 const WARMUP_FILE = resolve(DATA_DIR, 'warmup.json');
@@ -184,6 +191,7 @@ const state = {
   playedCount: 0,
   warmup: defaultWarmup(),
   welcome: { enabled: false, mode: 'ambient', ambient: ['peony', 'ring', 'willow'], show: ['heart-deluxe', 'sphere-bloom'] },
+  autoFireworks: DEFAULT_AUTO_FIREWORKS,
 };
 const hasQueueSpace = () => state.queue.length < capacity();
 const festivalFile = resolve(DATA_DIR, 'new-year.json');
@@ -451,11 +459,14 @@ function validSetting(key, value) {
   return Number.isFinite(value) && value >= min && value <= max && (key === 'gap' || Number.isInteger(value));
 }
 
-function validWelcome(config) {
-  const validPool = (pool, ids) => Array.isArray(pool) && pool.length <= ids.length &&
+function validPool(pool, ids) {
+  return Array.isArray(pool) && pool.length <= ids.length &&
     pool.every(id => ids.includes(id)) && new Set(pool).size === pool.length;
+}
+
+function validWelcome(config) {
   return config && typeof config.enabled === 'boolean' && ['notice', 'ambient', 'show'].includes(config.mode) &&
-    validPool(config.ambient, AMBIENT_STYLE_IDS) && validPool(config.show, SHOWS.map(item => item.id)) &&
+    validPool(config.ambient, AMBIENT_STYLE_IDS) && validPool(config.show, SHOW_IDS) &&
     (!config.enabled || config.mode === 'notice' || config[config.mode].length > 0);
 }
 
@@ -466,6 +477,14 @@ const operatorChecks = {
   framing: value => ['phone', 'window'].includes(value),
   welcome: validWelcome,
 };
+
+function validAutoFireworks(value) {
+  return value && typeof value === 'object' && Object.keys(value).length === 4 &&
+    typeof value.enabled === 'boolean' && SHOW_MODES.has(value.mode) &&
+    Number.isInteger(value.idleSeconds) && value.idleSeconds >= AUTO_FIREWORKS_IDLE_MIN &&
+    value.idleSeconds <= AUTO_FIREWORKS_IDLE_MAX &&
+    validPool(value.pool, SHOW_IDS) && value.pool.length > 0;
+}
 
 function restoreOperator() {
   const saved = readConfig(OPERATOR_FILE, '控制台');
@@ -481,6 +500,8 @@ function restoreOperator() {
       else warnConfig('播放参数');
     }
   }
+  if (validAutoFireworks(saved.autoFireworks)) state.autoFireworks = saved.autoFireworks;
+  else if ('autoFireworks' in saved) warnConfig('随机大烟花');
   if (DANMAKU_MODES.includes(saved.mode)) savedMode = danmakuMode = saved.mode;
   else if ('mode' in saved) warnConfig('弹幕来源');
   fireworkIntent.configure(settings.jevSize, settings.jevWindow);
@@ -488,8 +509,8 @@ function restoreOperator() {
 
 // Commit only explicitly selected preferences. Never serialize the playback state.
 function saveOperator(patch) {
-  const { city, showNickname, soundEnabled, framing, welcome } = state;
-  saveConfig(OPERATOR_FILE, { settings, city, showNickname, soundEnabled, framing, welcome, mode: savedMode, ...patch });
+  const { city, showNickname, soundEnabled, framing, welcome, autoFireworks } = state;
+  saveConfig(OPERATOR_FILE, { settings, city, showNickname, soundEnabled, framing, welcome, autoFireworks, mode: savedMode, ...patch });
 }
 
 // Loaded here rather than in the state literal: validation reuses parseDanmaku,
@@ -835,6 +856,7 @@ function publicRequest(request) {
     ...(request.screens ? { screens: request.screens } : {}),
     ...(request.gift ? { gift: request.gift, source: request.source } : {}),
     ...(request.show ? { show: request.show, mode: request.mode, source: request.source } : {}),
+    ...(request.automatic ? { automatic: true } : {}),
     ...(request.members ? { members: request.members.map(publicRequest) } : {}),
     ...(startedAt ? { startedAt, timing: request.timing, textDensity: request.textDensity, textFont: request.textFont } : {}),
     ...(request.restartPending ? { restartPending: true } : {}),
@@ -881,6 +903,7 @@ function statePayload() {
       nextRoundSeconds: queuePlan(state.queue.length || 1).seconds,
     } : {}),
     ...state,
+    autoFireworksReady,
     batchSize: Math.min(MAX_QUEUE, batchSize()),
     capacity: capacity(),
     fullShowSeconds: planBlessings(settings, Math.min(MAX_QUEUE, batchSize())).seconds,
@@ -911,6 +934,7 @@ function broadcast(payload) {
 }
 
 function broadcastState() {
+  syncAutoFireworks();
   if (festival.scheduled()) persistFestival(true);
   broadcast(statePayload());
 }
@@ -987,6 +1011,34 @@ function enqueueShow(body) {
   return { ok: true, request: publicRequest(request) };
 }
 
+// A due warm-up never occupies a queue slot. A display can claim it only while the stage is still idle.
+function syncAutoFireworks() {
+  const { enabled, idleSeconds, pool } = state.autoFireworks;
+  const now = Date.now();
+  if (!enabled || state.paused || state.nowPlaying || state.queue.length || state.shows.length ||
+      festival.reserved(stagedShowTiming(autoFireworkStyles.peek(pool)).seconds + 2)) {
+    autoFireworksAt = null;
+  } else {
+    autoFireworksAt ??= now + idleSeconds * 1000;
+  }
+  const ready = autoFireworksAt !== null && now >= autoFireworksAt;
+  const changed = ready !== autoFireworksReady;
+  autoFireworksReady = ready;
+  return changed;
+}
+
+function startStagedShow(request, timing) {
+  if (!request.automatic) {
+    lastInteraction = !!request.gift || request.source === 'interaction';
+    request.index = ++state.playedCount;
+  }
+  state.nowPlaying = {
+    ...request, startedAt: Date.now(), timing, textDensity: state.textDensity, textFont: state.textFont,
+  };
+  broadcastState();
+  return state.nowPlaying;
+}
+
 function claimNext() {
   if (state.paused || festival.reserved()) return null;
 
@@ -1017,22 +1069,21 @@ function claimNext() {
   if (state.shows.length && !(state.queue.length && lastInteraction && (state.shows[0].gift || state.shows[0].source === 'interaction'))) {
     const timing = showTiming(state.shows[0]);
     if (festival.reserved(timing.seconds + 2)) return null;
-    const request = state.shows.shift();
-    lastInteraction = !!request.gift || request.source === 'interaction';
-    state.playedCount += 1;
-    state.nowPlaying = {
-      ...request,
-      index: state.playedCount,
-      startedAt: Date.now(),
-      timing,
-      textDensity: state.textDensity,
-      textFont: state.textFont,
-    };
-    broadcastState();
-    return state.nowPlaying;
+    return startStagedShow(state.shows.shift(), timing);
   }
 
-  if (!state.queue.length) return null;
+  if (!state.queue.length) {
+    const changed = syncAutoFireworks();
+    if (!autoFireworksReady) {
+      if (changed) broadcast(statePayload());
+      return null;
+    }
+    const show = autoFireworkStyles.take();
+    return startStagedShow({
+      id: randomUUID(), show, mode: state.autoFireworks.mode, automatic: true,
+      user: '', createdAt: Date.now(), index: 0,
+    }, stagedShowTiming(show));
+  }
   const timing = queuePlan(state.queue.length);
   if (festival.reserved(timing.seconds + 2)) return null;
   // New arrivals must not keep extending the first viewer's wait for segmentation.
@@ -1114,7 +1165,7 @@ function applyControl(body) {
       clearPulses();
       state.paused = true;
       state.shows = state.shows.filter(item => item.source !== 'welcome');
-      if (state.nowPlaying?.source === 'welcome') state.nowPlaying = null;
+      if (state.nowPlaying?.source === 'welcome' || state.nowPlaying?.automatic) state.nowPlaying = null;
       else if (state.nowPlaying) state.nowPlaying.restartPending = true;
       break;
     case 'resume':
@@ -1197,6 +1248,21 @@ function applyControl(body) {
     case 'reset':
       state.playedCount = 0;
       break;
+    case 'autoFireworks': {
+      const config = body.value;
+      if (!validAutoFireworks(config)) {
+        return { ok: false, reason: `请选择至少一种烟花和有效的播放形态，空闲时间为 ${AUTO_FIREWORKS_IDLE_MIN}–${AUTO_FIREWORKS_IDLE_MAX} 秒` };
+      }
+      const current = JSON.stringify(state.autoFireworks);
+      if (JSON.stringify(config) === current) return { ok: true };
+      if (body.expected !== undefined && body.expected !== current) {
+        return { ok: false, reason: '其他窗口已修改随机大烟花设置，请重新加载后再保存' };
+      }
+      saveOperator({ autoFireworks: config });
+      state.autoFireworks = config;
+      autoFireworksAt = null;
+      break;
+    }
     case 'warmup':
       if (typeof body.value !== 'boolean') return { ok: false, reason: '开关值无效' };
       warmup.enabled = body.value;
@@ -1831,7 +1897,8 @@ setInterval(() => {
   const changed = festival.tick();
   persistFestival();
   const active = festival.reserved();
-  if (changed || active !== festivalActive || castChanged) broadcast(statePayload());
+  const autoChanged = syncAutoFireworks();
+  if (changed || active !== festivalActive || castChanged || autoChanged) broadcast(statePayload());
   castChanged = false;
   festivalActive = active;
 }, 500).unref();

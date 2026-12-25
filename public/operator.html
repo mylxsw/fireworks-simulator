@@ -1054,6 +1054,13 @@
       }
 
       /* 暖场 */
+      #autoFireworksFields {
+        min-width: 0;
+        padding: 0;
+        margin: 0 0 12px;
+        border: 0;
+      }
+
       .warmup-bar {
         display: grid;
         gap: 8px;
@@ -1733,6 +1740,45 @@
               </div>
 
               <div class="tab-panel" id="panel-warmup" role="tabpanel" aria-labelledby="tab-warmup" hidden>
+                <details class="disclosure">
+                  <summary>随机大烟花 <small id="autoFireworksStatus"></small></summary>
+                  <form id="autoFireworksForm">
+                    <fieldset id="autoFireworksFields" disabled>
+                      <div class="warmup-bar">
+                        <label class="toggle">
+                          <span>空闲时自动播放</span>
+                          <input type="checkbox" name="enabled" />
+                        </label>
+                      </div>
+                      <div class="compact-fields">
+                        <label class="field">
+                          <span>空闲时长（秒）</span>
+                          <input class="input" name="idleSeconds" type="number" min="5" max="600" step="1" required />
+                        </label>
+                        <label class="field">
+                          <span>播放形态</span>
+                          <select name="mode">
+                            <option value="full">多发连放专场</option>
+                            <option value="single">单个形状</option>
+                          </select>
+                        </label>
+                      </div>
+                      <div class="range-setting">
+                        <div class="range-heading">
+                          <span id="autoFireworksPoolLabel">烟花范围</span>
+                          <button class="text-button" id="autoFireworksSelect" type="button">全选</button>
+                        </div>
+                        <div class="style-chips" id="autoFireworksPool" role="group" aria-labelledby="autoFireworksPoolLabel"></div>
+                        <p class="hint">祝福、礼物和手动演出优先。每次空闲达到设定时长，从选中的烟花里随机放一轮。</p>
+                      </div>
+                      <div class="controls">
+                        <button class="accent" id="saveAutoFireworks" type="submit" disabled>保存设置</button>
+                        <button id="resetAutoFireworks" type="button" hidden>重新加载设置</button>
+                      </div>
+                    </fieldset>
+                    <p class="feedback" id="autoFireworksFeedback" role="status"></p>
+                  </form>
+                </details>
                 <div class="warmup-bar">
                   <label class="toggle">
                     <span>连续小烟花</span>
@@ -2541,7 +2587,9 @@
           const text = document.createElement('p');
           text.className = 'now-text';
           if (now.show || now.gift) {
-            user.textContent = now.source === 'welcome' ? '进房欢迎' : '@' + (now.user || '操作台');
+            if (now.automatic) user.textContent = '随机暖场';
+            else if (now.source === 'welcome') user.textContent = '进房欢迎';
+            else user.textContent = '@' + (now.user || '操作台');
             text.textContent = showName(now);
           } else {
             const members = now.members || [now];
@@ -2554,7 +2602,7 @@
           let status = time;
           if (state.paused) status = '已暂停，恢复后重播本轮';
           else if (now.restartPending) status = '等待重播';
-          meta.textContent = `第 ${now.index} 轮${status ? ` · ${status}` : ''}`;
+          meta.textContent = now.automatic ? status : `第 ${now.index} 轮${status ? ` · ${status}` : ''}`;
           nowBox.append(user, text, meta);
         }
 
@@ -3377,6 +3425,117 @@
           }
         }
 
+        const autoFireworksForm = $('autoFireworksForm');
+        const autoFireworksFields = $('autoFireworksFields');
+        const autoFireworksPool = $('autoFireworksPool');
+        const autoFireworksSelect = $('autoFireworksSelect');
+        const autoFireworksFeedback = $('autoFireworksFeedback');
+        const saveAutoFireworks = $('saveAutoFireworks');
+        const resetAutoFireworks = $('resetAutoFireworks');
+        let autoFireworksSynced = '';
+        let autoFireworksCatalog = '';
+        let autoFireworksDirty = false;
+
+        function selectedAutoFireworks() {
+          return [...autoFireworksPool.querySelectorAll('[aria-pressed="true"]')].map(button => button.dataset.showId);
+        }
+
+        function updateAutoFireworksSelection() {
+          autoFireworksSelect.textContent = selectedAutoFireworks().length === state.showCatalog.length ? '清空选择' : '全选';
+        }
+
+        function renderAutoFireworks() {
+          const config = state.autoFireworks;
+          if (!config) return;
+          const status = $('autoFireworksStatus');
+          if (state.nowPlaying?.automatic) status.textContent = '正在播放';
+          else if (!config.enabled) status.textContent = '已关闭';
+          else if (state.paused) status.textContent = '已暂停';
+          else if (state.autoFireworksReady) status.textContent = '等待直播画面播放';
+          else status.textContent = '已开启';
+
+          if (autoFireworksDirty) return;
+          const signature = JSON.stringify(config);
+          const catalog = JSON.stringify(state.showCatalog);
+          if (signature === autoFireworksSynced && catalog === autoFireworksCatalog) return;
+          autoFireworksSynced = signature;
+          autoFireworksCatalog = catalog;
+          const inputs = autoFireworksForm.elements;
+          inputs.enabled.checked = config.enabled;
+          inputs.idleSeconds.value = config.idleSeconds;
+          inputs.mode.value = config.mode;
+          autoFireworksPool.replaceChildren(...state.showCatalog.map(item => {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'style-chip';
+            button.dataset.showId = item.id;
+            button.textContent = item.name;
+            button.setAttribute('aria-pressed', String(config.pool.includes(item.id)));
+            return button;
+          }));
+          updateAutoFireworksSelection();
+          saveAutoFireworks.disabled = true;
+          resetAutoFireworks.hidden = true;
+          autoFireworksFields.disabled = false;
+        }
+
+        function editAutoFireworks() {
+          autoFireworksDirty = true;
+          saveAutoFireworks.disabled = false;
+          resetAutoFireworks.hidden = false;
+          autoFireworksFeedback.textContent = '';
+        }
+
+        autoFireworksForm.addEventListener('input', editAutoFireworks);
+        autoFireworksPool.onclick = event => {
+          const button = event.target.closest('button[data-show-id]');
+          if (!button) return;
+          button.setAttribute('aria-pressed', String(button.getAttribute('aria-pressed') !== 'true'));
+          updateAutoFireworksSelection();
+          editAutoFireworks();
+        };
+        autoFireworksSelect.onclick = () => {
+          const selectAll = selectedAutoFireworks().length !== state.showCatalog.length;
+          for (const button of autoFireworksPool.children) button.setAttribute('aria-pressed', String(selectAll));
+          updateAutoFireworksSelection();
+          editAutoFireworks();
+        };
+        resetAutoFireworks.onclick = () => {
+          autoFireworksDirty = false;
+          autoFireworksSynced = '';
+          autoFireworksFeedback.textContent = '';
+          renderAutoFireworks();
+          void loadState();
+        };
+        autoFireworksForm.onsubmit = async event => {
+          event.preventDefault();
+          if (!autoFireworksDirty || autoFireworksFields.disabled) return;
+          const pool = selectedAutoFireworks();
+          if (!pool.length) {
+            autoFireworksFeedback.className = 'feedback error';
+            autoFireworksFeedback.textContent = '请至少选择一种烟花';
+            return;
+          }
+          const { enabled, idleSeconds, mode } = autoFireworksForm.elements;
+          const value = { enabled: enabled.checked, idleSeconds: idleSeconds.valueAsNumber, mode: mode.value, pool };
+          autoFireworksFields.disabled = true;
+          autoFireworksFeedback.className = 'feedback';
+          autoFireworksFeedback.textContent = '正在保存…';
+          const saved = await control('autoFireworks', { value, expected: autoFireworksSynced }, error => {
+            autoFireworksFeedback.className = 'feedback error';
+            autoFireworksFeedback.textContent = error;
+          });
+          if (saved) {
+            autoFireworksDirty = false;
+            saveAutoFireworks.disabled = true;
+            resetAutoFireworks.hidden = true;
+            autoFireworksFeedback.className = 'feedback ok';
+            autoFireworksFeedback.textContent = '已保存';
+            renderAutoFireworks();
+          }
+          autoFireworksFields.disabled = false;
+        };
+
         const skyPreview = $('skyPreview');
         const skyPreviewFrame = $('skyPreviewFrame');
         const skyPreviewIdle = $('skyPreviewIdle');
@@ -3708,6 +3867,7 @@
           renderRules();
           renderWelcome();
           renderWarmup();
+          renderAutoFireworks();
         }
 
         function applyState(next) {
@@ -3785,7 +3945,7 @@
           }
         }
 
-        async function control(action, extra = {}) {
+        async function control(action, extra = {}, onError = message => setOperationFeedback(message, 'error')) {
           try {
             const response = await api('/api/live/control', {
               method: 'POST',
@@ -3807,7 +3967,7 @@
             return true;
           } catch (error) {
             console.error(error);
-            setOperationFeedback(error.message || '操作失败', 'error');
+            onError(error.message || '操作失败');
             void loadState();
           }
         }

@@ -6,8 +6,9 @@ import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } f
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 
-test('operator preferences survive restarts without replaying actions', { timeout: 15000 }, async t => {
+async function startLiveServer(t) {
   const cwd = mkdtempSync(join(tmpdir(), 'hanabi-prefs-'));
   const data = join(cwd, 'custom');
   const file = key => join(data, key + '.json');
@@ -29,7 +30,7 @@ test('operator preferences survive restarts without replaying actions', { timeou
   async function request(path, body) {
     const response = await fetch(`http://127.0.0.1:${port}/api/live/${path}`,
       body ? { method: 'POST', body: JSON.stringify(body) } : {});
-    return response.json();
+    return response.status === 204 ? null : response.json();
   }
   const state = () => request('state');
   const control = (action, extra) => request('control', { action, ...extra });
@@ -42,6 +43,11 @@ test('operator preferences survive restarts without replaying actions', { timeou
     return state();
   }
 
+  return { file, write, request, state, control, restart };
+}
+
+test('operator preferences survive restarts without replaying actions', { timeout: 15000 }, async t => {
+  const { file, write, request, state, control, restart } = await startLiveServer(t);
   write('display', { textDensity: 110, mainBrightness: -5 });
   write('warmup', { enabled: false, idleSeconds: 10, effects: [{ text: '平安', color: 'gold' }] });
   const items = [{ id: '1', name: '星星', source: 'dyhub', price: 10, count: 3 }];
@@ -147,6 +153,7 @@ test('operator preferences survive restarts without replaying actions', { timeou
   assert.equal(initial.skyGlowTint, 'auto');
   assert.equal(initial.warmup.enabled, false);
   assert.equal(initial.warmup.effects[0].text, '平安');
+  assert.equal(initial.autoFireworks.enabled, false);
   assert.equal(initial.settings.aiSegmentation, false);
   const settings = { repeats: 2, scale: 1, smart: false, petals: false, finale: false, together: false,
     size: 3, batches: 4, target: 16, gap: 2.5, jevSize: 4, jevWindow: 250, aiSegmentation: true };
@@ -202,6 +209,8 @@ test('operator preferences survive restarts without replaying actions', { timeou
   assert.ok((await control('welcome', { expected: expectedWelcome, value: welcome })).ok);
   assert.ok((await control('welcome', { expected: expectedWelcome, value: initial.welcome })).conflict);
   assert.ok((await control('city', { city: 'bund' })).ok);
+  const autoFireworks = { enabled: true, idleSeconds: 45, mode: 'full', pool: ['phoenix', 'gold-falls'] };
+  assert.ok((await control('autoFireworks', { value: autoFireworks })).ok);
   assert.ok((await request('danmaku/mode', { mode: 'dyhub' })).ok);
   assert.ok((await request('manual', { text: '不应重播' })).ok);
   assert.ok((await request('show', { show: 'tree' })).ok);
@@ -214,12 +223,16 @@ test('operator preferences survive restarts without replaying actions', { timeou
   for (const [key, value] of Object.entries({ ...display, framing: 'window', city: 'bund', showNickname: false, soundEnabled: false })) assert.deepEqual(restored[key], value);
   assert.deepEqual(restored.warmup, { enabled: true, ambient: true, idleSeconds: 30, effects });
   assert.deepEqual(restored.welcome, welcome);
+  assert.deepEqual(restored.autoFireworks, autoFireworks);
+  assert.equal(restored.autoFireworksReady, false);
   assert.equal((await request('danmaku/status')).mode, 'dyhub');
   assert.deepEqual([restored.queue, restored.shows, restored.nowPlaying, restored.festival], [[], [], null, null]);
-  assert.deepEqual(Object.keys(JSON.parse(readFileSync(file('operator')))).sort(), ['city', 'framing', 'mode', 'settings', 'showNickname', 'soundEnabled', 'welcome']);
+  assert.deepEqual(Object.keys(JSON.parse(readFileSync(file('operator')))).sort(),
+    ['autoFireworks', 'city', 'framing', 'mode', 'settings', 'showNickname', 'soundEnabled', 'welcome']);
 
   for (const [name, action, value] of [
     ['warmup', 'warmup', false], ['operator', 'sound', true],
+    ['operator', 'autoFireworks', { ...autoFireworks, enabled: false }],
     ['display', 'mainBrightness', 200], ['display', 'skyBrightness', 200],
   ]) {
     const tmp = file(name) + '.tmp';
@@ -230,6 +243,7 @@ test('operator preferences survive restarts without replaying actions', { timeou
     assert.equal(unchanged.soundEnabled, false);
     assert.equal(unchanged.mainBrightness, 150);
     assert.equal(unchanged.skyBrightness, 65);
+    assert.deepEqual(unchanged.autoFireworks, autoFireworks);
     rmSync(tmp, { recursive: true });
   }
   assert.equal((await control('settings', { settings: { size: 99 } })).ok, false);
@@ -248,4 +262,70 @@ test('operator preferences survive restarts without replaying actions', { timeou
   assert.equal(damaged.skyGlowTint, 'auto');
   assert.ok(damaged.configWarnings.length >= 4);
   assert.equal((await request('danmaku/status')).mode, 'official');
+});
+
+test('random warm-up claims only idle playback and yields to live requests', { timeout: 35000 }, async t => {
+  const { request, state, control, restart } = await startLiveServer(t);
+  const initial = await restart();
+  const next = () => request('next', {});
+  const save = (value, expected) => control('autoFireworks', { value, expected });
+  const waitUntilReady = async () => {
+    const until = Date.now() + 7500;
+    while (Date.now() < until) {
+      const snapshot = await state();
+      if (snapshot.autoFireworksReady) return snapshot;
+      await delay(100);
+    }
+    assert.fail('warm-up did not become ready after the configured delay');
+  };
+
+  const config = { enabled: true, idleSeconds: 5, mode: 'single', pool: ['phoenix', 'gold-falls'] };
+  for (const invalid of [{ pool: [] }, { pool: ['unknown'] }, { pool: ['phoenix', 'phoenix'] },
+    { idleSeconds: 4 }, { idleSeconds: 601 }, { mode: 'other' }, { enabled: 1 }]) {
+    assert.equal((await save({ ...config, ...invalid })).ok, false);
+  }
+  assert.ok((await save(config, JSON.stringify(initial.autoFireworks))).ok);
+  assert.equal((await save({ ...config, mode: 'full' }, JSON.stringify(initial.autoFireworks))).ok, false);
+  assert.equal(await next(), null);
+
+  const booking = { target: Date.now() + 11000, count: 3, lead: 0, crowd: false, limit: 10, minutes: 5, duration: 10 };
+  assert.ok((await request('countdown', booking)).ok);
+  await delay(5200);
+  const reserved = await state();
+  assert.equal(reserved.autoFireworksReady, false);
+  assert.equal(await next(), null);
+  assert.ok((await request('countdown', { cancel: reserved.festival.id })).ok);
+
+  const ready = await waitUntilReady();
+  assert.deepEqual([ready.shows, ready.queue, ready.nowPlaying], [[], [], null]);
+  assert.equal((await request('trigger', { type: 'gift', name: '仙女棒', count: 1, demoRun: 'auto-warmup' })).fired, 1);
+  const gift = await next();
+  assert.equal(gift.gift.name, '仙女棒');
+  assert.ok((await request('done', gift)).ok);
+  assert.equal(await next(), null);
+
+  await waitUntilReady();
+  const [first, secondDisplay] = await Promise.all([next(), next()]);
+  assert.ok(first.automatic);
+  assert.equal(secondDisplay.id, first.id);
+  assert.ok(config.pool.includes(first.show));
+  assert.equal(first.mode, 'single');
+  assert.equal((await state()).playedCount, 1);
+  assert.ok((await request('manual', { text: '平安喜乐' })).ok);
+  assert.ok((await control('pause')).ok);
+  assert.equal((await state()).nowPlaying, null);
+  assert.equal(await next(), null);
+  assert.ok((await control('resume')).ok);
+  const blessing = await next();
+  assert.equal(blessing.text, '平安喜乐');
+  assert.ok((await request('done', blessing)).ok);
+
+  await waitUntilReady();
+  const second = await next();
+  assert.ok(second.automatic);
+  assert.equal(second.show, config.pool.find(show => show !== first.show));
+  assert.equal((await state()).playedCount, 2);
+  assert.ok((await save({ ...config, enabled: false })).ok);
+  assert.ok((await request('done', second)).ok);
+  assert.equal(await next(), null);
 });

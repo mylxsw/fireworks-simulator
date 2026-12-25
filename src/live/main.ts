@@ -40,6 +40,7 @@ interface LiveRequest {
   show?: string;
   mode?: 'single' | 'full';
   source?: string;
+  automatic?: boolean;
   gift?: { name: string; count: number; style: 'single' | 'double' | 'triple' | 'special' | 'gala' };
   members?: LiveRequest[];
   timing?: BlessingTiming;
@@ -88,6 +89,7 @@ interface LiveState extends SkyLighting {
   /** Staged shows waiting to play; they jump ahead of the danmaku queue. */
   shows: LiveRequest[];
   welcome?: { enabled: boolean };
+  autoFireworksReady?: boolean;
   warmup: {
     enabled: boolean;
     ambient?: boolean;
@@ -277,8 +279,12 @@ function nextWarmupEffect(effects: WarmupEffect[]): WarmupEffect {
   return effect;
 }
 
+function hasQueuedPlayback(): boolean {
+  return state.queue.length > 0 || state.shows.length > 0 || Boolean(state.nowPlaying || state.autoFireworksReady);
+}
+
 function hasRealWork(): boolean {
-  return state.paused || state.queue.length > 0 || state.shows.length > 0 || Boolean(state.nowPlaying);
+  return state.paused || hasQueuedPlayback();
 }
 
 function idleForWarmup(): boolean {
@@ -643,7 +649,7 @@ function applyState(next: LiveState): void {
   syncFestival();
   updateChrome();
   if (hasRealWork() || wasPaused) lastActivityAt = Date.now();
-  if (!nextPending && !livePlaying && !state.paused && (state.queue.length || state.shows.length || state.nowPlaying)) {
+  if (!nextPending && !livePlaying && !state.paused && hasQueuedPlayback()) {
     scheduleNext(120);
   }
   syncWarmup();
@@ -855,7 +861,8 @@ async function startShow(request: LiveRequest, warmup: WarmupEffect | null = nul
   instance.resize();
   const cameraZ = !sim.hasEffects && ambientSim.hasEffects ? ambientSim.cameraZ : undefined;
   sim.start(spec, reducedMotion, citySpec.launchY, sceneCity === citySpec && sim.smoke.length > 0, cameraZ);
-  if ((spec.blessing || request.gift) && request.elapsed) {
+  const resumeAtElapsed = spec.blessing || request.gift || request.automatic;
+  if (resumeAtElapsed && request.elapsed) {
     sim.update(request.elapsed);
     syncFeatured(spec);
     if (sim.time >= spec.duration - LIVE_PLAYBACK_TAIL) {
@@ -885,7 +892,7 @@ async function startShow(request: LiveRequest, warmup: WarmupEffect | null = nul
         spec.coastTime,
         spec.centers?.slice(1),
         false,
-        spec.blessing || request.gift ? sim.time : request.show ? 0 : undefined,
+        resumeAtElapsed ? sim.time : request.show ? 0 : undefined,
         !!request.gift && !(request.gift.style === 'gala' && request.show === 'heart-deluxe'),
       );
     }
@@ -986,7 +993,7 @@ function scheduleNext(delay: number): void {
 
 async function maybeStartNext(): Promise<void> {
   if (preview || festivalScene || reserving(0) || livePlaying || nextPending || state.paused) return;
-  if (!state.queue.length && !state.shows.length && !state.nowPlaying) return;
+  if (!hasQueuedPlayback()) return;
   if (Date.now() < nextAllowedAt) {
     scheduleNext(nextAllowedAt - Date.now());
     return;
@@ -997,7 +1004,7 @@ async function maybeStartNext(): Promise<void> {
   try {
     const response = await api('/api/live/next', { method: 'POST', signal: AbortSignal.timeout(5000) });
     if (response.status === 204) {
-      if (!state.paused && (state.queue.length || state.shows.length || state.nowPlaying)) {
+      if (!state.paused && hasQueuedPlayback()) {
         scheduleNext(1500);
       }
       return;
@@ -1016,7 +1023,7 @@ async function maybeStartNext(): Promise<void> {
     scheduleNext(3000);
   } finally {
     nextPending = false;
-    if (revision !== playbackRevision && !state.paused && (state.queue.length || state.shows.length || state.nowPlaying)) scheduleNext(0);
+    if (revision !== playbackRevision && !state.paused && hasQueuedPlayback()) scheduleNext(0);
     syncAmbient();
   }
 }
@@ -1208,7 +1215,7 @@ async function bootstrap(): Promise<void> {
 
   window.setInterval(() => {
     if (!connected) void refreshState();
-    if (!livePlaying && !state.paused && (state.queue.length || state.shows.length || state.nowPlaying)) {
+    if (!livePlaying && !state.paused && hasQueuedPlayback()) {
       void maybeStartNext();
     }
     syncWarmup();
