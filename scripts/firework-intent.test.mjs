@@ -498,7 +498,7 @@ test('live server classifies arbitrary danmaku with Jev including legacy command
       TYPESAFE_TIMEOUT_MS: '650',
       TYPESAFE_THRESHOLD: '0.5',
       TYPESAFE_CHAT_API_URL: '',
-      TYPESAFE_CHAT_MODEL: 'chat-test',
+      TYPESAFE_CHAT_MODEL: 'deepseek-flash',
       TYPESAFE_CHAT_API_KEY: '',
       DOUYIN_APP_ID: '',
       DOUYIN_APP_SECRET: '',
@@ -750,12 +750,13 @@ test('live server classifies arbitrary danmaku with Jev including legacy command
     assert.equal(typeSafe.chatRequests.length, 0);
     await post('control', { action: 'clear' });
     assert.ok((await setAI(true)).ok);
-    assert.deepEqual((await snapshot()).segmentation, { configured: true, model: 'chat-test', maxChars: 48 });
+    assert.deepEqual((await snapshot()).segmentation, { configured: true, model: 'deepseek-flash', maxChars: 48 });
 
     const approved = await sendEvent(event({ id: 'segmentation-live', data: { content: text } }));
     assert.equal(approved.body.accepted, 1);
     const chat = await waitFor(() => typeSafe.chatRequests[0]);
-    assert.equal(chat.body.model, 'chat-test');
+    assert.equal(chat.body.model, 'deepseek-flash');
+    assert.deepEqual(chat.body.thinking, { type: 'disabled' });
     assert.equal(chat.headers.authorization, `Bearer ${SECRET_KEY}`);
     assert.deepEqual(chat.body.messages[1], { role: 'user', content: text });
     assert.equal((await claim()).status, 204);
@@ -770,26 +771,33 @@ test('live server classifies arbitrary danmaku with Jev including legacy command
     await post('done', show);
 
     await direct(text);
-    const invalid = await waitFor(() => typeSafe.chatRequests[1]);
-    invalid.reply([['擅自替换祝福'], ['一切顺利']]);
-    const fallback = await waitFor(async () => {
+    const wide = await waitFor(() => typeSafe.chatRequests[1]);
+    wide.reply([['愿小明新的一年', '平安快乐,', '一切顺利']]);
+    const claimAfterSegmentation = () => waitFor(async () => {
       const response = await claim();
       return response.status === 200 && response.json();
     });
+    const reflowed = await claimAfterSegmentation();
+    assert.equal(reflowed.screens.length, 2);
+    assert.equal(reflowed.screens.flat().join(''), text);
+    assert.ok(reflowed.screens.flat().includes('平安快乐,'));
+    await post('done', reflowed);
+
+    await direct(text);
+    const invalid = await waitFor(() => typeSafe.chatRequests[2]);
+    invalid.reply([['擅自替换祝福'], ['一切顺利']]);
+    const fallback = await claimAfterSegmentation();
     assert.deepEqual(fallback.screens, baseline.request.screens);
     await post('done', fallback);
 
     await direct(text);
-    await waitFor(() => typeSafe.chatRequests[2]); // Upstream stays silent.
-    const timedOut = await waitFor(async () => {
-      const response = await claim();
-      return response.status === 200 && response.json();
-    });
+    await waitFor(() => typeSafe.chatRequests[3]); // Upstream stays silent.
+    const timedOut = await claimAfterSegmentation();
     assert.deepEqual(timedOut.screens, baseline.request.screens);
     await post('done', timedOut);
 
     const sent = await direct(text);
-    await waitFor(() => typeSafe.chatRequests[3]);
+    await waitFor(() => typeSafe.chatRequests[4]);
     assert.ok((await setAI(false)).ok);
     const disabled = await (await claim()).json();
     assert.deepEqual(disabled.screens, sent.request.screens);
