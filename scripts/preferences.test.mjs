@@ -311,6 +311,10 @@ test('random warm-up claims only idle playback and yields to live requests', { t
   assert.ok(config.pool.includes(first.show));
   assert.equal(first.mode, 'single');
   assert.equal((await state()).playedCount, 1);
+  assert.ok((await request('playback', { display: 'fedcba9876543210fedcba9876543210', receipts: [{ id: first.id }] })).ok);
+  const warmupReport = await request('analytics?source=warmup');
+  assert.deepEqual(warmupReport.summary, { triggered: 1, played: 1, viewers: 0 });
+  assert.equal(warmupReport.records[0].detail, '随机大烟花');
   assert.ok((await request('manual', { text: '平安喜乐' })).ok);
   assert.ok((await control('pause')).ok);
   assert.equal((await state()).nowPlaying, null);

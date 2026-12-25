@@ -471,12 +471,13 @@ export function createDyhubService({
     const data = payload.data && typeof payload.data === 'object' ? payload.data : {};
     const user = payload.user && typeof payload.user === 'object' ? payload.user : {};
     const actor = String(user.id || user.secUid || '').trim();
+    const attribution = { user: actor, nickname: user.nickname, source: 'dyhub', room: callbackRoom };
     if (type !== 'chat') {
       if (!eventId || !callbackRoom || task.status !== 'running' || callbackRoom !== task.roomId) {
         return { status: 200, body: { ...empty, ignored: 1 } };
       }
       if (type === 'member') {
-        const hit = onInteraction({ type, nickname: user.nickname });
+        const hit = onInteraction({ type, ...attribution });
         return { status: 200, body: { ...empty, interactions: hit ? 1 : 0 } };
       }
       if (type === 'follow' && (data.action !== 1 || !actor || actor === '0')) {
@@ -486,7 +487,7 @@ export function createDyhubService({
       if (data.combo && (!group || group === '0') && !data.repeatEnd) {
         return { status: 200, body: { ...empty, ignored: 1 } };
       }
-      const hit = onInteraction({ type, user: actor, nickname: user.nickname, source: 'dyhub',
+      const hit = onInteraction({ type, ...attribution,
         following: type === 'follow' ? true : undefined,
         unit: 'diamond', price: Number.isSafeInteger(data.diamondCount) && data.diamondCount > 0 ? data.diamondCount : undefined,
         giftId: String(data.giftId ?? ''), name: data.giftName,
@@ -495,13 +496,12 @@ export function createDyhubService({
       return { status: 200, body: { ...empty, interactions: hit ? 1 : 0 } };
     }
     const rawText = extractChatText(data);
-    if (rawText && eventId && task.status === 'running' && callbackRoom === task.roomId && onInteraction?.({ type, text: rawText, user: actor })) {
+    if (rawText && eventId && task.status === 'running' && callbackRoom === task.roomId && onInteraction?.({ type, text: rawText, ...attribution })) {
       return { status: 200, body: { ...empty, interactions: 1 } };
     }
     const text = replaceDouyinEmojiPlaceholders(rawText);
     const nickname = typeof user.nickname === 'string' ? user.nickname : '';
-    const userIdRaw = String(user.id ?? user.secUid ?? '').trim();
-    const userId = userIdRaw ? `dyhub:${userIdRaw}` : '';
+    const userId = actor ? `dyhub:${actor}` : '';
     metrics.lastCommentAt = receivedAt;
 
     let matched = false;
@@ -518,7 +518,7 @@ export function createDyhubService({
     } else {
       let outcome;
       try {
-        outcome = await onComment({ user: nickname, text, userId }, receivedAt);
+        outcome = await onComment({ user: nickname, text, userId }, receivedAt, callbackRoom);
       } catch (error) {
         console.error('[dyhub] 弹幕入队异常', error);
         outcome = { ok: false, reason: '弹幕入队失败' };

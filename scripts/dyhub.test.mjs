@@ -8,6 +8,7 @@ import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { openLiveAnalytics, reportFilters } from './live-analytics.mjs';
 import {
   DYHUB_CALLBACK_PATH,
   DyhubError,
@@ -582,6 +583,7 @@ test('live server switches modes and ingests signed dyhub webhooks end to end', 
 
   assert.equal((await api('/api/live/danmaku/status', {}, { withToken: false })).status, 401);
   assert.equal((await api('/api/live/dyhub/status', {}, { withToken: false })).status, 401);
+  assert.equal((await api('/api/live/analytics', {}, { withToken: false })).status, 401);
 
   const initial = await (await api('/api/live/danmaku/status')).json();
   assert.equal(initial.mode, 'dyhub');
@@ -720,6 +722,14 @@ test('live server switches modes and ingests signed dyhub webhooks end to end', 
   assert.equal(liveState.queue.at(-1).screens.length, 2);
   assert.equal(liveState.queue.at(-1).screens.flat().join(''), longEmoji);
   assert.equal(liveState.queue.every((item) => !('userKey' in item)), true);
+
+  const report = async (filters = '') => (await api('/api/live/analytics?' + filters)).json();
+  const initialReport = await report(`room=${ROOM_ID}&source=chat`);
+  assert.deepEqual(initialReport.summary, { triggered: 4, played: 0, viewers: 3 });
+  assert.equal(initialReport.viewers[0].viewer, '小明');
+  assert.equal(initialReport.viewers[0].triggered, 2);
+  assert.equal((await report('source=operator')).summary.triggered, 2);
+  assert.equal((await api('/api/live/analytics?from=20&to=10')).status, 400);
 
   const afterCallbacks = await (await api('/api/live/dyhub/status')).json();
   assert.equal(afterCallbacks.metrics.accepted, 4);
@@ -878,15 +888,15 @@ test('live server switches modes and ingests signed dyhub webhooks end to end', 
   await sendEvent(event({ id: 'more', type: 'like', data: { count: 22 } }));
   const writeBlock = resolve(dataDir, 'gift-library.json.tmp');
   mkdirSync(writeBlock);
-  await sendEvent(event({ id: 'note', data: { content: '赠言 生日快乐' } }));
+  await sendEvent(event({ id: 'note', user: first.user, data: { content: '赠言 生日快乐' } }));
   for (const [i, repeatCount] of [1, 2, 3, 3].entries()) {
-    await sendEvent(event({ id: 'gift-' + i, type: 'gift',
+    await sendEvent(event({ id: 'gift-' + i, type: 'gift', user: first.user,
       data: { repeatCount, giftName: '玫瑰', giftId: 'r1', diamondCount: 12, groupId: 'g', combo: true } }));
   }
   assert.equal((await snapshot()).shows.length, 2);
   assert.deepEqual((await (await api('/api/live/gifts')).json()).items,
     [{ source: 'dyhub', id: 'r1', name: '玫瑰', price: 12, count: 3 }]);
-  const chat = await sendEvent(event({ id: 'hit', data: { content: '666' } }));
+  const chat = await sendEvent(event({ id: 'hit', user: first.user, data: { content: '666' } }));
   assert.equal((await chat.json()).interactions, 1);
   assert.equal((await snapshot()).queue.length, liveState.queue.length);
   const next = async () => (await api('/api/live/next', { method: 'POST' })).json();
@@ -895,8 +905,22 @@ test('live server switches modes and ingests signed dyhub webhooks end to end', 
   assert.deepEqual(firstShow.gift, { style: 'special', name: '玫瑰', count: 3 });
   assert.equal(firstShow.user, '小明');
   assert.equal(firstShow.text, '生日快乐');
+  const receipts = ids => api('/api/live/playback', { method: 'POST', body: JSON.stringify({
+    display: '0123456789abcdef0123456789abcdef', receipts: ids.map(id => ({ id })),
+  }) });
+  assert.equal((await report('source=gift')).records[0].playedAt, null);
+  assert.equal((await receipts([firstShow.id, firstShow.id])).status, 200);
+  const giftReport = await report('source=gift');
+  assert.deepEqual(giftReport.summary, { triggered: 1, played: 1, viewers: 1 });
+  assert.equal(giftReport.records[0].detail, '玫瑰 × 3');
+  assert.equal(giftReport.records[0].actor, initialReport.viewers[0].actor);
   await api('/api/live/done', { method: 'POST', body: JSON.stringify(firstShow) });
-  assert.ok(!(await next()).show, 'a queued blessing follows the first interactive show');
+  const batch = await next();
+  assert.ok(!batch.show, 'a queued blessing follows the first interactive show');
+  assert.ok(batch.members.length > 1);
+  assert.equal((await receipts([batch.members[0].id])).status, 200);
+  const partial = await report(`source=chat&viewer=${initialReport.viewers[0].actor}`);
+  assert.deepEqual(partial.summary, { triggered: 3, played: 1, viewers: 1 });
 
   const stopped = await (
     await api('/api/live/dyhub/task', {
@@ -948,6 +972,8 @@ test('live server switches modes and ingests signed dyhub webhooks end to end', 
   const ambientNotice = await welcomeEvent();
   assert.equal(ambientNotice.user, '小明');
   assert.ok(ambientWelcome.ambient.includes(ambientNotice.style));
+  assert.equal((await receipts([ambientNotice.effectId, ambientNotice.styleId])).status, 200);
+  assert.deepEqual((await report('source=member')).summary, { triggered: 2, played: 2, viewers: 1 });
   assert.equal((await enter('ambient-member')).duplicates, 1);
   assert.equal((await enter('too-soon')).interactions, 0);
   assert.deepEqual((await snapshot()).shows, []);
@@ -990,4 +1016,11 @@ test('live server switches modes and ingests signed dyhub webhooks end to end', 
   child.kill('SIGTERM');
   await exited;
   assert.deepEqual(JSON.parse(readFileSync(resolve(dataDir, 'gift-library.json'), 'utf8')).items, failed.items);
+  const savedReport = openLiveAnalytics(dataDir);
+  try {
+    const filters = reportFilters(new URLSearchParams({ source: 'gift', room: ROOM_ID }));
+    assert.deepEqual({ ...savedReport.report(filters).summary }, giftReport.summary);
+  } finally {
+    savedReport.close();
+  }
 });

@@ -1395,6 +1395,44 @@
           transition: none !important;
         }
       }
+      .report-dialog {
+        width: min(1040px, calc(100% - 24px));
+        max-width: none;
+        max-height: calc(100dvh - 24px);
+        padding: clamp(14px, 3vw, 26px);
+        border: 1px solid var(--line);
+        border-radius: var(--radius);
+        background: var(--panel);
+        color: var(--ink);
+      }
+
+      .report-dialog::backdrop { background: rgba(3, 5, 9, .72); }
+      .report-heading, .report-pages { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+      .report-heading h2, .report-dialog h3 { margin: 0; }
+      .report-heading h2 { font-size: 20px; }
+      .report-dialog h3 { margin: 0 0 9px; font-size: 14px; }
+      .report-dialog .meta { margin: 10px 0; }
+      .report-filters, .report-summary, .report-rankings { display: grid; gap: 10px; margin: 16px 0; }
+      .report-filters { grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); align-items: end; }
+      .report-filters label { display: grid; gap: 5px; min-width: 0; font-size: 12px; color: var(--muted); }
+      .report-filters :is(input, select) { width: 100%; min-width: 0; }
+      .report-filters input { padding: 8px; border: 1px solid var(--line); border-radius: 7px; background: var(--panel-2); color: var(--ink); }
+      .report-summary { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+      .report-summary div { background: var(--panel-2); border: 1px solid var(--line); border-radius: 9px; padding: 10px; }
+      .report-summary dt { font-size: 12px; color: var(--muted); }
+      .report-summary dd { margin: 4px 0 0; font-size: 22px; color: var(--gold-soft); font-variant-numeric: tabular-nums; }
+      .report-rankings { grid-template-columns: repeat(auto-fit, minmax(min(295px, 100%), 1fr)); }
+      .report-table { overflow: auto; border: 1px solid var(--line); border-radius: 9px; }
+      .report-table table { width: 100%; border-collapse: collapse; font-size: 12px; }
+      .report-table :is(th, td) { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line-soft); }
+      .report-table th { font-weight: 500; color: var(--muted); background: var(--panel-2); white-space: nowrap; }
+      .report-table tr:last-child td { border-bottom: 0; }
+      .report-table td { overflow-wrap: anywhere; }
+      .report-table .report-count { text-align: right; font-variant-numeric: tabular-nums; }
+      .report-records table { min-width: 700px; }
+      .report-records td:first-child { white-space: nowrap; }
+      .report-pages { justify-content: flex-end; margin-top: 12px; }
+      .report-warning { color: var(--red); }
     </style>
   </head>
   <body>
@@ -1409,6 +1447,7 @@
         </div>
         <div class="top-right">
           <span class="status"><span class="dot" id="statusDot"></span><span id="statusText">连接中…</span></span>
+          <button class="link-btn" id="openReport" type="button">数据报表</button>
           <button class="link-btn" id="copyBtn" type="button">复制 OBS 地址</button>
           <a class="link-btn primary-link" id="openLive" href="/live.html" target="_blank" rel="noreferrer">打开直播画面</a>
         </div>
@@ -2015,6 +2054,64 @@
       <p class="feedback operation-feedback" id="operationFeedback" role="status"></p>
     </div>
 
+    <dialog class="report-dialog" id="liveReport" aria-labelledby="reportHeading">
+      <div class="report-heading">
+        <h2 id="reportHeading">直播效果报表</h2>
+        <form method="dialog"><button class="link-btn" type="submit">关闭</button></form>
+      </div>
+      <p class="meta">按触发时间统计。直播画面回传后标记为已播放。</p>
+      <form id="reportFilters" class="report-filters">
+        <label>开始时间<input name="from" type="datetime-local" required /></label>
+        <label>结束时间<input name="to" type="datetime-local" /></label>
+        <label>直播间<input name="room" placeholder="全部直播间" pattern="[0-9]{6,25}" inputmode="numeric" /></label>
+        <label>触发来源<select name="source">
+          <option value="">全部来源</option>
+          <option value="chat">观众弹幕</option><option value="like">点赞</option><option value="gift">礼物</option>
+          <option value="follow">关注</option><option value="member">进房</option><option value="operator">操作台</option>
+          <option value="simulation">模拟互动</option><option value="warmup">系统暖场</option><option value="countdown">倒计时</option>
+        </select></label>
+        <label>触发者<input name="viewer" placeholder="昵称或用户编号" maxlength="80" /></label>
+        <button class="link-btn" type="submit">查询 / 刷新</button>
+      </form>
+      <p class="meta" id="reportStatus" role="status"></p>
+      <div id="reportResults" hidden>
+        <dl class="report-summary">
+          <div><dt>效果触发次数</dt><dd id="reportTriggered">0</dd></div>
+          <div><dt>确认播放次数</dt><dd id="reportPlayed">0</dd></div>
+          <div><dt>可识别的观众</dt><dd id="reportViewerCount">0</dd></div>
+        </dl>
+        <div class="report-rankings">
+          <section aria-labelledby="reportEffectsHeading">
+            <h3 id="reportEffectsHeading">效果排行</h3>
+            <div class="report-table"><table aria-labelledby="reportEffectsHeading">
+              <thead><tr><th scope="col">效果</th><th scope="col" class="report-count">触发</th><th scope="col" class="report-count">播放</th></tr></thead>
+              <tbody id="reportEffects"></tbody>
+            </table></div>
+          </section>
+          <section aria-labelledby="reportViewersHeading">
+            <h3 id="reportViewersHeading">观众排行</h3>
+            <div class="report-table"><table aria-labelledby="reportViewersHeading">
+              <thead><tr><th scope="col">观众</th><th scope="col" class="report-count">触发</th><th scope="col" class="report-count">播放</th></tr></thead>
+              <tbody id="reportViewers"></tbody>
+            </table></div>
+          </section>
+        </div>
+        <section aria-labelledby="reportRecordsHeading">
+          <h3 id="reportRecordsHeading">触发明细</h3>
+          <div class="report-table report-records" tabindex="0"><table aria-labelledby="reportRecordsHeading">
+            <thead><tr><th scope="col">时间</th><th scope="col">效果</th><th scope="col">来源</th><th scope="col">触发者</th>
+              <th scope="col">直播间</th><th scope="col">内容</th><th scope="col">播放状态</th></tr></thead>
+            <tbody id="reportRecords"></tbody>
+          </table></div>
+        </section>
+        <div class="report-pages">
+          <button id="reportPrev" class="link-btn" type="button">上一页</button>
+          <span class="meta" id="reportPage"></span>
+          <button id="reportNext" class="link-btn" type="button">下一页</button>
+        </div>
+      </div>
+    </dialog>
+    <script src="/operator-report.js" defer></script>
     <script>
       (() => {
         const params = new URLSearchParams(location.search);

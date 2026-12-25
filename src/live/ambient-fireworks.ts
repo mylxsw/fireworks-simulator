@@ -35,18 +35,19 @@ export class AmbientFireworks {
     this.slot = Math.floor(Math.random() * 12);
   }
 
-  update(sim: ShowSimulation, aspect: number): void {
+  update(sim: ShowSimulation, aspect: number, onLaunch?: (style: string) => void): void {
     if (sim.time < this.nextLaunch) return;
 
     const count = Math.max(1, Math.round(this.count));
     for (let i = 0; i < count; i += 1) {
-      this.launch(sim, aspect, i * 0.13);
+      const style = this.launch(sim, aspect, i * 0.13);
+      onLaunch?.(style);
     }
     const interval = Math.max(0.1, this.interval);
     this.nextLaunch = sim.time + interval + Math.random() * interval * 0.15;
   }
 
-  launch(sim: ShowSimulation, aspect: number, delay: number, style?: string): void {
+  launch(sim: ShowSimulation, aspect: number, delay: number, style?: string): string {
     const columns = aspect > 0.9 ? 6 : 4;
     // Cycle across the sky in a staggered order instead of clustering at the centre.
     this.slot = (this.slot + (columns === 6 ? 5 : 7)) % (columns * 3);
@@ -71,6 +72,7 @@ export class AmbientFireworks {
       star.rgb = star.color === 'blue' ? primary : accent;
     }
     sim.launchAmbient({ x, y, flightTime, scale, stars }, delay);
+    return styleId;
   }
 
   private pickStyle(): string {

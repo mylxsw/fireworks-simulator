@@ -62,16 +62,16 @@ export function program(input, now, rehearsal = false) {
   return event;
 }
 
-export function selectPeople(history, event) {
+export function selectPeople(history, event, includeAttribution = false) {
   const seen = new Set();
   const people = [];
   const countdown = at => at >= event.zero - event.count * 1000 && at < event.zero;
   for (const priority of [true, false]) {
-    for (const { key, at, user, text } of history) {
+    for (const { key, at, user, text, attribution } of history) {
       if (at < event.zero - event.minutes * 60000 || at >= event.zero + 6000 ||
           seen.has(key) || countdown(at) !== priority) continue;
       seen.add(key);
-      people.push({ user, text });
+      people.push({ user, text, ...(includeAttribution && attribution ? { attribution } : {}) });
       if (people.length === event.limit) return people;
     }
   }
@@ -104,7 +104,7 @@ export function createNewYear({ saved = {}, now = Date.now, save, blocked }) {
     if (!event) return false;
     if (now() >= event.end) event = null;
     else if (event.crowd && !event.people && now() >= event.zero + 6000) {
-      event.people = selectPeople(history, event);
+      event.people = selectPeople(history, event, true);
     } else return false;
     dirty = true;
     return true;
@@ -133,9 +133,9 @@ export function createNewYear({ saved = {}, now = Date.now, save, blocked }) {
     event = next;
     dirty = false;
   }
-  function record({ user, text }, userId, at) {
+  function record({ user, text, attribution }, userId, at) {
     const key = createHash('sha256').update(userId || 'name:' + user).digest('hex');
-    history.unshift({ user, text, key, at });
+    history.unshift({ user, text, key, at, ...(attribution ? { attribution } : {}) });
     history.sort((a, b) => b.at - a.at);
     history.length = Math.min(history.length, 500);
     dirty = true;
@@ -144,7 +144,8 @@ export function createNewYear({ saved = {}, now = Date.now, save, blocked }) {
     if (!event) return null;
     const people = event.people ?? (event.crowd && reserved() ? selectPeople(history, event) : null);
     return { ...event, locked: Boolean(event.people),
-      people: nickname ? people : people?.map(({ text }) => ({ text, user: '' })) ?? null };
+      people: people?.map(({ text, user }) => ({ text, user: nickname ? user : '' })) ?? null };
   }
-  return { tick, flush, record, configure, reserved, collecting, snapshot, scheduled: () => Boolean(event) };
+  return { tick, flush, record, configure, reserved, collecting, snapshot,
+    lockedPeople: () => event?.people ?? [], scheduled: () => Boolean(event) };
 }

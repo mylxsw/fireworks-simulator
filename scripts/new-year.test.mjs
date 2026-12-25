@@ -36,7 +36,8 @@ test('100 distinct people, priority by receipt, freeze, privacy, restart and exp
   for (let i = 0; i < 600; i++) show.record({ user: '观众' + i, text: '平安' }, 'viewer-' + i, time + i);
   time = zero;
   assert.ok(show.collecting());
-  show.record({ user: '优先', text: '新年好' }, 'same', zero - 3);
+  const attribution = { actor: '0123456789abcdef', room: '123456789', viewer: '优先' };
+  show.record({ user: '优先', text: '新年好', attribution }, 'same', zero - 3);
   show.record({ user: '改名', text: '过年好' }, 'same', zero + 1);
   show.record({ user: '晚到', text: '快乐' }, '', zero - 5);
   time += 6000;
@@ -48,6 +49,8 @@ test('100 distinct people, priority by receipt, freeze, privacy, restart and exp
   assert.ok(!JSON.stringify(saved).includes('viewer-'));
   const restart = createNewYear({ ...options, saved });
   const cast = restart.snapshot(true).people;
+  assert.equal('attribution' in cast[0], false);
+  assert.deepEqual(restart.lockedPeople()[0].attribution, attribution);
   assert.equal(cast.length, 100);
   assert.deepEqual(cast.slice(0, 3).map(p => p.user), ['优先', '晚到', '观众599']);
   assert.equal(restart.snapshot(false).people[0].user, '');

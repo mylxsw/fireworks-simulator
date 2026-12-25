@@ -99,8 +99,8 @@ interface LiveState extends SkyLighting {
 }
 
 type StateEvent = LiveState & { type: 'state' };
-type WelcomeEvent = { type: 'welcome'; user: string | null; style?: string; durationMs: number };
-type LiveEvent = { type: 'pulse'; styles: string[] } | StateEvent | WelcomeEvent | { type: 'play' } | { type: 'skip'; id: string } | { type: 'show' };
+type WelcomeEvent = { type: 'welcome'; user: string | null; style?: string; effectId?: string; styleId?: string; durationMs: number };
+type LiveEvent = { type: 'pulse'; styles: string[]; effectIds?: string[] } | StateEvent | WelcomeEvent | { type: 'play' } | { type: 'skip'; id: string } | { type: 'show' };
 
 function byId<T extends HTMLElement>(id: string): T {
   const node = document.getElementById(id);
@@ -207,6 +207,39 @@ async function postJSON(path: string, body: unknown): Promise<Response | null> {
   }
 }
 
+function playbackId(): string {
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
+type PlaybackReceipt = { id: string } | { id: string; kind: 'ambient' | 'warmup'; style: string };
+const playbackDisplay = playbackId();
+const playbackReceipts = new Map<string, PlaybackReceipt>();
+let playbackSending = false;
+
+function played(id?: string, automatic?: { kind: 'ambient' | 'warmup'; style: string }): void {
+  if (preview || skyPreview || !id) return;
+  // Keep interactive receipts if a long disconnect fills the in-memory buffer.
+  if (playbackReceipts.size >= 600) {
+    const oldestAutomatic = Array.from(playbackReceipts.values()).find(row => 'kind' in row);
+    if (oldestAutomatic) playbackReceipts.delete(oldestAutomatic.id);
+    else if (automatic) return;
+    else playbackReceipts.delete(playbackReceipts.keys().next().value!);
+  }
+  playbackReceipts.set(id, { id, ...automatic });
+}
+
+async function sendPlayback(): Promise<void> {
+  if (playbackSending || !playbackReceipts.size) return;
+  playbackSending = true;
+  const receipts = Array.from(playbackReceipts.values()).slice(0, 200);
+  try {
+    const response = await postJSON('/api/live/playback', { display: playbackDisplay, receipts });
+    if (response?.ok) for (const receipt of receipts) playbackReceipts.delete(receipt.id);
+  } finally {
+    playbackSending = false;
+  }
+}
+
 function showPreviewNotice(message: string, sticky = false): void {
   if (!preview && !skyPreview) return;
   liveNotice.hidden = false;
@@ -295,7 +328,7 @@ function selectedCity(): BackdropSpec {
   return BACKDROPS.find((item) => item.id === state.city) ?? DEFAULT_BACKDROP;
 }
 
-const pendingStyles: string[] = [];
+const pendingStyles: { style: string; effectId?: string }[] = [];
 let lastShell = -Infinity;
 let ambientUntil = 0;
 const liveGuide = byId<HTMLElement>('liveGuide');
@@ -323,14 +356,15 @@ function updateGuide(): void {
   }));
 }
 
-function receivePulse(styles: string[], priority = false): void {
+function receivePulse(styles: string[], effectIds: (string | undefined)[] = [], priority = false): void {
   if (!styles.length || preview || festivalScene || state.paused || reserving(9)) return;
   // Bound both backlog and launch rate. Totals are maintained before sampling on the server.
+  const incoming = styles.map((style, index) => ({ style, effectId: effectIds[index] }));
   if (priority) {
-    pendingStyles.unshift(...styles);
+    pendingStyles.unshift(...incoming);
     pendingStyles.length = Math.min(pendingStyles.length, LIKE_SHELL_LIMIT);
   } else {
-    pendingStyles.push(...styles.slice(0, LIKE_SHELL_LIMIT - pendingStyles.length));
+    pendingStyles.push(...incoming.slice(0, LIKE_SHELL_LIMIT - pendingStyles.length));
   }
   ambientUntil = performance.now() + 7500;
   syncAmbient();
@@ -342,14 +376,15 @@ function hideWelcome(): void {
   liveWelcome.textContent = '';
 }
 
-function receiveWelcome({ user, style, durationMs }: WelcomeEvent): void {
+function receiveWelcome({ user, style, durationMs, effectId, styleId }: WelcomeEvent): void {
   if (preview || state.paused || festivalScene || reserving(0)) return;
   const message = state.showNickname && user ? `欢迎 ${user} 进入直播间` : '欢迎来到直播间';
   liveWelcome.hidden = false;
   liveWelcome.textContent = message;
   window.clearTimeout(welcomeTimer);
   welcomeTimer = window.setTimeout(hideWelcome, durationMs);
-  if (style) receivePulse([style], true);
+  played(effectId);
+  if (style) receivePulse([style], [styleId], true);
 }
 
 function syncAmbient(): void {
@@ -451,13 +486,15 @@ async function startWarmup(): Promise<void> {
   if (!warmupAllowed()) return;
   const effect = nextWarmupEffect(state.warmup.effects);
   await startShow(
-    { id: `warmup-${Date.now()}`, user: '', text: effect.text, createdAt: Date.now(), index: 0 },
+    { id: playbackId(), user: '', text: effect.text, createdAt: Date.now(), index: 0 },
     effect,
   );
 }
 
 let featured = 0;
 let featuredPage = 0;
+let reportedMembers = 0;
+let reportedCountdown = '';
 let idleCopySource = liveIdleText.textContent ?? '';
 let idleCopySummary = idleCopySource.replace(/\s*\n\s*/g, ' ');
 
@@ -547,6 +584,10 @@ function festivalTick(): void {
   if (renderer && app.dataset.rendered) {
     festivalScene.advance(event, serverTime(), stageAspect());
     renderer.render(sim, ambientSim);
+    if (reportedCountdown !== event.id) {
+      reportedCountdown = event.id;
+      played(event.id);
+    }
   }
   festivalFrame = requestAnimationFrame(festivalTick);
 }
@@ -559,7 +600,8 @@ function syncFestival(): void {
     stopPlayback();
     const scene = festivalScene = new CountdownScene(sim, ambientSim, selectedCity().launchY,
       reducedMotion, resolveTextFont(state.textFont), state.textDensity / 100,
-      (level, note) => audio.festivalBeat(level, note));
+      (level, note) => audio.festivalBeat(level, note),
+      index => played(`${event.id}:${index}`));
     app.dataset.festival = '1';
     const city = selectedCity();
     void ensureRenderer().then(async instance => {
@@ -714,6 +756,21 @@ function syncFeatured(spec: FireworkSpec): void {
   if (previous !== featured || previousPage !== featuredPage) updateChrome();
 }
 
+function reportCurrentShow(): void {
+  if (!livePlaying || !currentSpec) return;
+  const members = livePlaying.members;
+  if (!members) {
+    if (reportedMembers) return;
+    reportedMembers = 1;
+    played(livePlaying.id, warmupPlaying ? { kind: 'warmup', style: livePlaying.text } : undefined);
+    return;
+  }
+  // A batch may be skipped before the later members' text appears.
+  while (reportedMembers < members.length && sim.time >= currentSpec.burstTime + (currentSpec.centers?.[reportedMembers]?.delay ?? 0)) {
+    played(members[reportedMembers++].id);
+  }
+}
+
 function tick(now: number): void {
   rafId = 0;
   // A queued animation frame can predate the first render of a new show.
@@ -736,15 +793,20 @@ function tick(now: number): void {
     const dense = pendingStyles.length > 10;
     const interval = reducedMotion ? 400 : currentSpec ? (dense ? 180 : 250) : (dense ? 85 : 140);
     if (pendingStyles.length && now - lastShell >= interval) {
-      ambient.launch(ambientSim, aspect, 0, pendingStyles.shift());
+      const { style, effectId } = pendingStyles.shift()!;
+      ambient.launch(ambientSim, aspect, 0, style);
+      played(effectId);
       lastShell = now;
       ambientUntil = now + 7500;
     }
-    if (state.warmup?.ambient && now - lastShell > 500) ambient.update(ambientSim, aspect);
+    if (state.warmup?.ambient && now - lastShell > 500) {
+      ambient.update(ambientSim, aspect, style => played(playbackId(), { kind: 'ambient', style }));
+    }
     if (!state.warmup?.ambient && now >= ambientUntil) syncAmbient();
   }
   if (currentSpec) syncFeatured(currentSpec);
   renderer?.render(sim, ambientSim.hasEffects ? ambientSim : undefined);
+  reportCurrentShow();
 
   if (currentSpec && sim.time >= currentSpec.duration - LIVE_PLAYBACK_TAIL) {
     finishShow();
@@ -801,6 +863,7 @@ async function startShow(request: LiveRequest, warmup: WarmupEffect | null = nul
 
   featured = 0;
   featuredPage = 0;
+  reportedMembers = 0;
   const group = request.members ?? [request];
   const density = (request.textDensity ?? state.textDensity) / 100;
   const font = resolveTextFont(request.textFont ?? state.textFont);
@@ -865,6 +928,9 @@ async function startShow(request: LiveRequest, warmup: WarmupEffect | null = nul
   if (resumeAtElapsed && request.elapsed) {
     sim.update(request.elapsed);
     syncFeatured(spec);
+    if (request.members && spec.centers) {
+      reportedMembers = spec.centers.filter(center => sim.time > spec.burstTime + center.delay).length;
+    }
     if (sim.time >= spec.duration - LIVE_PLAYBACK_TAIL) {
       finishShow();
       return;
@@ -877,6 +943,7 @@ async function startShow(request: LiveRequest, warmup: WarmupEffect | null = nul
     for (let i = 0; i < 6; i++) ambient.launch(ambientSim, stageAspect(), 0.3 + i * 0.39);
   }
   instance.render(sim, ambientSim.hasEffects ? ambientSim : undefined);
+  reportCurrentShow();
   app.dataset.playing = '1';
   if (syncStart) lastFrame = performance.now();
   startLoop();
@@ -1075,7 +1142,7 @@ function connectEvents(): void {
     try {
       const data = JSON.parse(event.data) as LiveEvent;
       if (data.type === 'pulse') {
-        receivePulse(data.styles);
+        receivePulse(data.styles, data.effectIds);
       } else if (data.type === 'welcome') {
         receiveWelcome(data);
       } else if (data.type === 'state') {
@@ -1186,7 +1253,7 @@ async function bootstrap(): Promise<void> {
       if (location.hash) {
         const selected = JSON.parse(decodeURIComponent(location.hash.slice(1)));
         if (selected.action === 'ambient' && AMBIENT_STYLE_IDS.includes(selected.id)) {
-          pendingStyles.push(selected.id);
+          pendingStyles.push({ style: selected.id });
           ambientUntil = performance.now() + 7500;
           syncAmbient();
           return;
@@ -1210,6 +1277,15 @@ async function bootstrap(): Promise<void> {
   });
   report();
   window.setInterval(report, 5000);
+  window.setInterval(() => void sendPlayback(), 1000);
+  window.addEventListener('pagehide', () => {
+    if (!playbackReceipts.size) return;
+    const receipts = Array.from(playbackReceipts.values()).slice(0, 200);
+    void api('/api/live/playback', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, keepalive: true,
+      body: JSON.stringify({ display: playbackDisplay, receipts }),
+    }).catch(() => {});
+  });
   document.addEventListener('visibilitychange', () => { if (!document.hidden) syncClock(); });
   connectEvents();
 

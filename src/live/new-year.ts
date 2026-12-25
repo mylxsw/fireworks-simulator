@@ -22,6 +22,7 @@ export interface Festival {
   crowd: boolean;
   duration: number;
   people: { user: string; text: string }[] | null;
+  locked?: boolean;
 }
 
 const palette: ColorId[] = ['blue', 'violet', 'pink', 'red', 'gold', 'white'];
@@ -39,11 +40,14 @@ export class CountdownScene {
   private audience = '';
   private lastPeople?: Festival['people'];
   private peopleKey = '';
+  private audienceAt: number[] = [];
+  private reportedAudience = new Set<number>();
   private patterns = new Map<string, ReturnType<typeof buildTextPreset>>();
 
   constructor(private main: ShowSimulation, private background: ShowSimulation,
     private ground: number, private reduced: boolean, private font: TextFont,
-    private density: number, private sound: (level: number, note?: number) => void) {}
+    private density: number, private sound: (level: number, note?: number) => void,
+    private onAudience?: (index: number) => void) {}
 
   private get span() {
     return Math.min(22, 14.5 * this.aspect);
@@ -123,7 +127,9 @@ export class CountdownScene {
     for (let i = 0; i < n; i++) {
       const color = palette[i % palette.length];
       if (i >= visible) {
-        this.shell(9 + (event.duration - 1) * (i - visible) / (n - visible),
+        const at = 9 + (event.duration - 1) * (i - visible) / (n - visible);
+        this.audienceAt[i] = at;
+        this.shell(at,
           this.span * (rng() - .5) * .88, -1.6 + rng() * 7, color, i % 2 ? 'palm' : 'peony', .42);
         continue;
       }
@@ -135,7 +141,9 @@ export class CountdownScene {
       const spacing = event.duration / Math.max(lanes, near ? featured : visible - featured);
       const { user, text } = people[i];
       const message = near && user ? text + '\n@' + Array.from(user).slice(0, 9).join('') : text;
-      this.text(9 + index * spacing, message, {
+      const at = 9 + index * spacing;
+      this.audienceAt[i] = at;
+      this.text(at, message, {
         x: n === 1 ? 0 : ((slot % columns + .5) / columns - .5) * this.span,
         y: n === 1 ? 1.5 : (near ? 3.4 : 5.55) - Math.floor(slot / columns) * 4.4,
         width: this.span * .84 / columns, height: near ? 1.85 : .96,
@@ -161,6 +169,7 @@ export class CountdownScene {
       this.aspect = aspect;
       this.cues = [];
       this.audience = '';
+      this.audienceAt = [];
       this.main.start({ stars: [], centers: [], satellites: [], burstTime: 0, burstY: 1.5,
         liveFx: true, blessing: true, seed: 103, duration: (event.end - event.zero) / 1000 - this.origin + 1,
         sourceCount: 0, colorCount: 0 }, this.reduced, this.ground);
@@ -183,6 +192,13 @@ export class CountdownScene {
     while (delta > 0) {
       this.background.update(Math.min(delta, .05));
       delta -= .05;
+    }
+    if (event.locked && this.onAudience) {
+      this.audienceAt.forEach((at, index) => {
+        if (t < at || at < this.origin || this.reportedAudience.has(index)) return;
+        this.reportedAudience.add(index);
+        this.onAudience?.(index);
+      });
     }
     const beat = Math.floor(t);
     if (beat <= this.beat) return;

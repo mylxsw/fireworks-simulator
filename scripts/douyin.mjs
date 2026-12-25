@@ -476,13 +476,14 @@ export function createDouyinService({
         }
         const user = String(item.sec_openid ?? '').trim();
         const following = typeof item.is_follow_anchor === 'boolean' ? item.is_follow_anchor : undefined;
-        const hit = onInteraction(type === 'live_follow'
+        const hit = onInteraction({ ...(type === 'live_follow'
           ? { type: 'follow', user, count: 1, following: [1, 2].includes(item.use_follow_action) ? item.use_follow_action === 1 : following }
           : type === 'live_like' ? { type: 'like', user, following, count: item.like_num }
-          : { type: 'gift', user, nickname: item.nickname, following, source: 'official', unit: 'fen',
+          : { type: 'gift', user, following, unit: 'fen',
             price: Number.isSafeInteger(item.gift_value) && item.gift_value > 0 && item.gift_num > 0
               ? item.gift_value / item.gift_num : undefined,
-            giftId: String(item.sec_gift_id ?? item.gift_id ?? ''), name: item.gift_name, count: item.gift_num });
+            giftId: String(item.sec_gift_id ?? item.gift_id ?? ''), name: item.gift_name, count: item.gift_num }),
+          nickname: item.nickname, source: 'official', room: callbackRoom });
         if (hit) result.interactions = (result.interactions || 0) + 1;
         else result.ignored++;
         continue;
@@ -496,7 +497,9 @@ export function createDouyinService({
         result.ignored += 1;
         continue;
       }
-      if (msgId && task.status === 'running' && callbackRoom === task.roomId && onInteraction?.({ type: 'chat', text, user: openId, following: item.is_follow_anchor })) {
+      if (msgId && task.status === 'running' && callbackRoom === task.roomId && onInteraction?.({
+        type: 'chat', text, user: openId, nickname, following: item.is_follow_anchor, source: 'official', room: callbackRoom,
+      })) {
         result.interactions = (result.interactions || 0) + 1;
         continue;
       }
@@ -521,7 +524,7 @@ export function createDouyinService({
       const { text, nickname, openId, following } = pending[index];
       let outcome;
       try {
-        outcome = await onComment({ user: nickname, text, userId: openId ? `douyin:${openId}` : '', ...(typeof following === 'boolean' ? { following } : {}) }, receivedAt);
+        outcome = await onComment({ user: nickname, text, userId: openId ? `douyin:${openId}` : '', ...(typeof following === 'boolean' ? { following } : {}) }, receivedAt, callbackRoom);
       } catch (error) {
         console.error('[douyin] 弹幕入队异常', error);
         outcome = { ok: false, reason: '弹幕入队失败' };
