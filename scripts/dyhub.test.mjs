@@ -193,6 +193,58 @@ test('task calls register, refresh, adopt and remove dyhub webhooks', async () =
   assert.equal(adopted.roomId, ROOM_ID);
 });
 
+test('a fresh live server recovers the existing DyHub subscription on a signed callback', async () => {
+  const target = { id: 'existing', roomId: ROOM_ID, url: `https://live.example.com${DYHUB_CALLBACK_PATH}`, types: ['chat'] };
+  const foreign = { id: 'foreign', roomId: ROOM_ID, url: 'https://somewhere-else.test/callback' };
+  const targets = [target, foreign, { ...target, id: 'other', roomId: '7000000000000000001' }];
+  let clock = NOW;
+  let unavailable = true;
+  let lookups = 0;
+  const interactions = [];
+  const service = createDyhubService({
+    env: BASE_ENV, now: () => clock, matchesCommand: text => text === '新年快乐',
+    onComment: () => ({ ok: true }),
+    onInteraction: ({ text }) => text === '666' && interactions.push(text),
+    fetchImpl: async (url, { method }) => {
+      if (method === 'DELETE') return jsonResponse({ ok: true });
+      if (url.endsWith('/api/stats')) return jsonResponse({ rooms: [{ roomId: ROOM_ID, status: 'live' }] });
+      lookups++;
+      return unavailable ? jsonResponse({}, 503) : jsonResponse({ webhooks: targets });
+    },
+  });
+  const receive = (id, content, roomId = ROOM_ID, secret) => {
+    const rawBody = JSON.stringify(event({ id, roomId, data: { content } }));
+    return service.handleCallback({ rawBody, headers: { 'x-dyhub-signature': signatureFor(rawBody, secret) } });
+  };
+
+  assert.equal((await receive('bad', '666', ROOM_ID, 'wrong')).status, 401);
+  assert.equal(lookups, 0);
+  await service.restoreTask();
+  assert.equal(service.status().task.status, 'idle');
+  assert.equal((await receive('blessing', '新年快乐')).body.accepted, 1);
+  assert.equal(lookups, 1, 'startup failures do not cause an API call for every comment');
+
+  clock += 6000;
+  unavailable = false;
+  assert.equal((await receive('ambiguous', '666')).body.ignored, 1);
+  assert.equal(service.status().task.status, 'idle', 'multiple rooms sharing the same address require an explicit choice');
+  targets.pop();
+  clock += 6000;
+  const replays = await Promise.all([receive('same', '666'), receive('same', '666')]);
+  assert.equal(replays.reduce((count, reply) => count + (reply.body.interactions ?? 0), 0), 1);
+  assert.equal(replays.reduce((count, reply) => count + reply.body.duplicates, 0), 1);
+  assert.equal(lookups, 3, 'concurrent callbacks share one subscription lookup');
+  assert.equal(service.status().task.webhookId, 'existing');
+  assert.equal(service.status().task.roomStatus, 'live');
+  assert.equal((await receive('wrong-room', '666', '7000000000000000001')).body.staleRoom, true);
+
+  await service.stopTask();
+  clock += 6000;
+  assert.equal((await receive('late', '666')).body.interactions, undefined);
+  assert.equal(lookups, 3, 'an explicit stop must prevent automatic recovery');
+  assert.deepEqual(interactions, ['666']);
+});
+
 test('task errors from dyhub and network failures are mapped clearly', async () => {
   const { service } = createHarness({
     fetchImpl: async () => jsonResponse({ error: 'room not found' }, 500),
@@ -407,7 +459,7 @@ async function startMockDyhub() {
         const { state, questions } = JSON.parse(raw);
         const comments = questions.firework_request ? { firework_request: state } : JSON.parse(state).comments;
         send(200, { answers: Object.fromEntries(Object.keys(questions).map(key =>
-          [key, { noul: comments[key] === '晚上好' ? 0 : 1 }])) });
+          [key, { noul: ['晚上好', '👍'].includes(comments[key]) ? 0 : 1 }])) });
         return;
       }
 
@@ -723,7 +775,7 @@ test('live server switches modes and ingests signed dyhub webhooks end to end', 
   const config = { visible: true, rules: [like,
     { ...like, id: 'follow', type: 'follow', every: 1, action: 'ambient', pool: ['ring'] },
     { ...like, id: 'gift', type: 'gift', every: 3, words: ['玫瑰'] },
-    { ...like, id: 'chat', type: 'chat', every: 1, words: ['666'] }] };
+    { ...like, id: 'chat', type: 'chat', every: 1, words: ['666', '[666]'], pool: ['tree'] }] };
   const save = () => api('/api/live/interactions', {
     method: 'POST', body: JSON.stringify({ expected: JSON.stringify(liveState.interactions), config }),
   });
@@ -740,6 +792,20 @@ test('live server switches modes and ingests signed dyhub webhooks end to end', 
   const registered = upstream.calls.filter(c => c.path === '/api/webhooks' && c.method === 'POST').at(-1);
   assert.deepEqual(registered.body.types, ['chat', 'roomStatus', 'like', 'gift', 'follow']);
   const snapshot = async () => (await api('/api/live/state')).json();
+  for (const [id, data] of [
+    ['plain-666', { content: '666' }],
+    ['bracket-666', { content: '[666]' }],
+    ['emote-666', { content: '666', parts: [{ type: 'emote', name: '666' }] }],
+  ]) {
+    const reply = await sendEvent(event({ id, data }));
+    assert.equal((await reply.json()).interactions, 1, id);
+    const shows = (await snapshot()).shows;
+    assert.deepEqual(shows.map(({ show, mode, source }) => [show, mode, source]), [['tree', 'single', 'interaction']], id);
+    await api('/api/live/control', { method: 'POST', body: JSON.stringify({ action: 'remove', id: shows[0].id }) });
+  }
+  const thumbsUp = await sendEvent(event({ id: 'thumbs-up', data: { content: '', parts: [{ type: 'emote', name: '赞' }] } }));
+  assert.equal((await thumbsUp.json()).interactions, undefined);
+  assert.equal((await snapshot()).shows.length, 0);
   // Rehearsals must neither consume one another's progress nor broadcast a show.
   const simulate = async (run, test, demo = false) => (await api('/api/live/interactions', {
     method: 'POST', body: JSON.stringify({ run, test, demo }),

@@ -258,13 +258,20 @@ function sanitizeUser(value) {
 const DANMAKU_COMMAND_RE = /^#?\s*烟花\s*[:：,，]?\s*(.*)$/u;
 const CALLBACK_MAX_BYTES = 256 * 1024;
 
-function normalizeDanmakuInput(value) {
+function normalizeDanmakuInput(value, options) {
   const normalized = String(value ?? '')
     .normalize('NFKC')
     .replace(/\r?\n/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
-  return replaceDouyinEmojiPlaceholders(normalized);
+  return replaceDouyinEmojiPlaceholders(normalized, options);
+}
+
+function chatInteractionEvent(event) {
+  const text = normalizeDanmakuInput(event.text);
+  const keywordText = normalizeDanmakuInput(event.text, { matchKeywords: true });
+  if (!text || blocked(text) || blocked(keywordText) || Array.from(text).length > 600) return null;
+  return { ...event, text, keywordText, count: 1 };
 }
 
 const QUEUE_FULL = '待播队列已满，稍后再来';
@@ -694,13 +701,13 @@ async function simulate(body) {
   const rules = demo ? demoRules : interactions.rules;
   const id = (demo ? 'demo:' : 'custom:') + key;
   const run = sessionFor(id);
-  const text = normalizeDanmakuInput(event.text);
-  if (event.type === 'chat' && (!text || blocked(text) || Array.from(text).length > 600)) {
+  const sample = { type: event.type, count: event.count, text: event.text, name: event.name, giftId: event.giftId };
+  const input = sample.type === 'chat' ? chatInteractionEvent(sample) : sample;
+  if (!input) {
     return { ok: false, reason: '弹幕为空、过长或包含屏蔽词' };
   }
   const samples = [];
-  const result = run.process(rules, { type: event.type, count: event.type === 'chat' ? 1 : event.count,
-    text, name: event.name, giftId: event.giftId }, (rule, id) => {
+  const result = run.process(rules, input, (rule, id) => {
     if (samples.filter(item => item.action === rule.action).length >= (rule.action === 'ambient' ? 10 : 2)) {
       return '密集触发已合并';
     }
@@ -709,9 +716,9 @@ async function simulate(body) {
   });
   if (!result && event.type === 'chat') {
     previewIntent.configure(settings.jevSize, settings.jevWindow);
-    const review = await reviewDanmaku(text, false, true);
+    const review = await reviewDanmaku(input.text, false, true);
     if (!review.ok) return review;
-    const parsed = parseDanmaku(text, { loose: true, paginate: true });
+    const parsed = parseDanmaku(input.text, { loose: true, paginate: true });
     if (!parsed.ok) return parsed;
     const ai = settings.aiSegmentation ? await blessingSegmenter.segment(parsed.content) : null;
     const screens = ai ?? localBlessingScreens(parsed.content);
@@ -828,9 +835,8 @@ function showTiming(request) {
 function interact(event, { rules, run } = playbackRules()) {
   if (run === session && unavailable.has(event.type) && !event.simulated) return null;
   if (event.type === 'chat') {
-    const text = normalizeDanmakuInput(event.text);
-    if (!text || blocked(text) || Array.from(text).length > 600) return null;
-    event = { ...event, text, count: 1 };
+    event = chatInteractionEvent(event);
+    if (!event) return null;
   }
   const result = run.process(rules, event, (rule, id, amount) => {
     if (event.type === 'gift') return queueGift(event, rule, id, amount);
@@ -1643,6 +1649,7 @@ async function handleApi(req, res, url) {
               }
             }
           } else if (danmakuMode === 'dyhub' && nextMode === 'official') {
+            await dyhub.restoreTask();
             const task = dyhub.status().task;
             if (task.webhookId && ['running', 'starting', 'stopping', 'error'].includes(task.status)) {
               try {
@@ -1658,6 +1665,7 @@ async function handleApi(req, res, url) {
             return respondJson(res, 500, { ok: false, reason: '来源未保存，请检查磁盘及原采集任务状态' });
           }
           savedMode = danmakuMode = nextMode;
+          if (nextMode === 'dyhub') void dyhub.restoreTask();
           resetSession();
           broadcastState();
           console.log(`[danmaku] 弹幕来源已切换为 ${nextMode === 'dyhub' ? 'DyHub 中台' : '抖音开放平台官方'}`);
@@ -1914,6 +1922,7 @@ setInterval(() => {
 }, 20_000).unref();
 
 server.listen(PORT, HOST, () => {
+  if (danmakuMode === 'dyhub') void dyhub.restoreTask();
   const base = `http://${HOST === '0.0.0.0' ? '127.0.0.1' : HOST}:${PORT}`;
   console.log('');
   console.log('  花火实验室 · 直播服务');

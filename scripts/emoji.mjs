@@ -397,8 +397,9 @@ export function emojiForName(name) {
   return DOUYIN_EMOJI[bare] ?? '';
 }
 
-export function replaceDouyinEmojiPlaceholders(value) {
-  return String(value ?? '').replace(PLACEHOLDER_RE, (whole, name) => DOUYIN_EMOJI[name] ?? whole);
+export function replaceDouyinEmojiPlaceholders(value, { matchKeywords = false } = {}) {
+  return String(value ?? '').replace(PLACEHOLDER_RE, (whole, name) =>
+    matchKeywords && name === '666' ? '666' : DOUYIN_EMOJI[name] ?? whole);
 }
 
 export function splitGraphemes(value) {

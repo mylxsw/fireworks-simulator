@@ -71,6 +71,14 @@ export function describe(r, catalog, count = 0) {
   return audience + trigger + ' → ' + action + (r.copies > 1 ? ' × ' + r.copies : '') + (r.every > 1 ? '  ' + count + '/' + r.every : '');
 }
 
+function matchesChatRule(rule, { text, keywordText }) {
+  const candidates = keywordText && keywordText !== text ? [text, keywordText] : [text];
+  return rule.words.some(word => {
+    const keyword = word.replaceAll('[666]', '666');
+    return candidates.some(candidate => rule.match === 'equals' ? candidate === keyword : candidate.includes(keyword));
+  });
+}
+
 export function createSession(recordGift) {
   const rewarded = new Set();
   const followers = new Map();
@@ -122,7 +130,7 @@ export function createSession(recordGift) {
     let matched = 0, fired = 0, attempted = false;
     const notes = new Set();
     for (const r of eligible) {
-      if (r.type === 'chat' && !r.words.some(w => r.match === 'equals' ? event.text === w : event.text.includes(w))) continue;
+      if (r.type === 'chat' && !matchesChatRule(r, event)) continue;
       if (gift && r !== selected) continue;
       matched++;
       const total = (counts.get(r.id) || 0) + amount;

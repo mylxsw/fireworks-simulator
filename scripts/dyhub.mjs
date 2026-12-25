@@ -5,6 +5,9 @@ export const DYHUB_CALLBACK_PATH = '/api/live/dyhub/callback';
 
 const DEFAULT_DYHUB_URL = 'http://127.0.0.1:8757';
 const REQUEST_TIMEOUT_MS = 8000;
+const RESTORE_TIMEOUT_MS = 1500;
+const RESTORE_RETRY_MS = 5000;
+const ROOM_ID_RE = /^\d{6,25}$/;
 const SEEN_TTL_MS = 10 * 60_000;
 const MAX_SEEN_EVENTS = 2000;
 
@@ -78,13 +81,14 @@ function extractChatText(data) {
     if (part.type === 'text' || part.type === 'mention') {
       if (typeof part.text === 'string') fromParts += part.text;
     } else if (part.type === 'emote') {
-      fromParts += emojiForName(part.name) || '✨';
+      const name = String(part.name ?? '').trim();
+      fromParts += name === '666' || name === '[666]' ? '[666]' : emojiForName(name) || '✨';
     }
   }
-  if (fromParts.trim()) return replaceDouyinEmojiPlaceholders(fromParts);
+  if (fromParts.trim()) return fromParts;
 
   const content = typeof data?.content === 'string' ? data.content : '';
-  if (content.trim()) return replaceDouyinEmojiPlaceholders(content);
+  if (content.trim()) return content;
   if (data?.sticker) return '✨';
   return '';
 }
@@ -121,6 +125,9 @@ export function createDyhubService({
     lastReason: '',
   };
   const seenEvents = new Map();
+  let canRestore = true;
+  let restoring;
+  let restoreAfter = -Infinity;
 
   function taskSnapshot() {
     return { ...task };
@@ -134,7 +141,7 @@ export function createDyhubService({
 
   function normalizeRoomId(value) {
     const roomId = String(value ?? '').trim();
-    if (!/^\d{6,25}$/.test(roomId)) {
+    if (!ROOM_ID_RE.test(roomId)) {
       throw new DyhubError('直播间 ID 应为 6-25 位数字', 400);
     }
     return roomId;
@@ -201,9 +208,58 @@ export function createDyhubService({
     );
   }
 
+  async function readSubscriptions(signal) {
+    const [stats, hooks] = await Promise.all([
+      requestDyhub(`${config.baseUrl}/api/stats`, { method: 'GET', signal }),
+      requestDyhub(`${config.baseUrl}/api/webhooks`, { method: 'GET', signal }),
+    ]);
+    return {
+      rooms: Array.isArray(stats.data?.rooms) ? stats.data.rooms : [],
+      webhooks: Array.isArray(hooks.data?.webhooks) ? hooks.data.webhooks : [],
+    };
+  }
+
+  function updateRoomStatus(rooms) {
+    const room = rooms.find(item => String(item?.roomId ?? '') === task.roomId);
+    task.roomStatus = String(room?.status ?? '');
+    task.status = task.roomStatus === 'error' ? 'error' : 'running';
+    task.lastError = task.status === 'error' ? 'DyHub 房间采集异常' : '';
+    task.lastCheckedAt = now();
+  }
+
+  // DyHub keeps subscriptions when the live server restarts. Only adopt an
+  // unambiguous room-specific subscription to this server's callback address.
+  function restoreTask() {
+    if (!canRestore || !config.configured) return;
+    if (restoring) return restoring;
+    if (task.status !== 'idle' || now() < restoreAfter) return;
+
+    restoreAfter = now() + RESTORE_RETRY_MS;
+    restoring = readSubscriptions(AbortSignal.timeout(RESTORE_TIMEOUT_MS)).then(({ rooms, webhooks }) => {
+      const targets = webhooks.filter(item => item?.url === config.callbackUrl &&
+        String(item.id ?? '').trim() && ROOM_ID_RE.test(String(item.roomId ?? '')) &&
+        (!item.types?.length || item.types.includes('chat')));
+      if (targets.length !== 1) return;
+      const [target] = targets;
+      task.webhookId = String(target.id).trim();
+      task.roomId = String(target.roomId);
+      task.startedAt = now();
+      updateRoomStatus(rooms);
+    }).catch(() => {
+      // A later signed callback can retry if DyHub was unavailable at startup.
+    }).finally(() => { restoring = undefined; });
+    return restoring;
+  }
+
+  async function takeTaskControl() {
+    canRestore = false;
+    await restoring;
+  }
+
   async function startTask(roomIdValue) {
     ensureConfigured();
     const roomId = normalizeRoomId(roomIdValue);
+    await takeTaskControl();
 
     if (task.webhookId) {
       const previousId = task.webhookId;
@@ -257,6 +313,7 @@ export function createDyhubService({
 
   async function stopTask() {
     ensureConfigured();
+    await takeTaskControl();
     if (!task.webhookId) {
       task.status = 'idle';
       task.roomId = '';
@@ -290,15 +347,11 @@ export function createDyhubService({
 
   async function refreshTask(roomIdValue) {
     ensureConfigured();
+    await takeTaskControl();
     const roomId = normalizeRoomId(roomIdValue ?? task.roomId);
 
     try {
-      const [statsRes, webhooksRes] = await Promise.all([
-        requestDyhub(`${config.baseUrl}/api/stats`, { method: 'GET' }),
-        requestDyhub(`${config.baseUrl}/api/webhooks`, { method: 'GET' }),
-      ]);
-      const rooms = Array.isArray(statsRes.data?.rooms) ? statsRes.data.rooms : [];
-      const webhooks = Array.isArray(webhooksRes.data?.webhooks) ? webhooksRes.data.webhooks : [];
+      const { rooms, webhooks } = await readSubscriptions();
 
       let target = task.webhookId
         ? webhooks.find((item) => String(item?.id ?? '') === task.webhookId)
@@ -338,10 +391,7 @@ export function createDyhubService({
       }
 
       task.roomId = task.roomId || roomId;
-      const room = rooms.find((item) => String(item?.roomId ?? '') === task.roomId);
-      task.roomStatus = room ? String(room.status ?? '') : '';
-      task.status = task.roomStatus === 'error' ? 'error' : 'running';
-      task.lastError = task.status === 'error' ? 'DyHub 房间采集异常' : '';
+      updateRoomStatus(rooms);
       return taskSnapshot();
     } catch (error) {
       const wrapped = error instanceof DyhubError ? error : new DyhubError('同步 DyHub 状态失败', 502);
@@ -371,11 +421,19 @@ export function createDyhubService({
     }
 
     const type = typeof payload.type === 'string' ? payload.type : '';
+    if (type !== 'chat' && type !== 'roomStatus' && !(onInteraction && ['like', 'gift', 'follow', 'member'].includes(type))) {
+      metrics.ignored += 1;
+      return { status: 200, body: { ...empty, ignored: 1 } };
+    }
+    const callbackRoom = String(payload.roomId ?? '').trim();
+    if (onInteraction && ROOM_ID_RE.test(callbackRoom)) {
+      const pending = restoreTask();
+      if (pending) await pending;
+    }
     if (type === 'roomStatus') {
-      const roomId = String(payload.roomId ?? '').trim();
       const data = payload.data && typeof payload.data === 'object' ? payload.data : {};
       const status = String(data.status ?? '').trim();
-      if (status && (!task.roomId || !roomId || roomId === task.roomId)) {
+      if (status && (!task.roomId || !callbackRoom || callbackRoom === task.roomId)) {
         task.roomStatus = status;
         task.lastCheckedAt = now();
         if (status === 'error') {
@@ -391,15 +449,9 @@ export function createDyhubService({
       return { status: 200, body: { ...empty, roomStatus: status } };
     }
 
-    if (type !== 'chat' && !(onInteraction && ['like', 'gift', 'follow', 'member'].includes(type))) {
-      metrics.ignored += 1;
-      return { status: 200, body: { ...empty, ignored: 1 } };
-    }
-
     const receivedAt = now();
     pruneSeen(receivedAt);
 
-    const callbackRoom = String(payload.roomId ?? '').trim();
     if (task.status === 'running' && task.roomId && callbackRoom && callbackRoom !== task.roomId) {
       metrics.ignored += 1;
       return { status: 200, body: { ...empty, ignored: 1, staleRoom: true } };
@@ -442,10 +494,11 @@ export function createDyhubService({
         count: type === 'follow' ? 1 : type === 'like' ? data.count : data.repeatCount || data.comboCount || data.groupCount });
       return { status: 200, body: { ...empty, interactions: hit ? 1 : 0 } };
     }
-    const text = extractChatText(data);
-    if (text && eventId && task.status === 'running' && callbackRoom === task.roomId && onInteraction?.({ type, text, user: actor })) {
+    const rawText = extractChatText(data);
+    if (rawText && eventId && task.status === 'running' && callbackRoom === task.roomId && onInteraction?.({ type, text: rawText, user: actor })) {
       return { status: 200, body: { ...empty, interactions: 1 } };
     }
+    const text = replaceDouyinEmojiPlaceholders(rawText);
     const nickname = typeof user.nickname === 'string' ? user.nickname : '';
     const userIdRaw = String(user.id ?? user.secUid ?? '').trim();
     const userId = userIdRaw ? `dyhub:${userIdRaw}` : '';
@@ -502,5 +555,5 @@ export function createDyhubService({
     };
   }
 
-  return { status, startTask, stopTask, refreshTask, handleCallback };
+  return { status, startTask, stopTask, refreshTask, restoreTask, handleCallback };
 }
